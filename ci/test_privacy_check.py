@@ -128,12 +128,13 @@ class Repo(unittest.TestCase):
     def test_pr_texts_from_event_file(self):
         ev = os.path.join(self.d, "event.json")
         with open(ev, "w") as f:
-            json.dump({"pull_request": {"title": f"fix {TERM}", "body": "ok", "head": {"ref": "feat/x"}}}, f)
+            json.dump({"pull_request": {"title": f"fix {TERM}", "body": "ok", "head": {"ref": f"feat/{TERM}"}}}, f)
         env = dict(self.env, GITHUB_EVENT_PATH=ev)
         r = subprocess.run([sys.executable, os.path.join(HERE, "privacy_check.py"), "--github-event", "--require-private"],
                            cwd=self.d, env=env, capture_output=True, text=True)
         self.assertEqual(1, r.returncode)
         self.assertIn("rule P1 at PR title line 1", r.stderr)
+        self.assertIn("rule P1 at PR branch name line 1", r.stderr)
         self.assertNotIn(TERM, r.stderr.lower())
 
     def test_binary_needs_allowlist(self):

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- `install/install-local.ps1`: install from a release package on the same Windows machine, without a Linux
+  controller (same base folder checks and hash handling as `install/deploy.sh`); the package now contains it together
+  with `install.ps1`, `safe-base.ps1` and `start-agent.vbs`. README quick start for one Windows PC and an MCP client
+  (local elevated SSH logon to `kraft.exe bridge`), and a short comparison with screenshot-based computer use.
+
 ### Repository
 - Public repository guard: CI job "privacy check" (`ci/privacy_check.py`, required) and a pre-push hook
   (`ci/pre-push`, `ci/install-pre-push.sh`) check diffs, commit messages, authors, branch names and PR texts against

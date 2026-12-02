@@ -47,9 +47,15 @@ jobs:
       - name: test
         run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release --no-restore
       - name: package
-        if: github.event_name == 'push'
         shell: pwsh
-        run: ./install/build.ps1 -Root .
+        run: |
+          ./install/build.ps1 -Root .
+          # the package must carry the local installer (install-local.ps1 and what it needs)
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $names = [IO.Compression.ZipFile]::OpenRead((Resolve-Path cua-kraft.zip)).Entries.FullName -replace '\\', '/'
+          foreach ($f in 'kraftw.exe', 'kraft.exe', 'install/install-local.ps1', 'install/install.ps1', 'install/safe-base.ps1', 'install/start-agent.vbs') {
+            if ($names -notcontains $f) { throw "package lacks $f" }
+          }
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:

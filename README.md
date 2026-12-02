@@ -1,5 +1,10 @@
 # cua-kraft
 
+**An MCP server that lets AI agents operate Windows desktop programs through UI Automation instead of screenshots and
+mouse clicks, and checks the effect of every action.**
+
+<!-- Demo video/GIF goes here (20-30 s: an agent walks a Windows wizard through kraft, every step verified). -->
+
 > **Unofficial.** cua-kraft is an independent tool that works with Cua Driver. It is not made by, affiliated with or
 > endorsed by Cua AI, Inc. "Cua" and "Cua Driver" are trademarks of Cua AI, Inc.
 
@@ -8,20 +13,40 @@ pixels**: read a window in one bounded pass, act on controls without moving the 
 action, and keep secrets out of results and logs. It can run next to [Cua Driver](https://github.com/trycua/cua) and
 forward unknown tools to it, so callers need a single endpoint.
 
+## Why not screenshots?
+
+Screenshot-based computer use looks at pixels and clicks coordinates. kraft reads the window's UI Automation tree,
+addresses controls by name or ID and acts in the background (no mouse, no focus change), then reports what changed
+(`window_opened`, `changed`, `unchanged`, ...). Measured on a Windows 11 laptop (1920x1200, 125 %) on 2026-10-28,
+kraft 0.1.0 against Cua Driver 0.34.0 (its screenshot and coordinate tools), same tasks in Microsoft Management
+Console snap-ins, wall time per run including program start:
+
+| Task | Screenshot/coordinate path | kraft |
+|---|---|---|
+| Certificates snap-in: open "Personal → Certificates", read the list | 0 of 5 runs (tree not readable) | 5 of 5, median 5.5 s |
+| Event Viewer, Application log (~24 400 rows): read the first 10 events | 0 of 3 | 3 of 3, median 13.2 s (about 8 s of it the log loading) |
+| Read that log 20 times in a row | 0 of 20, Event Viewer crashed once | 20 of 20 (and 60 of 60), no crash |
+| Certificate export wizard to its last page (steps only) | about 9.4 s | about 3.2 s |
+| Win32 context menu: open and pick an entry | menu opens, entries not addressable | works (`menu` with the whole path) |
+
+These are our own measurements, one machine, older versions of both tools; the screenshot path still wins where no
+accessibility tree exists (games, canvas UIs), and kraft can forward such calls to Cua Driver.
+
 ## How it works
 
 ```
-Linux controller                          Windows (user session, elevated)
-kraft-call.py ──ssh──► kraft.exe bridge ──named pipe──► kraftw.exe serve ── UIA3 / Win32 ──► applications
-kraft-remote.sh (MCP over stdio) ──┘   (stdio ⇄ pipe, starts         (MCP server, allowlist,
-                                         the agent on demand)          time limits, redacted log)
+MCP client (Claude Desktop, ...)                  Windows (user session, elevated)
+  ssh admin@localhost ─────┐
+Linux controller           ├──► kraft.exe bridge ──named pipe──► kraftw.exe serve ── UIA3 / Win32 ──► applications
+  kraft-call.py / ssh ─────┘   (stdio ⇄ pipe, starts           (MCP server, allowlist,
+                                 the agent on demand)            time limits, redacted log)
 ```
 
 - **Agent** (`agent/`, C#/.NET 8, self-contained win-x64): `kraftw.exe serve` runs in the interactive user session,
   started on demand by a scheduled task and ended after an idle period. It speaks MCP (JSON-RPC, one message per line)
   on the named pipe `\\.\pipe\<instance>`, which only the same user at high integrity can open. No network port.
-- **Bridge**: `kraft.exe bridge` connects stdio to the pipe (used over SSH) and verifies that the pipe server is the
-  elevated agent from its own folder.
+- **Bridge**: `kraft.exe bridge` connects stdio to the pipe and verifies that the pipe server is the elevated agent
+  from its own folder. It runs inside an SSH logon of an administrator (elevated), from the same machine or another.
 - **Controller** (`vps/`, Python 3, standard library only): `kraft-call.py` for shell use with a per-host session daemon,
   `kraft-remote.sh` as a stdio MCP server for MCP clients. Hosts come from `hosts.json` (see `examples/hosts.json`).
 
@@ -43,7 +68,37 @@ blocks risky forwarded tools by default (process start/kill, clipboard, driver c
 **not** limited by the kraft allowlist and their images do not pass kraft's image filters; set `"passthrough": false`
 or deny the tools if that matters for you.
 
-## Quick start
+## Quick start (one Windows PC, no build machine)
+
+Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator account, an MCP client that starts stdio servers.
+
+1. **Install.** Download `cua-kraft-<version>-win-x64.zip` from
+   [Releases](https://github.com/AdreotA/cua-kraft/releases), extract it, and in an **elevated** PowerShell in the
+   extracted folder run (hash from the release notes):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip ..\cua-kraft-<version>-win-x64.zip -Sha256 <sha256>
+   ```
+   It installs to `C:\Tools\cua-kraft` (admin-only folder), registers the on-demand task `cua-kraft-agent` and creates
+   `config.json`, which allows only `mmc.exe` (Event Viewer, Certificates, Services) until you add programs.
+2. **Allow a local elevated SSH logon** (once). The agent's pipe accepts only elevated callers; an SSH logon of an
+   administrator is elevated, so your MCP client does not have to run as administrator. Elevated PowerShell:
+   ```powershell
+   Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+   Start-Service sshd; Set-Service sshd -StartupType Automatic
+   ssh-keygen -t ed25519    # Enter for the default file and an empty passphrase (or load the key into ssh-agent)
+   Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | Add-Content C:\ProgramData\ssh\administrators_authorized_keys
+   icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "*S-1-5-32-544:F" "*S-1-5-18:F"
+   ssh localhost exit    # accept the host key once
+   ```
+   Only needed locally? Add `ListenAddress 127.0.0.1` to `C:\ProgramData\ssh\sshd_config` and restart `sshd`.
+3. **Add it to your MCP client**, e.g. `claude_desktop_config.json` (the installer prints this with your user name):
+   ```json
+   {"mcpServers": {"kraft": {"command": "ssh",
+     "args": ["-T", "-o", "BatchMode=yes", "<you>@localhost", "C:\\Tools\\cua-kraft\\bin\\kraft.exe bridge"]}}}
+   ```
+   Restart the client and ask it to "launch certmgr and list my personal certificates".
+
+## Remote use from a Linux controller
 
 1. **Build** on a Windows machine with the .NET 8 SDK: `install/build.ps1`, or from Linux with
    `KRAFT_BUILD_HOST=user@buildpc install/build-remote.sh` (uploads sources, builds, fetches `dist/cua-kraft-<version>.zip`).
@@ -97,9 +152,13 @@ Configuration, profiles (`config.d`), extensions (`agent/ext`) and controller se
 
 ## Requirements
 
-Target: Windows x64 with OpenSSH server (used so far on Windows 11, Windows Server 2022 and 2025). Build: a Windows
-machine with the .NET 8 SDK. Controller: Linux with Python 3, OpenSSH client and, for the session daemon,
-`systemd --user`.
+Target: Windows x64 with OpenSSH server (used so far on Windows 11, Windows Server 2022 and 2025). Build (only when
+not using a release package): a Windows machine with the .NET 8 SDK. Optional Linux controller: Python 3, OpenSSH
+client and, for the session daemon, `systemd --user`.
+
+## About
+
+Written with substantial AI assistance (Claude) and tested on real Windows machines; issues and PRs welcome.
 
 ## License
 

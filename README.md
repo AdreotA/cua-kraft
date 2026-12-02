@@ -86,8 +86,11 @@ Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator a
    `config.json`, which allows only `mmc.exe` (Event Viewer, Certificates, Services) until you add programs.
 2. **Allow a local SSH logon that can only start the bridge** (once). The agent's pipe accepts only elevated callers;
    an SSH logon of an administrator is elevated, so the MCP client does not have to run as administrator. The key below
-   is restricted to `kraft.exe bridge` (no shell, no forwarding), so it gives other programs of your account no more
-   than the bridge does: the tools of the allowlisted programs. sshd listens on 127.0.0.1 only. Elevated PowerShell:
+   is restricted to `kraft.exe bridge` (no shell, no forwarding) and sshd listens on 127.0.0.1 only. **But:** the key
+   has no passphrase, so every program running under your account can use it and operate the allowlisted programs
+   **elevated**. With the default list (MMC: Services, Event Viewer, Certificates) that amounts to administrator rights
+   in practice. Use this on a single-user machine without untrusted software, keep the allowlist small, and remove
+   `services` from `launch` in `config.json` if you do not need it. Elevated PowerShell:
    ```powershell
    Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
    Start-Service sshd; Set-Service sshd -StartupType Automatic      # first start writes sshd_config
@@ -155,6 +158,10 @@ added it only for this (`Remove-WindowsCapability -Online -Name OpenSSH.Server~~
 - Password field values never leave the agent; secrets are passed via stdin only and never logged.
 - The scheduled task starts the agent through `start-agent.vbs`, which strips .NET runtime variables
   (`CORECLR_`, `COR_`, `COMPLUS_`, `DOTNET_`) that a non-elevated process could plant.
+- The local quick start reaches the agent with a passphrase-less SSH key that is restricted to `kraft.exe bridge`:
+  any program of that Windows account can use it and so operate the allowlisted programs elevated (with MMC
+  snap-ins such as Services that is effectively administrator access). The remote setup keeps the key on the
+  controller instead.
 - Every call runs on its own worker thread with a deadline; hung UI providers lead to `timeout`, not a stuck agent.
 
 ## Customizing

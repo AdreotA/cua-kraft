@@ -15,6 +15,14 @@ foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') {
   if (-not (Test-Path $src)) { throw ($f + ' missing') }
   Copy-Item $src $out -Force
 }
+# local installation without a Linux controller (install\install-local.ps1 and what it needs)
+$inst = Join-Path $out 'install'
+New-Item -ItemType Directory -Force $inst | Out-Null
+foreach ($f in 'install-local.ps1', 'install.ps1', 'safe-base.ps1', 'start-agent.vbs') {
+  $src = Join-Path $root ('install\' + $f)
+  if (-not (Test-Path $src)) { throw ('install\' + $f + ' missing') }
+  Copy-Item $src $inst -Force
+}
 $zip = Join-Path $root 'cua-kraft.zip'
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip

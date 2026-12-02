@@ -15,28 +15,31 @@ forward unknown tools to it, so callers need a single endpoint.
 
 ## Why not screenshots?
 
-Screenshot-based computer use looks at pixels and clicks coordinates. kraft reads the window's UI Automation tree,
-addresses controls by name or ID and acts in the background (no mouse, no focus change), then reports what changed
-(`window_opened`, `changed`, `unchanged`, ...). Measured on a Windows 11 laptop (1920x1200, 125 %) on 2026-10-28,
-kraft 0.1.0 against Cua Driver 0.34.0 (its screenshot and coordinate tools), same tasks in Microsoft Management
-Console snap-ins, wall time per run including program start:
+Screenshot-based computer use looks at pixels and clicks coordinates, and needs an image (and a vision model) for every
+step. kraft reads the window's UI Automation tree, addresses controls by name or ID and acts in the background (no
+mouse, no focus change), then reports what changed (`window_opened`, `changed`, `unchanged`, ...). Screenshots stay
+available (`screenshot`) and still win where no accessibility tree exists (games, canvas UIs).
 
-| Task | Screenshot/coordinate path | kraft |
+We have not benchmarked kraft against a vision-model agent. What we did measure (Windows 11 laptop, 1920x1200,
+125 %, 2026-10-28, kraft 0.1.0 against Cua Driver 0.34.0 reading its own accessibility tree with screenshots off,
+same tasks in Microsoft Management Console snap-ins, wall time per run including program start):
+
+| Task | Cua Driver 0.34.0 (tree, no screenshots) | kraft 0.1.0 |
 |---|---|---|
-| Certificates snap-in: open "Personal → Certificates", read the list | 0 of 5 runs (tree not readable) | 5 of 5, median 5.5 s |
-| Event Viewer, Application log (~24 400 rows): read the first 10 events | 0 of 3 | 3 of 3, median 13.2 s (about 8 s of it the log loading) |
-| Read that log 20 times in a row | 0 of 20, Event Viewer crashed once | 20 of 20 (and 60 of 60), no crash |
-| Certificate export wizard to its last page (steps only) | about 9.4 s | about 3.2 s |
+| Event Viewer, System log: read the first 10 events | 5 of 5, median 14.2 s | 5 of 5, median 13.4 s |
+| Event Viewer, Application log (~24 400 rows): first 10 events | 0 of 3 (list not read) | 3 of 3, median 13.2 s |
+| Certificates snap-in: open "Personal → Certificates", read the list | 0 of 5 (tree not read) | 5 of 5, median 5.5 s |
+| Read the Application log 20 times in a row | 0 of 20, Event Viewer crashed once | 20 of 20 (and 60 of 60), no crash |
+| Certificate export wizard to its last page | 3 of 3, about 9.4 s for the steps | 5 of 5, about 3.2 s for the steps |
 | Win32 context menu: open and pick an entry | menu opens, entries not addressable | works (`menu` with the whole path) |
 
-These are our own measurements, one machine, older versions of both tools; the screenshot path still wins where no
-accessibility tree exists (games, canvas UIs), and kraft can forward such calls to Cua Driver.
+About 8 s of each Event Viewer run is the log loading. One machine, our own tasks, older versions of both tools.
 
 ## How it works
 
 ```
 MCP client (Claude Desktop, ...)                  Windows (user session, elevated)
-  ssh admin@localhost ─────┐
+  ssh admin@127.0.0.1 ─────┐
 Linux controller           ├──► kraft.exe bridge ──named pipe──► kraftw.exe serve ── UIA3 / Win32 ──► applications
   kraft-call.py / ssh ─────┘   (stdio ⇄ pipe, starts           (MCP server, allowlist,
                                  the agent on demand)            time limits, redacted log)
@@ -73,30 +76,40 @@ or deny the tools if that matters for you.
 Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator account, an MCP client that starts stdio servers.
 
 1. **Install.** Download `cua-kraft-<version>-win-x64.zip` from
-   [Releases](https://github.com/AdreotA/cua-kraft/releases), extract it, and in an **elevated** PowerShell in the
-   extracted folder run (hash from the release notes):
+   [Releases](https://github.com/AdreotA/cua-kraft/releases), check it against the SHA-256 in the release notes
+   **before** extracting (`Get-FileHash .\cua-kraft-<version>-win-x64.zip`), extract it to a folder, and in an
+   **elevated** PowerShell in that folder run:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip ..\cua-kraft-<version>-win-x64.zip -Sha256 <sha256>
+   powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip <path>\cua-kraft-<version>-win-x64.zip -Sha256 <sha256>
    ```
    It installs to `C:\Tools\cua-kraft` (admin-only folder), registers the on-demand task `cua-kraft-agent` and creates
    `config.json`, which allows only `mmc.exe` (Event Viewer, Certificates, Services) until you add programs.
-2. **Allow a local elevated SSH logon** (once). The agent's pipe accepts only elevated callers; an SSH logon of an
-   administrator is elevated, so your MCP client does not have to run as administrator. Elevated PowerShell:
+2. **Allow a local SSH logon that can only start the bridge** (once). The agent's pipe accepts only elevated callers;
+   an SSH logon of an administrator is elevated, so the MCP client does not have to run as administrator. The key below
+   is restricted to `kraft.exe bridge` (no shell, no forwarding), so it gives other programs of your account no more
+   than the bridge does: the tools of the allowlisted programs. sshd listens on 127.0.0.1 only. Elevated PowerShell:
    ```powershell
    Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
-   Start-Service sshd; Set-Service sshd -StartupType Automatic
-   ssh-keygen -t ed25519    # Enter for the default file and an empty passphrase (or load the key into ssh-agent)
-   Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | Add-Content C:\ProgramData\ssh\administrators_authorized_keys
+   Start-Service sshd; Set-Service sshd -StartupType Automatic      # first start writes sshd_config
+   $cfg = 'C:\ProgramData\ssh\sshd_config'                          # ListenAddress must come before any Match block
+   Set-Content $cfg (@('ListenAddress 127.0.0.1') + (Get-Content $cfg)); Restart-Service sshd
+   ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\kraft_ed25519"   # Enter twice: no passphrase (BatchMode)
+   $k = Get-Content "$env:USERPROFILE\.ssh\kraft_ed25519.pub"
+   Add-Content C:\ProgramData\ssh\administrators_authorized_keys ('command="C:\Tools\cua-kraft\bin\kraft.exe bridge",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ' + $k)
    icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "*S-1-5-32-544:F" "*S-1-5-18:F"
-   ssh localhost exit    # accept the host key once
    ```
-   Only needed locally? Add `ListenAddress 127.0.0.1` to `C:\ProgramData\ssh\sshd_config` and restart `sshd`.
+   If sshd was already in use on this machine, skip the `ListenAddress` line and decide yourself.
 3. **Add it to your MCP client**, e.g. `claude_desktop_config.json` (the installer prints this with your user name):
    ```json
-   {"mcpServers": {"kraft": {"command": "ssh",
-     "args": ["-T", "-o", "BatchMode=yes", "<you>@localhost", "C:\\Tools\\cua-kraft\\bin\\kraft.exe bridge"]}}}
+   {"mcpServers": {"kraft": {"command": "ssh", "args": ["-T", "-i", "C:\\Users\\<you>\\.ssh\\kraft_ed25519",
+     "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "<you>@127.0.0.1"]}}}
    ```
    Restart the client and ask it to "launch certmgr and list my personal certificates".
+
+**Uninstall:** elevated PowerShell: `Unregister-ScheduledTask cua-kraft-agent -Confirm:$false`, stop `kraftw.exe`,
+delete `C:\Tools\cua-kraft`, remove the `kraft.exe bridge` line from
+`C:\ProgramData\ssh\administrators_authorized_keys` and the key `~\.ssh\kraft_ed25519*`; remove OpenSSH Server if you
+added it only for this (`Remove-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`).
 
 ## Remote use from a Linux controller
 

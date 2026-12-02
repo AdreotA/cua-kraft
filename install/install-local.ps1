@@ -1,11 +1,12 @@
 # Install cua-kraft on THIS Windows machine from a release package, without a Linux controller.
 # Run in an elevated PowerShell (Run as administrator), from the extracted package:
-#   powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip <path>\cua-kraft-<version>-win-x64.zip [-Sha256 <hash from the release notes>]
-# Does the same as install/deploy.sh does over SSH: checks/creates the base folder admin-only (safe-base.ps1), copies the
-# package, installer and starter into the admin-only program folder FIRST, hashes those copies and runs install.ps1
-# with them (a non-elevated process cannot swap them in between). The agent task is registered for the current user.
-# Afterwards it prints the command an MCP client uses to reach the agent (see README, "Quick start").
-param([Parameter(Mandatory = $true)][string]$Zip, [string]$Sha256 = '',
+#   powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip <path>\cua-kraft-<version>-win-x64.zip -Sha256 <hash from the release notes>
+# Checks/creates the base folder admin-only (safe-base.ps1), copies the package into the admin-only program folder,
+# verifies the copy against -Sha256 and takes install.ps1 and start-agent.vbs from that verified copy (not from the
+# extracted folder, which any process of the user can change). Only this script and safe-base.ps1 run from the
+# extracted folder: verify the zip (Get-FileHash) before extracting it. The agent task is registered for the current
+# user. Afterwards it prints the MCP client entry (see README, "Quick start").
+param([Parameter(Mandatory = $true)][string]$Zip, [Parameter(Mandatory = $true)][string]$Sha256,
       [string]$Instance = 'cua-kraft', [string]$BaseDir = 'C:\Tools')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -15,10 +16,9 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 if ($Instance -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$') { Write-Output 'Instance name invalid'; exit 1 }
 if ($BaseDir -cnotmatch '^[A-Za-z]:(\\[A-Za-z0-9_-]+)+$') { Write-Output 'BaseDir invalid (e.g. C:\Tools)'; exit 1 }
+if ($Sha256 -cnotmatch '^[0-9A-Fa-f]{64}$') { Write-Output 'Sha256 must be the 64 hex digits from the release notes'; exit 1 }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-foreach ($f in 'install.ps1', 'safe-base.ps1', 'start-agent.vbs') {
-  if (-not (Test-Path (Join-Path $here $f))) { Write-Output ($f + ' missing next to install-local.ps1'); exit 1 }
-}
+if (-not (Test-Path -LiteralPath (Join-Path $here 'safe-base.ps1'))) { Write-Output 'safe-base.ps1 missing next to install-local.ps1'; exit 1 }
 if (-not (Test-Path -LiteralPath $Zip)) { Write-Output ('Package not found: ' + $Zip); exit 1 }
 
 # base folder: missing levels admin-only, no parent writable/deletable by non-admins (exit 3 with the reason)
@@ -29,27 +29,40 @@ New-Item -ItemType Directory -Force $root | Out-Null
 & icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /C /Q | Out-Null
 & icacls.exe $root /setowner '*S-1-5-32-544' /C /Q | Out-Null
 $up = Join-Path $root 'upload'
-if (Test-Path $up) { Remove-Item -Recurse -Force $up }
+if (Test-Path -LiteralPath $up) { cmd /c rmdir /s /q "$up" }
 New-Item -ItemType Directory -Force $up | Out-Null
 
-# copies in the admin-only folder; hashes are taken from these copies
-$z = Join-Path $up 'paket.zip'; Copy-Item -LiteralPath $Zip $z
-$s = Join-Path $up 'start-agent.vbs'; Copy-Item (Join-Path $here 'start-agent.vbs') $s
-$i = Join-Path $up 'install.ps1'; Copy-Item (Join-Path $here 'install.ps1') $i
-$zh = (Get-FileHash $z -Algorithm SHA256).Hash
-if ($Sha256 -and $zh -ne $Sha256.ToUpper()) { Write-Output ('Package hash ' + $zh + ' does not match -Sha256'); Remove-Item -Recurse -Force $up; exit 1 }
-$sh = (Get-FileHash $s -Algorithm SHA256).Hash
+# the package copy in the admin-only folder is verified; installer and starter come out of that copy
+$z = Join-Path $up 'paket.zip'
+Copy-Item -LiteralPath $Zip -Destination $z
+$zh = (Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash
+if ($zh -ne $Sha256.ToUpper()) { Write-Output ('Package hash ' + $zh + ' does not match -Sha256'); cmd /c rmdir /s /q "$up"; exit 1 }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$arc = [IO.Compression.ZipFile]::OpenRead($z)
+try {
+  foreach ($n in 'install.ps1', 'start-agent.vbs') {
+    $e = $arc.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq ('install/' + $n) } | Select-Object -First 1
+    if (-not $e) { Write-Output ('Package lacks install/' + $n); exit 1 }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $up $n), $true)
+  }
+} finally { $arc.Dispose() }
+$i = Join-Path $up 'install.ps1'
+$s = Join-Path $up 'start-agent.vbs'
+$sh = (Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash
 
-& $i -Zip $z -Sha256 $zh -Starter $s -StarterSha256 $sh -Instance $Instance -BaseDir $BaseDir
-$rc = $LASTEXITCODE
-Remove-Item -Recurse -Force $up -ErrorAction SilentlyContinue
-if ($rc -ne 0 -and $null -ne $rc) { Write-Output ('install.ps1 failed (exit ' + $rc + ')'); exit $rc }
+$out = & $i -Zip $z -Sha256 $zh -Starter $s -StarterSha256 $sh -Instance $Instance -BaseDir $BaseDir
+$out | Write-Output
+cmd /c rmdir /s /q "$up"
+# success only with the installer's own success line for exactly this package (like deploy.sh)
+if (-not ($out | Where-Object { $_ -like ('installed, package ' + $zh + '*') })) { Write-Output 'Installation failed (see above)'; exit 1 }
 
 $exe = Join-Path $root 'bin\kraft.exe'
+$key = Join-Path $env:USERPROFILE '.ssh\kraft_ed25519'
 Write-Output ''
 Write-Output ('Installed. Allowlist and launch entries: ' + (Join-Path $root 'config.json') + ' (edit elevated).')
-Write-Output 'MCP clients reach the agent through an elevated SSH logon to this machine (the pipe accepts only elevated'
-Write-Output 'callers), e.g. in claude_desktop_config.json:'
+Write-Output 'Next: the local SSH logon from the README (key restricted to the bridge), then this MCP client entry,'
+Write-Output 'e.g. in claude_desktop_config.json:'
 $cfg = [ordered]@{ mcpServers = [ordered]@{ kraft = [ordered]@{ command = 'ssh'
-      args = @('-T', '-o', 'BatchMode=yes', ($env:USERNAME + '@localhost'), ($exe + ' bridge')) } } }
+      args = @('-T', '-i', $key, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', ($env:USERNAME + '@127.0.0.1')) } } }
 Write-Output ($cfg | ConvertTo-Json -Depth 5)
+Write-Output ('(The key line in administrators_authorized_keys forces: ' + $exe + ' bridge)')

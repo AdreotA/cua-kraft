@@ -1,7 +1,8 @@
 # Contributing: parallel feature threads
 
 Rules for several agents or people working on kraft at the same time. Goal: nobody touches another contributor's
-files, and `main` can be merged into a customization branch without conflicts at any time.
+files, `main` can be merged into a customization branch without conflicts at any time, and nothing private ever
+reaches this public repository (see "Public repository guard").
 
 ## Branches and folders
 
@@ -9,7 +10,7 @@ files, and `main` can be merged into a customization branch without conflicts at
 |---|---|---|
 | `main` | universal core, publishable | `../cua-kraft-main` |
 | `feat/<feature>` | one feature, branched from `main` | `../cua-kraft-<feature>` |
-| customization branch | based on `main`, only adds its own files (hosts, configuration, reports) | main folder `cua-kraft` |
+| customization branch | lives in a **separate private repository**, takes `main` in and only adds its own files (hosts, configuration, reports); never pushed here | main folder `cua-kraft` |
 
 ```
 git -C <main-folder> fetch origin
@@ -31,8 +32,8 @@ git -C <main-folder> worktree add ../cua-kraft-<feature> -b feat/<feature> main
    first install. Test host in your own `vps/hosts.json`:
    `"<testhost>-<feature>": {"user": "..", "address": "..", "root": "<base>\\kraft-<feature>"}`.
 5. Tests on the controller without a device: `python3 vps/test_kraft_call.py`.
-6. Done: merge `main` into the feature branch (`git merge main`), build and test again, push and open a PR
-   to `main` (see "Pull requests"). **Never merge it yourself.**
+6. Done: rebase the feature branch onto `main` (`git rebase main`; `main` keeps a linear history), build and test
+   again, push and open a PR to `main` (see "Pull requests"). **Never merge it yourself.**
 7. Clean up after the merge: remove the test instance on the test machine (unregister task `kraft-<feature>-agent`,
    delete the folder), `git worktree remove ../cua-kraft-<feature>`, delete the branch.
 
@@ -55,22 +56,19 @@ itself, because git cannot store a branch `x` next to `x/<name>`.
    A GitHub "Approve" is not possible because all threads work under the same account.
 3. **Merge** (only the review or integration thread, or a human): only if CI is green **and** the latest verdict
    comment reads `VERDICT: MERGE`. PRs with label `security` only after the repository owner has approved them in
-   the PR (comment "approved"). Merge type: merge commit (`gh pr merge --merge`), no squash, so the history of the
-   feature branches is kept.
-4. **Pass on:** Afterwards merge `main` into the customization branch (in the main folder `git merge main`, push).
-   Never merge the customization branch into `main` or into a feature branch.
-5. PRs that change only documentation (`**/*.md`, `docs/**`) do not trigger CI; the verdict is enough there.
+   the PR (comment "approved"). Merge type: squash or rebase (`gh pr merge --squash`), because `main` requires a
+   linear history.
+4. **Pass on:** Afterwards merge `main` into the customization branch (in the main folder `git merge main`, push it
+   to its private repository only). Never merge the customization branch into `main` or into a feature branch.
+5. All PRs run CI, also documentation-only ones (the checks are required).
 
-**Branch protection:** For private repositories without GitHub Pro, branch protection and rulesets are not available
-(`gh api repos/<repo>/branches/main/protection` and `…/rulesets` answer HTTP 403 "Upgrade to GitHub Pro").
-The rules above are therefore a **convention**: no direct push to `main` or the customization branch except the
-merge of `main` into the customization branch. Nothing paid is enabled.
+**Branch protection:** `main` is protected: changes only by PR, the CI checks "build and test (Windows)",
+"python tests and gitleaks (Linux)" and "privacy check" are required, linear history, no force pushes or deletion,
+also for admins.
 
-**CI and costs:** `.github/workflows/ci.yml` runs on PRs and on pushes to the integration branches (`main`,
-customization branch; pushes to `feat/**` and to `custom/**` run only
-through their PR). So always name PR branches `feat/<name>` or `custom/<name>`, otherwise every
-push costs a separate run.
-Not on documentation-only changes, no schedule; a new run cancels the previous one on the same branch, time limit
+**CI and costs:** `.github/workflows/ci.yml` runs on every PR and on pushes to `main` (pushes to `feat/**` run only
+through their PR; the guard below allows only `feat/<name>` branches here anyway).
+No schedule; a new run cancels the previous one on the same branch, time limit
 15 min per job. Jobs: "build and test (Windows)" (restore, build, test in Release; on push also the package as
 artifact `cua-kraft-<branch>-<sha>`) and "python tests and gitleaks (Linux)" (gitleaks with verified checksum,
 Python tests, plus `ci/extra-tests.sh` if a branch brings its own tests). Windows minutes count double against the
@@ -120,9 +118,40 @@ Not in the feature branch:
 - Hosts, IPs, user names, paths of a specific machine, allowlists of a specific machine, reports with real data:
   these belong in the customization branch.
 
+## Public repository guard
+
+This repository is public. Hosts, IPs, user names, personal paths, names of customers, companies or their
+programs, and reports with real data never go into it: not into files, commit messages, branch names, PR titles or
+PR texts. Three layers make sure of it:
+
+1. **Private pattern list**, never in this repository (it would reveal the terms it protects): one regex per line in
+   `~/.config/cua-kraft/private-patterns.txt` on every machine with a clone, and the same content as the Actions
+   secret `PRIVATE_PATTERNS`. Keep both in sync (`gh secret set PRIVATE_PATTERNS < file`).
+2. **pre-push hook** (`ci/pre-push`, install once per clone with `ci/install-pre-push.sh`): pushes to this
+   repository only to `feat/<name>`, only commits that descend from the public root commit alone (no old or private
+   history), and only when `ci/privacy_check.py` (generic rules plus the private list) and gitleaks find nothing in
+   the diff, the commit messages, author/committer and the branch names. Author and committer mails must be
+   `…@users.noreply.github.com`.
+3. **CI job "privacy check"** (`.github/workflows/privacy.yml`, required): the same checks on every PR, plus the
+   PR title and body, with the checker from the base branch. Logs name only location and rule number (`G<n>` generic,
+   `P<n>` line of the private list), never the matched text.
+
+Binary files (images, archives) need a reviewed entry `<blob id> <path>` in `ci/binary-allowlist.txt`
+(`git rev-parse HEAD:<path>` gives the blob id).
+
+**Core changes made in a customization branch** come here only as a cherry-pick or patch onto a new branch from
+`main`, never as a merge (a merge would carry the private history along; the hook refuses it):
+
+```
+git switch -c feat/<name> <public-remote>/main
+git cherry-pick <commit>          # or: git format-patch -1 <commit> --stdout | git am
+# rewrite the message in English and without private details, then push and open a PR
+```
+
 ## Checks before merging into `main`
 
-- CI green (build, `tests/Kraft.Tests`, `python3 vps/test_kraft_call.py`, gitleaks).
+- CI green (build, `tests/Kraft.Tests`, `python3 vps/test_kraft_call.py`, `python3 ci/test_privacy_check.py`,
+  gitleaks, privacy check).
 - Cleanliness: `gitleaks detect --no-banner --log-opts="main..feat/<feature>"` without findings, and no
   machine-specific details in the diff (`git diff main...feat/<feature>`).
 - `git diff --name-only --diff-filter=MD main...<customization-branch> --` stays empty (the customization branch

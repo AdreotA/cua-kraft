@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Repository
+- Public repository guard: CI job "privacy check" (`ci/privacy_check.py`, required) and a pre-push hook
+  (`ci/pre-push`, `ci/install-pre-push.sh`) check diffs, commit messages, authors, branch names and PR texts against
+  generic rules and a private pattern list kept outside the repository; findings name only location and rule.
+- CI runs on every PR, also documentation-only ones (its checks are required). `docs/CONTRIBUTING.md`: linear
+  history, core changes from a customization branch only by cherry-pick.
+
 ## 0.6.5 (2026-12-02)
 
 Preparation for the public repository; no change in behaviour.

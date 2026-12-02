@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""pre-push hook: guard pushes to the public repository AdreotA/cua-kraft.
+
+Install with ci/install-pre-push.sh (copies this hook and privacy_check.py to ~/.config/cua-kraft/hooks/, so a branch
+cannot weaken the checks it is checked by). Pushes to any other remote pass unchecked.
+
+A push to the public repository is refused when
+  H1  the target ref is not a feature branch refs/heads/feat/<name> (main, tags, other prefixes: only via PR / never)
+  H2  the pushed commit does not descend from the public root commit alone (foreign or old history, e.g. a
+      customization branch or a backup branch)
+  H3  the local branch is a customization or backup branch (custom/*, sicherung/*, public/*), whatever the target
+      name; the private customization branch itself is caught by H2 (old history) and by its name in H4
+  H4  privacy_check.py finds something in the diff, the commit messages, author/committer or the ref names
+      (requires the private pattern list ~/.config/cua-kraft/private-patterns.txt)
+  H5  gitleaks is missing or finds a secret in the pushed commits
+Findings name only location and rule number, never the matched text.
+"""
+import os
+import re
+import subprocess
+import sys
+
+PUBLIC_URL = re.compile(r"[:/]AdreotA/cua-kraft(\.git)?/?$", re.I)
+PUBLIC_ROOT = "c8be7caebbd630c1d9ea40dd0be18f6f44371564"
+FEATURE_REF = re.compile(r"^refs/heads/feat/[a-z0-9][a-z0-9._-]{0,40}$")
+PRIVATE_LOCAL = re.compile(r"^refs/heads/(custom/.*|sicherung/.*|public/.*)$")
+ZERO = "0" * 40
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATTERNS = os.path.expanduser("~/.config/cua-kraft/private-patterns.txt")
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def refuse(msg):
+    print(f"pre-push (public repo guard): REFUSED, {msg}", file=sys.stderr)
+
+
+def main():
+    remote, url = sys.argv[1], sys.argv[2]
+    urls = {url}
+    for key in ("url", "pushurl"):
+        rc, out = git("config", "--get-all", f"remote.{remote}.{key}")
+        if rc == 0:
+            urls.update(out.splitlines())
+    if not any(PUBLIC_URL.search(u) for u in urls):
+        return 0
+
+    ok = True
+    for line in sys.stdin.read().splitlines():
+        if not line.strip():
+            continue
+        local_ref, local_sha, remote_ref, remote_sha = line.split()
+        if not FEATURE_REF.match(remote_ref):
+            refuse(f"rule H1: target {remote_ref} is not a feature branch refs/heads/feat/<name>")
+            ok = False
+            continue
+        if local_sha == ZERO:          # deleting a feature branch
+            continue
+        if PRIVATE_LOCAL.match(local_ref):
+            refuse(f"rule H3: local branch {local_ref} belongs to the private repositories only")
+            ok = False
+            continue
+        rc, roots = git("rev-list", "--max-parents=0", local_sha)
+        if rc != 0 or roots.split() != [PUBLIC_ROOT]:
+            refuse(f"rule H2: {local_ref} contains history that does not start at the public root commit")
+            ok = False
+            continue
+        # base: what the remote already has (its main or the old tip of this branch), else the public root
+        base = PUBLIC_ROOT
+        for cand in (remote_sha, f"refs/remotes/{remote}/main"):
+            if cand != ZERO and git("cat-file", "-e", f"{cand}^{{commit}}")[0] == 0:
+                rc, mb = git("merge-base", cand, local_sha)
+                if rc == 0 and mb:
+                    base = mb
+                    break
+        check = [sys.executable, os.path.join(HERE, "privacy_check.py"), "--range", f"{base}..{local_sha}",
+                 "--tree", local_sha, "--ref", local_ref, "--ref", remote_ref,
+                 "--patterns", PATTERNS, "--require-private"]
+        if subprocess.run(check).returncode != 0:
+            refuse(f"rule H4: privacy check failed for {local_ref} (see findings above)")
+            ok = False
+            continue
+        try:
+            gl = subprocess.run(["gitleaks", "git", "--no-banner", "--redact", "--log-opts", f"{base}..{local_sha}", "."],
+                                capture_output=True, text=True)
+        except FileNotFoundError:
+            refuse("rule H5: gitleaks is not installed")
+            ok = False
+            continue
+        if gl.returncode != 0:
+            refuse(f"rule H5: gitleaks reports findings for {local_ref} (run gitleaks yourself to see them)")
+            ok = False
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

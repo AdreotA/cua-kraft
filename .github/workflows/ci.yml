@@ -1,12 +1,10 @@
-# CI for cua-kraft. Frugal (free tier): PRs and pushes to integration branches (not to the PR branches
-# feat/** and custom/**, those run via pull_request), no docs-only runs, no schedule, older runs on the same
-# branch are cancelled. One Windows job (counts double) and one short Linux job. Package artifact only on push,
-# 2 days (500 MB artifact storage in the free tier, one package ~35 MB).
+# CI for cua-kraft. Every PR (both jobs are required checks, so docs-only PRs run too) and pushes to main
+# (not docs-only), no schedule, older runs on the same branch are cancelled. One Windows job and one short Linux
+# job. Package artifact only on push, 2 days (500 MB artifact storage in the free tier, one package ~35 MB).
 name: ci
 
 on:
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**']
   push:
     branches-ignore: ['feat/**', 'custom/**']
     paths-ignore: ['**/*.md', 'docs/**']

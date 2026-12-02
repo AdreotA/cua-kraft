@@ -1,0 +1,58 @@
+# Privacy check for the public repository: every PR (also docs-only ones) and every push to main.
+# Checks added lines, file names and binary files of the diff, all commit messages, author/committer, the branch name
+# and the PR title and body with ci/privacy_check.py: generic rules (public, in the script) plus a private pattern
+# list from the secret PRIVATE_PATTERNS (never in the repository). The log names only location and rule number.
+# PRs from forks get no secrets, so the check fails there; a maintainer re-runs it on a branch of this repository.
+name: privacy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+concurrency:
+  group: privacy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    name: privacy check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check pull request
+        if: github.event_name == 'pull_request'
+        env:
+          PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 ci/test_privacy_check.py
+          # the checker of the base branch judges the PR, so a PR cannot weaken the check that runs on itself
+          # (first introduction: the PR's own version)
+          d="$RUNNER_TEMP/guard"; mkdir -p "$d"
+          git show "$BASE:ci/privacy_check.py" > "$d/privacy_check.py" 2>/dev/null || cp ci/privacy_check.py "$d/"
+          # reviewed binary files: the PR's list (a new entry shows up in the diff for review)
+          if [ -f ci/binary-allowlist.txt ]; then cp ci/binary-allowlist.txt "$d/"; fi
+          python3 "$d/privacy_check.py" --range "$BASE..$HEAD" --tree "$HEAD" --ref "$BRANCH" \
+            --text-env PR_TITLE --text-env PR_BODY --require-private
+      - name: check push
+        if: github.event_name == 'push'
+        env:
+          PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then r=(--range "$BEFORE..$AFTER"); else r=(); fi
+          python3 ci/privacy_check.py "${r[@]}" --tree "$AFTER" --require-private

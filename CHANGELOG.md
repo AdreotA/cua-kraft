@@ -4,9 +4,11 @@
 
 ### Added
 - `install/install-local.ps1`: install from a release package on the same Windows machine, without a Linux
-  controller (same base folder checks and hash handling as `install/deploy.sh`); the package now contains it together
-  with `install.ps1`, `safe-base.ps1` and `start-agent.vbs`. README quick start for one Windows PC and an MCP client
-  (local elevated SSH logon to `kraft.exe bridge`), and a short comparison with screenshot-based computer use.
+  controller. Same base folder check as `install/deploy.sh`; the package copy in the admin-only folder is verified
+  against the required `-Sha256`, and `install.ps1` and `start-agent.vbs` are taken from that verified copy (the script
+  itself and `safe-base.ps1` run from the extracted folder, so check the zip before extracting). The package now
+  contains `install/`. README quick start for one Windows PC and an MCP client (local SSH logon with a key restricted
+  to `kraft.exe bridge`), uninstall steps, and measured numbers against Cua Driver's accessibility tree.
 
 ### Repository
 - Public repository guard: CI job "privacy check" (`ci/privacy_check.py`, required) and a pre-push hook

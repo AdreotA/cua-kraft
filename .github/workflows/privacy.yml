@@ -1,7 +1,9 @@
-# Privacy check for the public repository: every PR (also docs-only ones) and every push to main.
-# Checks added lines, file names and binary files of the diff, all commit messages, author/committer, the branch name
-# and the PR title and body with ci/privacy_check.py: generic rules (public, in the script) plus a private pattern
-# list from the secret PRIVATE_PATTERNS (never in the repository). The log names only location and rule number.
+# Privacy check for the public repository: every PR (also docs-only ones) and every push to any branch or tag.
+# Checks added lines, file names and binary files of the diff, all commit messages, author/committer, the root of
+# the history, the branch name and the PR title and body with ci/privacy_check.py: generic rules (public, in the
+# script) plus a private pattern list from the secret PRIVATE_PATTERNS (never in the repository). The log names only
+# location and rule number. PR title, body and branch are read from the event file inside the script, never passed
+# through env (the step header would print them). The checkout is quiet (no list of fetched branches).
 # PRs from forks get no secrets, so the check fails there; a maintainer re-runs it on a branch of this repository.
 name: privacy
 
@@ -9,7 +11,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main]
+    branches: ['**']
+    tags: ['**']
 
 concurrency:
   group: privacy-${{ github.event.pull_request.number || github.ref }}
@@ -17,6 +20,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  PUBLIC_ROOT: c8be7caebbd630c1d9ea40dd0be18f6f44371564
 
 jobs:
   privacy:
@@ -26,27 +32,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
+      - name: fetch history quietly
+        run: |
+          git fetch -q --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main' \
+            ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null \
+            || git fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+      - name: unit tests (without the secret)
+        run: python3 ci/test_privacy_check.py 2>&1 | tail -3
       - name: check pull request
         if: github.event_name == 'pull_request'
         env:
           PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          python3 ci/test_privacy_check.py
-          # the checker of the base branch judges the PR, so a PR cannot weaken the check that runs on itself
-          # (first introduction: the PR's own version)
+          # the checker of the base branch judges the PR, so a PR cannot quietly weaken the checker it is judged by
+          # (until the base has a checker that knows --github-event: the PR's own version)
           d="$RUNNER_TEMP/guard"; mkdir -p "$d"
-          git show "$BASE:ci/privacy_check.py" > "$d/privacy_check.py" 2>/dev/null || cp ci/privacy_check.py "$d/"
+          if git show "$BASE:ci/privacy_check.py" > "$d/privacy_check.py" 2>/dev/null \
+             && grep -q -- '--github-event' "$d/privacy_check.py"; then :; else cp ci/privacy_check.py "$d/"; fi
           # reviewed binary files: the PR's list (a new entry shows up in the diff for review)
           if [ -f ci/binary-allowlist.txt ]; then cp ci/binary-allowlist.txt "$d/"; fi
-          python3 "$d/privacy_check.py" --range "$BASE..$HEAD" --tree "$HEAD" --ref "$BRANCH" \
-            --text-env PR_TITLE --text-env PR_BODY --require-private
+          python3 "$d/privacy_check.py" --range "$BASE..$HEAD" --tree "$HEAD" --public-root "$PUBLIC_ROOT" \
+            --github-event --require-private
       - name: check push
         if: github.event_name == 'push'
         env:
@@ -54,5 +64,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
         run: |
-          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then r=(--range "$BEFORE..$AFTER"); else r=(); fi
-          python3 ci/privacy_check.py "${r[@]}" --tree "$AFTER" --require-private
+          r=()
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then r=(--range "$BEFORE..$AFTER")
+          elif git cat-file -e "origin/main^{commit}" 2>/dev/null && [ "$(git rev-parse origin/main)" != "$AFTER" ]; then
+            r=(--range "origin/main..$AFTER"); fi
+          python3 ci/privacy_check.py "${r[@]}" --tree "$AFTER" --public-root "$PUBLIC_ROOT" --ref "$GITHUB_REF" \
+            --require-private

@@ -57,8 +57,9 @@ itself, because git cannot store a branch `x` next to `x/<name>`.
 3. **Merge** (only the review or integration thread, or a human): only if CI is green **and** the latest verdict
    comment reads `VERDICT: MERGE`. PRs with label `security` only after the repository owner has approved them in
    the PR (comment "approved"). Merge type: rebase only (`gh pr merge --rebase`; the repository allows nothing
-   else). `main` requires a linear history, and a squash or merge commit made by GitHub carries the merging
-   account's mail address as author instead of the noreply address of the commits.
+   else, `main` requires a linear history). Every commit GitHub writes while merging carries the merging account's
+   commit mail (author for squash, committer for rebase), so the merging account must have "Keep my email
+   addresses private" switched on in its GitHub settings; otherwise the privacy check on `main` fails (rule G6).
 4. **Pass on:** Afterwards merge `main` into the customization branch (in the main folder `git merge main`, push it
    to its private repository only). Never merge the customization branch into `main` or into a feature branch.
 5. All PRs run CI, also documentation-only ones (the checks are required).
@@ -146,7 +147,8 @@ Binary files (images, archives) need a reviewed entry `<blob id> <path>` in `ci/
 ```
 git switch -c feat/<name> <public-remote>/main
 git cherry-pick <commit>          # or: git format-patch -1 <commit> --stdout | git am
-# rewrite the message in English and without private details, then push and open a PR
+git commit --amend --reset-author # noreply identity; rewrite the message in English without private details
+# then push (the hook checks) and open a PR
 ```
 
 ## Checks before merging into `main`

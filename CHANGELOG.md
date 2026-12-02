@@ -8,7 +8,11 @@
   generic rules and a private pattern list kept outside the repository; findings name only location and rule.
 - CI runs on every PR, also documentation-only ones (its checks are required). `docs/CONTRIBUTING.md`: linear
   history, core changes from a customization branch only by cherry-pick.
-- PRs are merged by rebase only, so commits on `main` keep their noreply author.
+- PRs are merged by rebase only. Commits that GitHub creates when merging carry the merging account's commit mail,
+  so that account must keep its mail private in its GitHub settings; the push check on `main` reports any other mail.
+- Privacy check: PR title, body and branch are read from the event file (not printed by the step header), file
+  names that hit a rule are shown as a hash, the history must start at the public root commit, and every push to
+  any branch or tag is checked as well.
 
 ## 0.6.5 (2026-12-02)
 

@@ -3,6 +3,7 @@
 
 Uses a throw-away git repository and an artificial private term; the real private list is never needed here.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -101,6 +102,40 @@ class Repo(unittest.TestCase):
         self.assertEqual(1, rc)
         self.assertIn("author mail", err)
 
+    def test_committer_mail_must_be_noreply(self):
+        head = self.commit("a.txt", "x\n", "docs: x", env={"GIT_COMMITTER_EMAIL": BAD_MAIL})
+        rc, err = self.run_check("--range", f"{self.base}..{head}")
+        self.assertEqual(1, rc)
+        self.assertIn("committer mail", err)
+
+    def test_file_name_hit_is_hashed(self):
+        head = self.commit(f"{TERM}-notes.md", "harmless\n", "docs: notes")
+        rc, err = self.run_check("--range", f"{self.base}..{head}", "--tree", head)
+        self.assertEqual(1, rc)
+        self.assertIn("file name of file ", err)
+        self.assertNotIn(TERM, err.lower())
+
+    def test_foreign_root_is_refused(self):
+        self.git("checkout", "-q", "--orphan", "other")
+        other = self.commit("b.txt", "x\n", "other root")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--allow-unrelated-histories", "-m", "join", other)
+        rc, err = self.run_check("--tree", "HEAD", "--public-root", self.base)
+        self.assertEqual(1, rc)
+        self.assertIn("G8", err)
+        self.assertEqual(0, self.run_check("--tree", self.base, "--public-root", self.base)[0])
+
+    def test_pr_texts_from_event_file(self):
+        ev = os.path.join(self.d, "event.json")
+        with open(ev, "w") as f:
+            json.dump({"pull_request": {"title": f"fix {TERM}", "body": "ok", "head": {"ref": "feat/x"}}}, f)
+        env = dict(self.env, GITHUB_EVENT_PATH=ev)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "privacy_check.py"), "--github-event", "--require-private"],
+                           cwd=self.d, env=env, capture_output=True, text=True)
+        self.assertEqual(1, r.returncode)
+        self.assertIn("rule P1 at PR title line 1", r.stderr)
+        self.assertNotIn(TERM, r.stderr.lower())
+
     def test_binary_needs_allowlist(self):
         with open(os.path.join(self.d, "x.bin"), "wb") as f:
             f.write(b"\0\1\2 plain")
@@ -153,6 +188,27 @@ class Hook(unittest.TestCase):
                             f"refs/heads/custom/x {self.sha} refs/heads/feat/x {'0' * 40}")
         self.assertEqual(1, rc)
         self.assertIn("H3", err)
+
+    def test_mixed_history_refused(self):
+        """A branch that joined the public root with a foreign history (merge) is refused too."""
+        r = lambda *a: subprocess.run(["git", *a], cwd=self.d, env=self.env, check=True, capture_output=True,
+                                      text=True).stdout.strip()
+        r("checkout", "-q", "--orphan", "foreign")
+        r("commit", "-q", "--allow-empty", "-m", "foreign root")
+        foreign = r("rev-parse", "HEAD")
+        r("checkout", "-q", "--detach", self.sha)
+        r("merge", "-q", "--allow-unrelated-histories", "-m", "join", foreign)
+        head = r("rev-parse", "HEAD")
+        src = open(os.path.join(HERE, "pre-push")).read().replace(
+            'PUBLIC_ROOT = "c8be7caebbd630c1d9ea40dd0be18f6f44371564"', f'PUBLIC_ROOT = "{self.sha}"')
+        hook = os.path.join(self.d, "hook.py")
+        with open(hook, "w") as f:
+            f.write(src)
+        p = subprocess.run([sys.executable, hook, "kern", "git@github.com:AdreotA/cua-kraft.git"],
+                           input=f"refs/heads/feat/x {head} refs/heads/feat/x {'0' * 40}\n", cwd=self.d, env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(1, p.returncode)
+        self.assertIn("H2", p.stderr)
 
     def test_foreign_history_refused(self):
         rc, err = self.hook("git@github.com:AdreotA/cua-kraft.git",

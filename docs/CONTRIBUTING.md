@@ -56,8 +56,9 @@ itself, because git cannot store a branch `x` next to `x/<name>`.
    A GitHub "Approve" is not possible because all threads work under the same account.
 3. **Merge** (only the review or integration thread, or a human): only if CI is green **and** the latest verdict
    comment reads `VERDICT: MERGE`. PRs with label `security` only after the repository owner has approved them in
-   the PR (comment "approved"). Merge type: squash or rebase (`gh pr merge --squash`), because `main` requires a
-   linear history.
+   the PR (comment "approved"). Merge type: rebase only (`gh pr merge --rebase`; the repository allows nothing
+   else). `main` requires a linear history, and a squash or merge commit made by GitHub carries the merging
+   account's mail address as author instead of the noreply address of the commits.
 4. **Pass on:** Afterwards merge `main` into the customization branch (in the main folder `git merge main`, push it
    to its private repository only). Never merge the customization branch into `main` or into a feature branch.
 5. All PRs run CI, also documentation-only ones (the checks are required).

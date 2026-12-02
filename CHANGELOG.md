@@ -8,6 +8,7 @@
   generic rules and a private pattern list kept outside the repository; findings name only location and rule.
 - CI runs on every PR, also documentation-only ones (its checks are required). `docs/CONTRIBUTING.md`: linear
   history, core changes from a customization branch only by cherry-pick.
+- PRs are merged by rebase only, so commits on `main` keep their noreply author.
 
 ## 0.6.5 (2026-12-02)
 

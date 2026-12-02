@@ -1,0 +1,15 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Kraft Test-MSI" Manufacturer="cua-kraft test" Version="1.0.0" UpgradeCode="6f1d2a52-3c0e-4c7b-9a51-0b7e6d1f2a13" Scope="perMachine">
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="KraftTestMsi" />
+    </StandardDirectory>
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Source="readme.txt" />
+      </Component>
+    </Feature>
+    <WixVariable Id="WixUILicenseRtf" Value="license.rtf" />
+    <ui:WixUI Id="WixUI_Minimal" />
+  </Package>
+</Wix>

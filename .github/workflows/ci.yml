@@ -1,0 +1,91 @@
+# CI for cua-kraft. Frugal (free tier): PRs and pushes to integration branches (not to the PR branches
+# feat/** and custom/**, those run via pull_request), no docs-only runs, no schedule, older runs on the same
+# branch are cancelled. One Windows job (counts double) and one short Linux job. Package artifact only on push,
+# 2 days (500 MB artifact storage in the free tier, one package ~35 MB).
+name: ci
+
+on:
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
+  push:
+    branches-ignore: ['feat/**', 'custom/**']
+    paths-ignore: ['**/*.md', 'docs/**']
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: build and test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}\.nuget\packages
+          key: nuget-${{ hashFiles('agent/**/*.csproj', 'tests/**/*.csproj') }}
+          restore-keys: nuget-
+      - name: restore
+        run: |
+          dotnet restore agent/Kraft.csproj
+          dotnet restore agent/w/KraftW.csproj
+          dotnet restore tests/Kraft.Tests/Kraft.Tests.csproj
+      - name: build
+        run: |
+          dotnet build agent/Kraft.csproj -c Release --no-restore
+          dotnet build agent/w/KraftW.csproj -c Release --no-restore
+      - name: test
+        run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release --no-restore
+      - name: package
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: ./install/build.ps1 -Root .
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: cua-kraft-${{ github.ref_name }}-${{ github.sha }}
+          path: cua-kraft.zip
+          retention-days: 2
+          if-no-files-found: error
+
+  linux:
+    name: python tests and gitleaks (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        env:
+          GL_VERSION: '8.21.2'
+          GL_SHA256: '5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba'
+        run: |
+          f="gitleaks_${GL_VERSION}_linux_x64.tar.gz"
+          curl -sSfLo "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GL_VERSION}/$f"
+          echo "$GL_SHA256  $f" | sha256sum -c -
+          tar -xzf "$f" gitleaks
+          ./gitleaks detect --no-banner --redact -v --source .
+      - name: systemd --user for the daemon tests
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for i in $(seq 1 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.5; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: kraft-call
+        run: python3 vps/test_kraft_call.py
+      # extension point: a customization branch can bring its own tests in ci/extra-tests.sh (Linux, bash)
+      - name: extra tests (ci/extra-tests.sh, if present)
+        if: hashFiles('ci/extra-tests.sh') != ''
+        run: bash ci/extra-tests.sh

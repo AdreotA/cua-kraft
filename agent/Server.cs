@@ -1,0 +1,386 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Kraft;
+
+/// MCP server (JSON-RPC, one line per message) on \\.\pipe\<instance> (default cua-kraft), only for the current user.
+/// Unknown tools are forwarded unchanged to cua-driver (upstream), so agents need only one endpoint.
+static class Server
+{
+    public static string PipeName => Config.Instance;
+    public const string Version = "0.6.5";
+    static readonly JsonSerializerOptions JsonOpt = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
+    static readonly SemaphoreSlim toolGate = new(1, 1);
+    static readonly List<Thread> abandoned = new();
+    static readonly Dictionary<long, DateTime> poisoned = new();
+    static readonly HashSet<int> launched = new();
+    static long lastActivity = Environment.TickCount64;
+    static int active;
+
+    public static bool Poisoned(IntPtr h)
+    {
+        lock (poisoned) return poisoned.TryGetValue((long)h, out var t) && DateTime.UtcNow < t;
+    }
+
+    public static int Run()
+    {
+        try { Config.Load(); }
+        catch (Exception e) { Log.Init(); Log.Write("config.json unreadable: " + e.Message + ", exiting"); return 1; }
+        using var mutex = new Mutex(true, "Local\\" + Config.TaskName, out bool created);
+        if (!created) return 0;
+        Log.Init();
+        var initDone = new ManualResetEventSlim();
+        Exception initErr = null;
+        // create the UIA object once in the MTA (usable from all MTA worker threads)
+        var it = new Thread(() => { try { Uia.Init(); } catch (Exception e) { initErr = e; } initDone.Set(); });
+        it.SetApartmentState(ApartmentState.MTA);
+        it.Start();
+        initDone.Wait();
+        if (initErr != null) { Log.Write("UIA init failed: " + initErr); return 1; }
+        try { Extensions.Load(Tools.CoreNames, Uia.CoreActions); }
+        catch (Exception e) { Log.Write("extensions cannot be loaded: " + e.Message + ", exiting"); return 1; }
+        bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        var risky = Environment.GetEnvironmentVariables().Keys.Cast<string>()
+            .Where(k => new[] { "CORECLR_", "COR_", "COMPLUS_", "DOTNET_" }.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(k => k).ToList();
+        Log.Write($"start pid={Environment.ProcessId} v{Version} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={elevated} allow={string.Join(",", Config.Allow)} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
+
+        new Thread(() =>
+        {
+            long prev = Environment.TickCount64;
+            while (true)
+            {
+                Thread.Sleep(5000);
+                long now = Environment.TickCount64;
+                // stall detection: process/VM did not run for a while (e.g. VM without CPU time)
+                if (now - prev > 13000) Log.Write("gap: " + (now - prev - 5000) + " ms without execution (VM/process paused?)");
+                prev = now;
+                if (Volatile.Read(ref active) == 0 && Environment.TickCount64 - Interlocked.Read(ref lastActivity) > Config.IdleMinutes * 60_000L)
+                {
+                    Log.Write("idle " + Config.IdleMinutes + " min, exiting");
+                    Environment.Exit(0);
+                }
+            }
+        }) { IsBackground = true }.Start();
+
+        NamedPipeServerStream Create(bool first) => new NamedPipeServerStream(PipeDirection.InOut, true, false,
+            Native.CreateSecurePipe(PipeName, WindowsIdentity.GetCurrent().User.Value, first));
+        NamedPipeServerStream srv;
+        try { srv = Create(true); }
+        catch (Exception e)
+        {
+            Log.Write("Pipe " + PipeName + " cannot be created (in use or no permission): " + e.Message + ", exiting");
+            return 5;
+        }
+        while (true)
+        {
+            srv.WaitForConnection();
+            // create the next instance BEFORE serving the client: the name is never free (otherwise someone
+            // else could re-create it with their own security descriptor)
+            NamedPipeServerStream next = null;
+            while (next == null)
+            {
+                try { next = Create(false); }
+                catch (Exception e) { Log.Write("pipe instance: " + e.Message); Thread.Sleep(500); }
+            }
+            var cur = srv;
+            new Thread(() => Client(cur)) { IsBackground = true }.Start();
+            srv = next;
+        }
+    }
+
+    static void Client(NamedPipeServerStream s)
+    {
+        Interlocked.Increment(ref active);
+        Upstream up = null;
+        try
+        {
+            using var r = new StreamReader(s, new UTF8Encoding(false));
+            var w = new StreamWriter(s, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+            string line;
+            while ((line = r.ReadLine()) != null)
+            {
+                Interlocked.Exchange(ref lastActivity, Environment.TickCount64);
+                JsonNode req;
+                try { req = JsonNode.Parse(line); } catch { continue; }
+                up ??= new Upstream();
+                var resp = Handle(req, up);
+                if (resp != null) w.WriteLine(resp.ToJsonString(JsonOpt));
+                Interlocked.Exchange(ref lastActivity, Environment.TickCount64);
+                if (exitAfterReply) { Log.Write("too many hung worker threads, exiting (restart on next call)"); Environment.Exit(3); }
+            }
+        }
+        catch (IOException) { }
+        catch (Exception e) { Log.Write("client error: " + e.Message); }
+        finally { Interlocked.Decrement(ref active); up?.Dispose(); try { s.Dispose(); } catch { } }
+    }
+
+    static volatile bool exitAfterReply;
+
+    static JsonObject Handle(JsonNode req, Upstream up)
+    {
+        var id = req["id"]?.DeepClone();
+        var method = (string)req["method"];
+        if (id == null) return null;   // Notification
+        JsonNode result;
+        try
+        {
+            switch (method)
+            {
+                case "initialize":
+                    result = new JsonObject
+                    {
+                        ["protocolVersion"] = (string)req["params"]?["protocolVersion"] ?? "2025-06-18",
+                        ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+                        ["serverInfo"] = new JsonObject { ["name"] = "cua-kraft", ["version"] = Version },
+                        ["instructions"] = Tools.Instructions + Tools.PassInstructions,
+                    };
+                    break;
+                case "ping": result = new JsonObject(); break;
+                case "tools/list":
+                {
+                    var o = new JsonObject { ["tools"] = Tools.ListWithUpstream(up) };
+                    foreach (var kv in up.ListMeta) o[kv.Key] = kv.Value?.DeepClone();
+                    result = o;
+                    break;
+                }
+                case "tools/call":
+                {
+                    var p = req["params"] as JsonObject;
+                    var name = (string)p?["name"];
+                    if (p?["arguments"] is JsonNode an && an is not JsonObject)
+                        return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = -32602, ["message"] = "Invalid params: arguments must be an object" } };
+                    if (name != null && !Tools.Own(name))
+                    {
+                        if (!Config.Passthrough || Config.PassDeny.Contains(name))
+                        {
+                            Log.Write($"pass {name} -> not_allowed (config.json passthrough)");
+                            return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject
+                            {
+                                ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = new JsonObject { ["code"] = "not_allowed",
+                                    ["error"] = "Tool " + name + " is blocked in cua-kraft: " + (Config.Passthrough ? "listed in passthrough_deny" : "passthrough is off") +
+                                    " (config.json in the program folder, changeable only elevated). Blocked by default: " + string.Join(", ", Config.PassDenyDefault) }.ToJsonString(JsonOpt) }),
+                                ["isError"] = true,
+                            } };
+                        }
+                        return Pass(id, p, up);
+                    }
+                    result = Call(p);
+                    break;
+                }
+                default:
+                    return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "unknown: " + method } };
+            }
+        }
+        catch (Exception e)
+        {
+            return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = -32603, ["message"] = e.Message } };
+        }
+        return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
+    }
+
+    static JsonObject Call(JsonObject p)
+    {
+        var name = (string)p?["name"];
+        var args = p?["arguments"] as JsonObject ?? new JsonObject();
+        var sw = Stopwatch.StartNew();
+        JsonObject res = null;
+        string err = null, code = null;
+        JsonObject extra = null;
+        int budget = Tools.Budget(name, args);
+        var holder = new long[1];
+        if (!toolGate.Wait(Math.Min(budget, 2000)))
+        { code = "busy"; err = "another call is still running"; }
+        else
+        {
+            try
+            {
+                Exception ex = null;
+                var th = new Thread(() =>
+                {
+                    Wins.Holder = holder;
+                    try { res = Tools.Run(name, args); }
+                    catch (Exception e) { ex = e; }
+                }) { IsBackground = true };
+                th.SetApartmentState(ApartmentState.MTA);
+                th.Start();
+                if (!th.Join(budget + 2000))
+                {
+                    code = "timeout";
+                    err = "time limit of " + (budget + 2000) + " ms exceeded; window blocked for 60 s";
+                    // no window enumeration in the client thread (could block itself): value comes from the worker thread
+                    if (Volatile.Read(ref holder[0]) != 0) lock (poisoned) poisoned[holder[0]] = DateTime.UtcNow.AddSeconds(60);
+                    lock (abandoned)
+                    {
+                        abandoned.Add(th);
+                        abandoned.RemoveAll(t => !t.IsAlive);
+                        if (abandoned.Count >= 3) exitAfterReply = true;
+                    }
+                }
+                else if (ex is ToolError te) { code = te.Code; err = te.Message; extra = te.Extra; }
+                else if (ex is System.Runtime.InteropServices.COMException ce)
+                {
+                    // UIA errors with their meaning (element_gone, uia_timeout) instead of a bare "error"
+                    var te2 = Uia.FromCom(ce, name); code = te2.Code; err = te2.Message; Log.Write("exception in " + name + ": " + ex);
+                }
+                else if (ex != null) { code = "error"; err = ex.GetType().Name + ": " + ex.Message; Log.Write("exception in " + name + ": " + ex); }
+            }
+            finally { toolGate.Release(); }
+        }
+        JsonObject img = null;
+        if (res?["_image"] is JsonObject im) { res.Remove("_image"); img = im; }
+        var outObj = res ?? new JsonObject { ["code"] = code, ["error"] = err };
+        if (res == null && extra != null) foreach (var kv in extra.ToList()) { extra.Remove(kv.Key); outObj[kv.Key] = kv.Value; }
+        Log.Write($"{name} {Log.Redact(args)} -> {(res != null ? "ok " + ((string)res["effect"] ?? (img != null ? (string)res["method"] + " " + res["width"] + "x" + res["height"] + " " + res["bytes"] + "B" : "")) : code)} {sw.ElapsedMilliseconds}ms");
+        var content = new JsonArray();
+        if (img != null) content.Add(new JsonObject { ["type"] = "image", ["mimeType"] = img["mimeType"]?.DeepClone(), ["data"] = img["data"]?.DeepClone() });
+        content.Add(new JsonObject { ["type"] = "text", ["text"] = outObj.ToJsonString(JsonOpt) });
+        return new JsonObject { ["content"] = content, ["isError"] = res == null };
+    }
+
+    /// Unknown tool to cua-driver, response like the "cua-driver mcp" proxy: tool errors as result.isError,
+    /// transport errors as JSON-RPC error -32603.
+    static JsonObject Pass(JsonNode id, JsonObject p, Upstream up)
+    {
+        var sw = Stopwatch.StartNew();
+        var name = (string)p["name"];
+        var args = p["arguments"] as JsonObject;
+        string note = null;
+        JsonObject result;
+        try
+        {
+            var sent = up.DesktopPixelFix(name, args, out note);
+            result = up.Call(name, sent);
+        }
+        catch (UpstreamError e)
+        {
+            Log.Write($"pass {name} {Log.Redact(args)} -> upstream {e.Code} {sw.ElapsedMilliseconds}ms");
+            return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject
+            { ["code"] = -32603, ["message"] = "daemon transport error forwarding `" + name + "`: " + e.Message + " (cua-kraft: " + e.Code + ")" } };
+        }
+        if (note != null)
+        {
+            // as a separate text part so the caller sees it too (MCP clients ignore unknown fields)
+            result["_kraft"] = new JsonObject { ["hint"] = note };
+            if (result["content"] is JsonArray ca) ca.Add(new JsonObject { ["type"] = "text", ["text"] = "cua-kraft: " + note });
+        }
+        bool isErr = (bool?)result["isError"] == true;
+        Log.Write($"pass {name} {Log.Redact(args)} -> {(isErr ? "isError" : "ok")}{(note != null ? " px" : "")} {sw.ElapsedMilliseconds}ms");
+        return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
+    }
+
+    // ------------------------------------------------------------ launch / kill (own processes only)
+
+    public static JsonObject Launch(JsonObject a)
+    {
+        var key = a.Str("name") ?? throw new ToolError("bad_args", "name missing");
+        if (!Config.Launch.TryGetValue(key, out var cmd))
+            throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch", new JsonObject
+            { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
+        var before = Wins.All().Select(x => x.H).ToHashSet();
+        // Working folder: the program's own folder (older programs write next to their EXE: an MFC program said
+        // "no write access to path %s" when started in System32, 26.11.2026); never kraft's folder (the program would
+        // block updating bin), otherwise System32.
+        var exeDir = Path.IsPathRooted(cmd[0]) ? Path.GetDirectoryName(cmd[0]) : null;
+        var wd = Decide.LaunchDir(exeDir, exeDir != null && Directory.Exists(exeDir),
+            Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('\\', '/')), Environment.SystemDirectory);
+        var psi = new ProcessStartInfo(cmd[0]) { UseShellExecute = false, WorkingDirectory = wd };
+        foreach (var x in cmd.Skip(1)) psi.ArgumentList.Add(x);
+        var p = Process.Start(psi);
+        lock (launched) launched.Add(p.Id);
+        var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
+        while (!dl.Over)
+        {
+            Thread.Sleep(200);
+            var w = Wins.All().FirstOrDefault(x => !before.Contains(x.H) && x.Pid == p.Id && !x.IsMenu && x.Title != "");
+            if (w != null) return new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+        }
+        return new JsonObject { ["pid"] = p.Id, ["window"] = null, ["working_dir"] = wd, ["hint"] = "process is running, but no new window seen", ["ms"] = dl.Ms };
+    }
+
+    public static JsonObject Kill(JsonObject a)
+    {
+        int pid = a.Int("pid", 0);
+        lock (launched)
+            if (!launched.Contains(pid)) throw new ToolError("not_allowed", "only processes started by cua-kraft (launch) may be killed");
+        try { using var p = Process.GetProcessById(pid); p.Kill(); p.WaitForExit(5000); }
+        catch (ArgumentException) { }
+        lock (launched) launched.Remove(pid);
+        return new JsonObject { ["pid"] = pid, ["killed"] = true };
+    }
+}
+
+/// stdio <-> pipe (invoked via SSH). Starts the agent via the scheduled task if the pipe is missing.
+static class Bridge
+{
+    public static int Run()
+    {
+        try { Config.Load(); }
+        catch (Exception e) { Console.Error.WriteLine("kraft bridge: config.json unreadable: " + e.Message); return 2; }
+        NamedPipeClientStream c = null;
+        var dl = new Deadline(20000);
+        bool started = false;
+        while (true)
+        {
+            c = new NamedPipeClientStream(".", Server.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            try { c.Connect(started ? 1000 : 300); break; }
+            catch (TimeoutException) { c.Dispose(); }
+            catch (IOException) { c.Dispose(); }
+            if (dl.Over) { Console.Error.WriteLine("kraft bridge: agent not reachable (task " + Config.TaskName + "?)"); return 4; }
+            if (!started)
+            {
+                started = true;
+                try
+                {
+                    var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn " + Config.TaskName)
+                    { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true });
+                    p.WaitForExit(10000);
+                }
+                catch (Exception e) { Console.Error.WriteLine("kraft bridge: schtasks: " + e.Message); }
+            }
+            Thread.Sleep(200);
+        }
+        var bad = Native.CheckPipeServer(c.SafePipeHandle.DangerousGetHandle());
+        if (bad != null) { Console.Error.WriteLine("kraft bridge: " + bad + " - aborting"); c.Dispose(); return 6; }
+        var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+        var stdout = Console.OpenStandardOutput();
+        var pr = new StreamReader(c, new UTF8Encoding(false));
+        var pw = new StreamWriter(c, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        int pending = 0;
+        var done = new ManualResetEventSlim();
+        var outT = new Thread(() =>
+        {
+            try
+            {
+                string l;
+                while ((l = pr.ReadLine()) != null)
+                {
+                    var b = Encoding.UTF8.GetBytes(l + "\n");
+                    stdout.Write(b, 0, b.Length);
+                    stdout.Flush();
+                    if (l.Contains("\"id\"")) Interlocked.Decrement(ref pending);
+                }
+            }
+            catch { }
+            done.Set();
+        }) { IsBackground = true };
+        outT.Start();
+        string line;
+        while ((line = stdin.ReadLine()) != null)
+        {
+            if (line.Trim() == "") continue;
+            try { if (JsonNode.Parse(line)?["id"] != null) Interlocked.Increment(ref pending); } catch { }
+            try { pw.WriteLine(line); } catch { break; }
+        }
+        // stdin closed: wait for pending responses (at most 10 min), then exit
+        var wait = new Deadline(600_000);
+        while (Volatile.Read(ref pending) > 0 && !done.IsSet && !wait.Over) Thread.Sleep(20);
+        c.Dispose();
+        return 0;
+    }
+}

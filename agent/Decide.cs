@@ -1,0 +1,217 @@
+namespace Kraft;
+
+/// Platform-independent decisions of the core (unit-tested in tests/Kraft.Tests, no UIA, no Win32).
+static class Decide
+{
+    /// Name comparison as a user reads it: without "&" accelerators, without "\t shortcut", without trailing "..."/"…",
+    /// trimmed, case-insensitive.
+    public static string Norm(string s)
+    {
+        if (s == null) return "";
+        var t = s.Split('\t')[0].Replace("&", "").Trim();
+        if (t.EndsWith("...")) t = t[..^3];
+        if (t.EndsWith("…")) t = t[..^1];
+        return t.Trim().ToLowerInvariant();
+    }
+
+    /// Result of resolving a within scope: index of the chosen match, or an error code.
+    public record ScopeResult(int Pick, string Error, bool Unconfirmed);
+
+    /// found: matches of the within selector (the search asked for index+1, or 2 to see ambiguity); index: within.index
+    /// or -1; truncated: the search stopped early (time/elements); isRef: within is an ID from read/find.
+    /// More than one match without index is "ambiguous_within" (never pick one silently); a single match from a truncated
+    /// search is "unconfirmed" (a second match may exist): not used, the caller retries with more time.
+    public static ScopeResult Scope(int found, int index, bool truncated, bool isRef)
+    {
+        if (index >= 0) return found > index ? new(index, null, false) : new(-1, "not_found", false);
+        if (found == 0) return new(-1, "not_found", false);
+        if (found > 1 && !isRef) return new(-1, "ambiguous_within", false);
+        if (truncated && !isRef) return new(-1, "unconfirmed", true);
+        return new(0, null, false);
+    }
+
+    /// Time for one search attempt in act/menu (they retry until their deadline while the target is missing): normally at
+    /// most 4 s so that a UI that is still building gets several attempts; if the previous attempt was cut off by time,
+    /// the window is simply slow and the next attempt gets everything that is left.
+    public static int AttemptMs(bool lastCutByTime, long leftMs) =>
+        (int)Math.Max(500, lastCutByTime ? leftMs : Math.Min(4000, leftMs));
+
+    /// Share of an attempt for resolving the within scope; the target search inside the scope needs the rest.
+    public static int ScopeMs(long attemptLeftMs) => (int)Math.Max(800, attemptLeftMs * 6 / 10);
+
+    /// Entry of a selection list to choose for text: exact (Norm) match, never a prefix (a wrong entry is worse than an
+    /// error). -1 = none.
+    /// Exactly the same text (ordinal) wins; otherwise one entry equal after Norm (case, spaces); several such entries
+    /// = -2 (ambiguous, never the first one).
+    public static int ComboIndex(IReadOnlyList<string> items, string text)
+    {
+        for (int i = 0; i < items.Count; i++)
+            if (items[i] == text) return i;
+        var want = Norm(text);
+        int hit = -1;
+        for (int i = 0; i < items.Count; i++)
+            if (items[i] != null && Norm(items[i]) == want) { if (hit >= 0) return -2; hit = i; }
+        return hit;
+    }
+
+    /// Offsets of pszText and cchTextMax in LVITEMW: 64-bit 24/32 (pointer aligned to 8), 32-bit 20/24.
+    /// mask, iItem, iSubItem, state, stateMask (offsets 0..19) are the same in both.
+    public static (int text, int max) LvItemTextOffsets(bool wow64) => wow64 ? (20, 24) : (24, 32);
+
+    /// Caption of an input field from the layout (rect = x, y, width, height): the nearest text to the left on the same
+    /// line, otherwise the nearest text directly above (at most 30 px). The Win32 UIA proxy names a field after the
+    /// preceding static in the tab order; that can be a help text to the right of it.
+    public static string LabelFromLayout(double[] f, IEnumerable<(string name, double[] r)> texts)
+    {
+        var l = texts.Where(t => !string.IsNullOrWhiteSpace(t.name) && t.r != null && t.r.Length == 4 && t.r[2] > 0).ToList();
+        double fy = f[1] + f[3] / 2;
+        string best = null; double bestDx = double.MaxValue;
+        foreach (var (name, r) in l)
+        {
+            double right = r[0] + r[2];
+            if (right <= f[0] + 4 && fy >= r[1] - 2 && fy <= r[1] + r[3] + 2 && f[0] - right < bestDx) { bestDx = f[0] - right; best = name; }
+        }
+        if (best == null)
+        {
+            double bestDy = double.MaxValue;
+            foreach (var (name, r) in l)
+            {
+                double bottom = r[1] + r[3];
+                bool overlap = r[0] < f[0] + f[2] && r[0] + r[2] > f[0];
+                if (overlap && bottom <= f[1] + 2 && f[1] - bottom < 30 && f[1] - bottom < bestDy) { bestDy = f[1] - bottom; best = name; }
+            }
+        }
+        return best?.Trim().TrimEnd(':').Trim();
+    }
+
+    /// Window fingerprints (Uia.Signature): first line "C" = complete, "T" = cut off by time, then one line per element.
+    /// A walk cut off by time ends at a different element each time; comparing whole strings then reported a "reaction"
+    /// that did not happen (measured 25.11.2026 with a 120-row list). Compare only the part both walks saw.
+    public static bool SignatureDiffers(string a, string b)
+    {
+        if (a == null || b == null) return false;
+        if (a.StartsWith("C\n") && b.StartsWith("C\n")) return a != b;
+        var la = a.Split('\n'); var lb = b.Split('\n');
+        int n = Math.Min(la.Length, lb.Length) - 1;   // the last line of a cut-off walk may be incomplete
+        for (int i = 1; i < n; i++) if (la[i] != lb[i]) return true;
+        return false;
+    }
+
+    /// Menu entry as the user reads it: without the "&" accelerator marker ("&&" is a literal "&").
+    public static string MenuText(string s) => (s ?? "").Replace("&&", "\u0001").Replace("&", "").Replace("\u0001", "&");
+
+    /// Button that is clicked with WM_COMMAND(BN_CLICKED) posted to its parent instead of a UIA call. The message returns
+    /// at once; UIA Invoke on a WinForms button runs the click handler inside the UIA call, and if the handler opens a
+    /// modal dialog (MessageBox), the call does not return and UIA to the whole process times out until the dialog is
+    /// closed (real case 01.12.2026, a restart tool: the confirmation box could not be read or answered).
+    /// cls: window class, style: GWL_STYLE, uiaRole: UIA role of the element, null on the native path (no UIA).
+    public static bool CommandButton(string cls, long style, string uiaRole)
+    {
+        int t = (int)(style & 0xF);
+        if (cls == "Button") return t is 0 or 1 or 0xC or 0xD or 0xE or 0xF;   // push, default, split, command link
+        if (cls != null && cls.StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase))
+            // WinForms reflects BN_CLICKED to the button (OnClick). Check boxes and radio buttons share the class: with
+            // UIA only role Button; without UIA push or owner-drawn (FlatStyle Standard draws itself: BS_OWNERDRAW).
+            return uiaRole == null ? t is 0 or 1 or 0xB : uiaRole == "Button";
+        return false;
+    }
+
+    /// Target of an act on a dialog button without UIA: name (as read, without "&"), name_contains or aid (control ID).
+    /// At least one of them is needed; all given ones must match.
+    public static bool NativeButtonMatch(string text, int ctlId, string name, string nameContains, string aid)
+    {
+        if (name == null && nameContains == null && aid == null) return false;
+        if (name != null && Norm(text) != Norm(name)) return false;
+        if (nameContains != null && !MenuText(text).Contains(nameContains, StringComparison.OrdinalIgnoreCase)) return false;
+        if (aid != null && aid != ctlId.ToString()) return false;
+        return true;
+    }
+
+    /// Working folder for launch: the program's folder if it exists and is not inside kraft's own installation
+    /// (kraftRoot = folder above bin), otherwise System32.
+    public static string LaunchDir(string exeDir, bool exists, string kraftRoot, string system32)
+    {
+        if (string.IsNullOrEmpty(exeDir) || !exists) return system32;
+        var d = exeDir.TrimEnd('\\', '/') + "\\";
+        var k = string.IsNullOrEmpty(kraftRoot) ? null : kraftRoot.TrimEnd('\\', '/') + "\\";
+        if (k != null && d.StartsWith(k, StringComparison.OrdinalIgnoreCase)) return system32;
+        return exeDir;
+    }
+
+    /// Show the layout label next to the UIA name only when it says something else.
+    public static bool LabelDiffers(string label, string name) =>
+        label != null && Norm(label) != Norm((name ?? "").Trim().TrimEnd(':'));
+
+    /// Text for a date/time picker: "yyyy-MM-dd", "dd.MM.yyyy", each optionally with " HH:mm[:ss]", or only "HH:mm[:ss]".
+    /// Date or time missing: taken from current (the control's value now). Null = not a valid date/time.
+    public static DateTime? DateTimeValue(string text, DateTime current)
+    {
+        var t = (text ?? "").Trim().Replace('T', ' ');
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var st = System.Globalization.DateTimeStyles.None;
+        foreach (var f in new[] { "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "d.M.yyyy HH:mm:ss", "d.M.yyyy HH:mm" })
+            if (DateTime.TryParseExact(t, f, inv, st, out var dt)) return dt;
+        foreach (var f in new[] { "yyyy-MM-dd", "d.M.yyyy" })
+            if (DateTime.TryParseExact(t, f, inv, st, out var d)) return d.Date + current.TimeOfDay;
+        foreach (var f in new[] { "H:mm:ss", "H:mm" })
+            if (DateTime.TryParseExact(t, f, inv, st, out var tm)) return current.Date + tm.TimeOfDay;
+        return null;
+    }
+
+    /// Mnemonic of a menu bar entry ("&Alarm" -> 'a', "&&" is a literal "&"); '\0' if none.
+    public static char Mnemonic(string text)
+    {
+        var s = text ?? "";
+        for (int i = 0; i < s.Length - 1; i++)
+        {
+            if (s[i] != '&') continue;
+            if (s[i + 1] == '&') { i++; continue; }
+            return char.ToLowerInvariant(s[i + 1]);
+        }
+        return '\0';
+    }
+
+    /// Top menu to open natively by its mnemonic: index into items (texts of the menu bar) whose normalized text is want
+    /// and whose mnemonic no other entry shares (Windows would open the first one with that letter). -1 = use UIA.
+    public static int BarMenuByMnemonic(IReadOnlyList<string> items, string want)
+    {
+        var w = Norm(want);
+        var hits = Enumerable.Range(0, items.Count).Where(i => Norm(items[i]) == w).ToList();
+        if (hits.Count != 1) return -1;
+        var m = Mnemonic(items[hits[0]]);
+        if (m == '\0' || items.Count(x => Mnemonic(x) == m) != 1) return -1;
+        return hits[0];
+    }
+
+    /// Effect of set_value/type after the value check:the value is in the field (changed) but nothing outside the
+    /// field reacted. Win32 dialogs: "value_set" (before 0.6.0 "unchanged", which read as "nothing happened").
+    public static string InputEffect(string effect, bool reacted, bool win32Input, bool sameAsBefore)
+    {
+        if (effect != "changed" || reacted) return effect;
+        if (sameAsBefore) return "already";
+        return win32Input ? "value_set" : effect;
+    }
+
+    /// Edge lines of a window image that are black although the window does not paint them: the thin border DWM draws
+    /// around classic windows is not part of PrintWindow's image and comes back as (0,0,0) (measured 30.11.2026 on an
+    /// MFC window: left, right and bottom line 96 to 100 % black, on screen the same line is gray 190).
+    /// dark(side, i) = share of black pixels in line i (0 = outermost) of side 0 left, 1 top, 2 right, 3 bottom.
+    /// Per side the outer run of lines that are at least 60 % black is trimmed (the title bar rows on the left and right
+    /// line are painted, in a small dialog that is up to a third), if it is at most MaxBorder lines thick and the next
+    /// line inwards has less than half the black share of the last trimmed one; a black area that continues inwards is
+    /// content and stays. Never trims more than a quarter of the width or height. Returns {left, top, right, bottom}.
+    public const int MaxBorder = 3;
+    public static int[] EdgeTrim(Func<int, int, double> dark, int width, int height)
+    {
+        var t = new int[4];
+        for (int side = 0; side < 4; side++)
+        {
+            int size = side % 2 == 0 ? width : height;
+            int k = 0;
+            while (k <= MaxBorder && k < size && dark(side, k) >= 0.6) k++;
+            if (k == 0 || k > MaxBorder || k >= size || dark(side, k) * 2 >= dark(side, k - 1) || k * 4 > size) continue;
+            t[side] = k;
+        }
+        return t;
+    }
+}

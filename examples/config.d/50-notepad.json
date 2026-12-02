@@ -1,0 +1,8 @@
+{
+  "allow": ["notepad.exe"],
+  "launch": {
+    "notepad": ["C:\\Windows\\System32\\notepad.exe"]
+  },
+  "passthrough_deny": ["press_key"],
+  "example": {"mark": false}
+}

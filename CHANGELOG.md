@@ -1,0 +1,199 @@
+# Changelog
+
+## 0.6.5 (2026-12-02)
+
+Preparation for the public repository; no change in behaviour.
+
+### Changed
+- Unit test data and two code comments that named a specific program are now in English or neutral; the live
+  tests keep the German Windows dialog names they need (`Netzlaufwerk verbinden`, `Nein`).
+
+## 0.6.4 (2026-12-01)
+
+### Fixed
+- `act invoke` on a WinForms button whose click opens a modal dialog (MessageBox) no longer blocks the program for UIA.
+  UIA Invoke runs a WinForms click handler inside the UIA call; with a modal dialog the call does not return until the
+  dialog is closed, and meanwhile every UIA access to the process timed out (`read` and `act` on the dialog and on the
+  main window: `uia_timeout`, then `window_cooldown`), and the click itself was reported as `effect: unchanged`.
+  Measured on a WinForms restart tool with a Yes/No confirmation: 0.6.3 `unchanged` after 8.2 s, the box could only be
+  listed with `native:true`; 0.6.4 `window_opened` after 0.4 to 1.3 s, the box reads in 0.1 s by UIA and "No" closes it
+  in 0.2 s. WinForms push buttons (UIA role Button, class `WindowsForms10.BUTTON.*`) are now clicked like Win32 push
+  buttons: `WM_COMMAND(BN_CLICKED)` posted to the parent (WinForms reflects it to the button's click handler).
+  `method:"invoke"` still forces UIA Invoke.
+
+### Added
+- `pending_call` in `act invoke`: the program had not returned from a UIA click after about 2 s (modal dialog). While
+  the call runs, or after the UIA client gave up on it while a window that the click opened is still open, `read` on a
+  window of that program returns the Win32 view at once instead of waiting for a timeout, and `act invoke` on a dialog
+  push button goes without UIA. A call that returns normally releases the program at once.
+- `act invoke` without UIA on a dialog push button (target `name`, `name_contains`, `aid` = control ID, optional
+  `role: Button`; exactly one match): when UIA to the program is blocked (`pending_call`), times out (`uia_timeout`) or
+  the window is in its 60 s cooldown (`window_cooldown`). Clicked with `WM_COMMAND(BN_CLICKED)`, verified by windows
+  opening/closing; the result has `native: true` and `native_reason`. Buttons in a window that a modal dialog disables
+  (the owner of the box) are refused with `blocked` on this path and on the `WM_COMMAND` path (a posted click would
+  otherwise reach them through the dialog's message loop and run the handler a second time). Without UIA, an owner-drawn
+  WinForms check box cannot be told from a push button.
+
+## 0.6.3 (2026-11-30)
+
+### Fixed
+- `screenshot` of a window: no black lines at the left, right and bottom edge any more. The thin border Windows (DWM)
+  draws around classic windows is not part of PrintWindow's image and came back as pure black (measured on an MFC window:
+  966x754, left/right line 96 %, bottom line 100 % black; on screen the same line is gray). Such edge lines (at least 60 %
+  black, at most 3 lines, the next line inwards clearly brighter) are trimmed for both methods; black is checked as
+  near-black (channels <= 40, the border of a Windows 11 dark theme) and as exactly 0 (PrintWindow's unpainted border
+  next to dark content such as Windows Terminal), the larger trim per side wins; the result names them in
+  `border_trimmed` [left, top, right, bottom] and `rect` shrinks with them (image point -> screen stays exact). Black areas
+  that continue inwards (consoles, dark themes) are content and stay. `region` is relative to the trimmed image.
+  For a DPI-virtualized window the lines are found in the logical image before scaling (otherwise a dark gray line would
+  stay).
+  Live test `tests/live/window_border.py` (edge lines, size and alignment printwindow against screen).
+
+## 0.6.2 (2026-11-27)
+
+Gaps from a test run in older MFC/Win32 programs (32-bit) that cost the most time: date pickers, list selections and
+tabs the program did not notice, menus that failed right after a dialog closed, hidden windows of helper programs.
+
+### Added
+- `set_value` on a date/time picker (`SysDateTimePick32`): `yyyy-MM-dd` or `dd.MM.yyyy`, optionally with `HH:mm[:ss]`,
+  or only `HH:mm[:ss]` (`date_value` in the result). The value is set with `DTM_SETSYSTEMTIME`, then arrow keys make the
+  control itself send `DTN_DATETIMECHANGE` (Windows refuses `WM_NOTIFY` from another process: access denied). If the
+  keys cannot end exactly on the value (day 29 to 31 with the month field selected, range limit), the result is
+  `notified: false` and `effect: unverifiable`, never a success. Before: no way at all (no Value pattern).
+- `hidden_opened` in `act` and `menu`: processes outside the allowlist whose windows appeared during the action (names
+  and counts only), with a hint. Before: e.g. a "save print output" dialog of a helper program stayed unnoticed.
+- `select` with `within` on a Win32 list box (`ListBox`): all rows are searched natively (`LB_SETCURSEL` +
+  `LBN_SELCHANGE`), also with thousands of rows; disabled lists, open modal boxes and owner-drawn lists without texts
+  take the normal path. Before: `not_found (search truncated: time)` with 1990 rows.
+- `read` with `native:true`: Win32 child windows (class, control ID, text, combo entries) without UIA, for windows
+  whose UIA provider hangs (`uia_timeout`, `window_cooldown` point to it).
+- `invoke` that starts a program waits up to `late_window_ms` (default 12000) for its window (`window_opened`, field
+  `started`) instead of reporting `unchanged`; `menu` waits 12 s instead of 8 s.
+- `menu`: a path ending at a submenu lists its entries (before: `menu_closed`).
+
+### Changed
+- `select` on a list view row works like an arrow key: focus to the neighbouring row, then Down/Up posted with scan code;
+  the list selects the row and the program reacts as to a key press (fallback `LVM_SETITEMSTATE`, never while the
+  posted key is still pending in a busy program). Before: a detail view stayed on the previous row. A row that is already the only selected one gives `already`.
+- `select` on a tab of a tab control outside a property sheet uses `TCM_SETCURFOCUS` (the dialog gets
+  `TCN_SELCHANGING`/`TCN_SELCHANGE`); `PSM_SETCURSEL` only for real property sheets (tab control ID 0x3020). Before:
+  tab highlighted, page unchanged.
+- Win32 menu bars open natively with `WM_SYSCOMMAND SC_KEYMENU` and the item's mnemonic when it is unique
+  (`method:"uia"` forces the old way; without a popup the UIA way follows). The first `menu` call right after a dialog
+  of the program closed failed with `element_gone` (UIA 0x80040201, 7 times in one test run); the retry now waits
+  1.5 s instead of 0.4 s. After the menu closed, `menu` watches 1.5 s (with `verify_ms` up to that time) for a dialog.
+- Context menus: after `WM_CONTEXTMENU` a right click on the element is posted (programs that react only to
+  `NM_RCLICK`); `ShowContextMenu` and the other ways follow as before.
+- `set_value` on a combo box with an edit field: text equal to an entry chooses the entry like the keyboard
+  (`CB_SETCURSEL` + `CBN_SELCHANGE`, `in_list: true`); other text is written as before (`in_list: false`, `items_count`).
+- Selection lists: `not_found` lists up to 500 entries and their `count` (before 40 and `more`, which was read as "the
+  list ends at 39"); `find` reports `items_count`, `read` shows all entries natively.
+- `act` waits for a disabled target up to `timeout_ms`, now up to 120000 (before 30000); the error says so.
+
+### Tests
+- Live test `tests/live/befunde_062.py` (17 checks) with new controls in `win32_testwindow.ps1` (date/time pickers,
+  tab control, combo boxes, list view that reacts only to user input, list box with 2000 rows, delayed button, late
+  window, slow dialog); the window now fits a 1024x768 screen. `lists_combo_menu.py`: `within` with `role` (a time picker
+  brings its own up/down control with ID 1000). Unit tests for date/time parsing and mnemonics (39).
+
+## 0.6.1 (2026-11-26)
+
+### Changed
+- `close` on a dialog without a Cancel button (Yes/No message box) gives the error `close_refused` with the dialog's
+  `buttons`; kraft does not choose a button itself. Before: `effect: unchanged` with a hint about a confirmation prompt
+  (the dialog manager ignores `WM_CLOSE` there, the close box is greyed).
+- `launch` starts programs in their own folder (result field `working_dir`), never inside kraft's installation,
+  otherwise in System32. Before: always System32; an older program then reported missing write access at start.
+- Drop-down lists: exactly the same text wins; entries that differ only in case or spaces give `ambiguous_target`
+  (before: `CB_FINDSTRINGEXACT`, case-insensitive, first hit).
+- Native row search in a `within` list view stops after the matches it needs and on the deadline; lists with more
+  than 5000 rows use the UIA search (complete ambiguity check).
+- `find`: the caption (`label`) is read once per parent element and only while time is left.
+- The short second look in the effect check also counts windows of programs the window's process started.
+
+### Added
+- Live test: `select` in the separate `ComboLBox` window of an open drop-down list, `close` on a Yes/No box
+  (18 checks); unit tests for drop-down text matching and the launch folder.
+
+## 0.6.0 (2026-11-25)
+
+Gaps found in real use in an older MFC program (32-bit, Win32 list views, drop-down lists, menu bar). One of them led to
+an unintended action: a row was "not found", a follow-up command then hit the row that was still selected.
+
+### Added
+- `within` must name exactly one element: several matches give `ambiguous_within` with candidates (before: plain
+  `ambiguous_target`, not distinguishable from the target). A missing scope gives `not_found` with `missing: "within"`.
+  `not_found` inside a scope names the scope (`within`) and, for list views, the rows and what is selected now
+  (`list.selected`). A single scope match from a search cut off by time is not used (`not_found` with `unconfirmed: true`;
+  `act`/`menu` retry with all remaining time).
+- `act select` on a list view row reports `list.selected` (rows selected after the action).
+- `menu` with only a menu name returns its entries (`effect: menu_opened`, `items` with name, shortcut, enabled,
+  submenu, id) and closes the menu again (`keep_open: true` leaves it open); it only expands, never invokes. Before:
+  `unchanged` with the menu open.
+- `menu` error `blocked` with `blocking_windows` when the window is disabled by a message box or dialog of the same
+  program; `menu_not_opened` also lists windows the program owns.
+- `find` with `rects: true` returns `rect`; input fields (Edit, ComboBox, Spinner) whose UIA name differs from the
+  caption left of (or directly above) them carry `label`; `read` appends `label="…"` to such fields.
+- New effects: `value_set` (set_value/type: value in the Win32 field, nothing outside the field reacted; before 0.6.0
+  this was `unchanged` with `value_set: true`) and `process_started` (menu command started a program that has no window
+  yet).
+- Live test `tests/live/lists_combo_menu.py` with the Win32 test window `tests/live/win32_testwindow.ps1` (16 checks,
+  run it with the 32-bit PowerShell); unit tests `DecideTests` for the decisions behind the fixes.
+
+### Changed
+- `set_value` on a Win32 drop-down list (ComboBox, `CBS_DROPDOWNLIST`) chooses the entry with exactly this text like the
+  keyboard: `CB_SETCURSEL` + `CBN_SELCHANGE` to the parent. Before: `Value.SetValue` changed only the display, the
+  program kept the old entry. No prefix match; an unknown text gives `not_found` with the entries (`available`).
+- `act select` on an entry of a combo box list (also the separate `ComboLBox` window of an open list) closes the list
+  and chooses the entry the same way (before: only the highlight moved, the field stayed empty).
+- `reacted` ignores the written field itself (its list items, edit part, selection state).
+- Row search with `within` on a Win32 list view reads the rows natively and checks all of them (fast, complete
+  ambiguity check); 32-bit (WOW64) target processes are supported for native list rows.
+- Search budget: the `within` scope gets its own share of each attempt; an attempt cut off by time gives the next
+  attempt all remaining time (before: fixed 4 s per attempt, shared with the scope search).
+- `menu`: windows of a program the menu command started (child process) count as `window_opened`, kraft waits up to
+  8 s for them; a leftover menu window after the command is closed. One retry when UIA fails before anything was
+  executed (first call after a program restart, `0x80040201`).
+- `invoke` that first changes the content and then closes the window reports `window_closed` (short second look),
+  not `changed`.
+- UIA COM errors that escape a tool are reported with their code (`element_gone`, `uia_timeout`, `uia_error`) and
+  message instead of a bare `error`.
+
+### Changed (installation, client)
+- `install/deploy.sh`: when the base folder check fails, the output now lists concrete next steps (ACL backup with
+  `icacls /save`, the admin-only `icacls` commands from `CUSTOMIZING.md`, or another folder via `KRAFT_BASEDIR`);
+  nothing is changed automatically.
+
+### Fixed
+- `install/install.ps1` creates `<root>\config.d` if it is missing (admin-only ACL inherited from the root); existing
+  profiles are not touched.
+- `vps/kraft-call.py`: `screenshot` without `format` takes it from the `--out` extension (`.png` -> png, `.jpg`/`.jpeg`
+  -> jpeg); before, JPEG bytes ended up in a `.png` file. A contradicting `format` is kept with a warning on stderr.
+
+## 0.5.0 (2026-11-09)
+
+Gaps found in real use (Edge certificate warning page, elevated MSI wizard, "Map Network Drive").
+
+### Added
+- `act` action `type`: keystrokes (`WM_CHAR`) into one Win32 edit field or editable combo box in the background, optional
+  `clear`. Refused for web content (Chromium activates its window on every focus change).
+- `act` results for `set_value`/`type`: `reacted` (did anything else in the window change, values excluded) and, for
+  every action, `foreground_changed` when the program activated a window itself.
+- `windows {"process": ...}` and window selectors with `process` report hidden windows of that process (`hidden_matches`,
+  process name and count only, not for title filters); `not_allowed` errors carry the process and how to allow it.
+- Example profile `examples/config.d/60-installer.json` (msiexec and common setup process names).
+- Live test `tests/live/web_installer_dialog.py` (Edge warning page, elevated test MSI, "Map Network Drive") and unit
+  tests for the text input helpers.
+
+### Changed
+- `set_value` on Win32 edit fields and editable combo boxes: all but the last character via `WM_SETTEXT`, the last one
+  as `WM_CHAR`, so dialogs react as to typing (plain `WM_SETTEXT` left "Finish" disabled, also with `CBN_EDITCHANGE`).
+  `notify:false` restores plain `WM_SETTEXT`. If the dialog does not react, `effect` is `unchanged` with `value_set: true`
+  (before: `changed`); setting the value a field already has reports `already`.
+- Chromium windows: web content is woken and waited for once per page window (at most 3 s) and searched before the
+  browser UI; `read` of a truncated browser window suggests `within:{role:"Document",index:0}`.
+- `set_toggle` accepts `state` as boolean.
+- `find`/`act` without `target` but with selector fields at the top level explain where the fields belong.
+
+### Fixed
+- The `act` result no longer shows the old value of a field that is now empty.

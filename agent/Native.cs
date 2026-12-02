@@ -1,0 +1,529 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Kraft;
+
+/// Win32 calls. Everything here works without mouse and without focus changes.
+static partial class Native
+{
+    public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder sb, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeoutMs, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+    public static extern IntPtr SendMessageTimeoutText(IntPtr hwnd, uint msg, IntPtr w, string l, uint flags, uint timeoutMs, out IntPtr result);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dlg, int id);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int idx);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr SendMessageTimeoutSb(IntPtr hwnd, uint msg, IntPtr w, StringBuilder l, uint flags, uint timeoutMs, out IntPtr result);
+
+    /// Text of a foreign control (the system marshals WM_GETTEXT across processes)
+    public static string GetText(IntPtr h, int max = 4096)
+    {
+        var sb = new StringBuilder(max);
+        SendMessageTimeoutSb(h, 0x000D, (IntPtr)max, sb, SMTO_ABORTIFHUNG, 2000, out _);
+        return sb.ToString();
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint rev, out IntPtr sd, out uint size);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+    [StructLayout(LayoutKind.Sequential)]
+    struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public int bInheritHandle; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInst, uint outBuf, uint inBuf, uint timeout, ref SECURITY_ATTRIBUTES sa);
+
+    /// Pipe only for the own user AND high integrity level (No-Write-Up/No-Read-Up for medium processes),
+    /// remote access via SMB rejected. SSH logons as admin run at high integrity and get through.
+    public static Microsoft.Win32.SafeHandles.SafePipeHandle CreateSecurePipe(string name, string userSid, bool first)
+    {
+        var sddl = "D:P(A;;GA;;;" + userSid + ")S:(ML;;NWNR;;;HI)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var sd, out _))
+            throw new System.ComponentModel.Win32Exception();
+        try
+        {
+            var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), lpSecurityDescriptor = sd };
+            // PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED ; PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS
+            // first instance with FILE_FLAG_FIRST_PIPE_INSTANCE: if another program has taken the name first, this fails
+            // instead of silently creating another instance under a foreign security descriptor.
+            var h = CreateNamedPipe(@"\\.\pipe\" + name, 0x3 | 0x40000000 | (first ? 0x00080000u : 0u), 0x8, 8, 65536, 65536, 0, ref sa);
+            if (h == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception();
+            return new Microsoft.Win32.SafeHandles.SafePipeHandle(h, true);
+        }
+        finally { LocalFree(sd); }
+    }
+
+    [DllImport("kernel32.dll")] static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint pid);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr proc, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr buf, int len, out int ret);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint idx);
+
+    /// Integrity level of a process (0x3000 = high), -1 on error
+    public static int Integrity(int pid)
+    {
+        var p = OpenProcess(0x1000, false, pid);
+        if (p == IntPtr.Zero) return -1;
+        try
+        {
+            if (!OpenProcessToken(p, 0x0008, out var tok)) return -1;
+            try
+            {
+                GetTokenInformation(tok, 25 /* TokenIntegrityLevel */, IntPtr.Zero, 0, out int len);
+                var buf = Marshal.AllocHGlobal(len);
+                try
+                {
+                    if (!GetTokenInformation(tok, 25, buf, len, out _)) return -1;
+                    var sid = Marshal.ReadIntPtr(buf);
+                    int n = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+                    return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(n - 1)));
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            finally { CloseHandle(tok); }
+        }
+        finally { CloseHandle(p); }
+    }
+
+    public static string ProcPath(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
+        finally { CloseHandle(h); }
+    }
+
+    [DllImport("advapi32.dll")] static extern uint GetSecurityInfo(IntPtr h, int type, uint info, IntPtr o, IntPtr g, IntPtr d, IntPtr s, out IntPtr sd);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(IntPtr sd, uint rev, uint info, out IntPtr str, IntPtr len);
+
+    /// Integrity label of the pipe itself (SDDL of the SACL part). A non-elevated process cannot set an HI label.
+    public static string PipeLabel(IntPtr pipe)
+    {
+        if (GetSecurityInfo(pipe, 6 /* SE_KERNEL_OBJECT */, 0x10 /* LABEL */, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var sd) != 0) return null;
+        try { return ConvertSecurityDescriptorToStringSecurityDescriptor(sd, 1, 0x10, out var str, IntPtr.Zero) ? Marshal.PtrToStringUni(str) : null; }
+        finally { LocalFree(sd); }
+    }
+
+    /// Bridge: is the pipe server our agent (kraftw.exe/kraft.exe from the same folder) at high integrity level,
+    /// and does the pipe itself carry the HI label? (protection against a pipe squatted beforehand)
+    public static string CheckPipeServer(IntPtr pipe)
+    {
+        var label = PipeLabel(pipe) ?? "";
+        if (!label.Contains("NWNR;;;HI")) return "Pipe does not carry integrity label HI (" + label + ")";
+        if (!GetNamedPipeServerProcessId(pipe, out var pid)) return "Server pid unknown";
+        var path = ProcPath((int)pid);
+        var dir = Path.GetDirectoryName(Environment.ProcessPath);
+        bool ok = path != null && string.Equals(Path.GetDirectoryName(path), dir, StringComparison.OrdinalIgnoreCase)
+                  && (Path.GetFileName(path).Equals("kraftw.exe", StringComparison.OrdinalIgnoreCase)
+                      || Path.GetFileName(path).Equals("kraft.exe", StringComparison.OrdinalIgnoreCase));
+        if (!ok) return "Pipe server is not kraftw.exe from " + dir + " (pid " + pid + ", " + (path ?? "?") + ")";
+        int il = Integrity((int)pid);
+        if (il < 0x3000) return "Pipe server is not running elevated (integrity 0x" + il.ToString("X") + ")";
+        return null;
+    }
+
+    /// Passthrough: is it really cua-driver.exe at high integrity level answering on the cua-driver pipe?
+    /// (Otherwise a non-elevated program that takes the pipe before the daemon would receive the elevated agent's calls.)
+    public static string CheckUpstreamServer(IntPtr pipe)
+    {
+        if (!GetNamedPipeServerProcessId(pipe, out var pid)) return "Server pid of the cua-driver pipe unknown";
+        var path = ProcPath((int)pid);
+        if (path == null || !Path.GetFileName(path).Equals("cua-driver.exe", StringComparison.OrdinalIgnoreCase))
+            return "Pipe server is not cua-driver.exe (pid " + pid + ", " + (path ?? "?") + ")";
+        int il = Integrity((int)pid);
+        if (il < 0x3000) return "cua-driver is not running elevated (integrity 0x" + il.ToString("X") + ")";
+        return null;
+    }
+
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int val, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowRect(IntPtr hwnd, int attr, out RECT val, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool PhysicalToLogicalPointForPerMonitorDPI(IntPtr hwnd, ref POINT pt);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+    [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr mon, int type, out uint x, out uint y);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr ctx);
+
+    public static uint MonitorDpi(IntPtr hwnd)
+    {
+        var m = MonitorFromWindow(hwnd, 2);
+        return GetDpiForMonitor(m, 0, out var x, out _) == 0 ? x : 96;
+    }
+
+    /// 0 unaware, 1 system, 2 per monitor
+    public static int Awareness(IntPtr hwnd) => GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd));
+
+    /// lParam for mouse-style messages with a screen point (physical pixels -> target window coordinates)
+    public static IntPtr ScreenLParam(IntPtr hwnd, int x, int y)
+    {
+        var pt = new POINT { X = x, Y = y };
+        PhysicalToLogicalPointForPerMonitorDPI(hwnd, ref pt);
+        return (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+    }
+
+    public const uint GW_OWNER = 4;
+    public const uint GA_PARENT = 1;
+    public const uint WM_NULL = 0x0000, WM_CLOSE = 0x0010, WM_SETTEXT = 0x000C, WM_CONTEXTMENU = 0x007B,
+        WM_CANCELMODE = 0x001F, WM_COMMAND = 0x0111, BM_CLICK = 0x00F5, PSM_SETCURSEL = 0x0400 + 101, TCM_GETCURSEL = 0x1300 + 11,
+        TVM_SELECTITEM = 0x1100 + 11, TVM_GETNEXTITEM = 0x1100 + 10, TVM_MAPACCIDTOHTREEITEM = 0x1100 + 42;
+    public const uint SMTO_BLOCK = 0x1, SMTO_ABORTIFHUNG = 0x2;
+
+    public static string Text(IntPtr h)
+    {
+        var sb = new StringBuilder(512);
+        GetWindowText(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static string Class(IntPtr h)
+    {
+        var sb = new StringBuilder(256);
+        GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static int Pid(IntPtr h)
+    {
+        GetWindowThreadProcessId(h, out var pid);
+        return (int)pid;
+    }
+
+    public static bool Cloaked(IntPtr h) => DwmGetWindowAttribute(h, 14, out var v, 4) == 0 && v != 0;
+
+    /// Does the window respond within ms? (protection against UIA calls into a hung program)
+    public static bool Responsive(IntPtr h, uint ms = 1000)
+    {
+        if (IsHungAppWindow(h)) return false;
+        return SendMessageTimeout(h, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_BLOCK, ms, out _) != IntPtr.Zero;
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr p, IntPtr addr, UIntPtr size, uint type, uint protect);
+    [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr p, IntPtr addr, UIntPtr size, uint type);
+    [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr p, IntPtr addr, byte[] buf, UIntPtr size, out UIntPtr written);
+    public const uint LVM_SETITEMSTATE = 0x1000 + 43, LVM_GETITEMSTATE = 0x1000 + 44, LVM_ENSUREVISIBLE = 0x1000 + 19;
+
+    [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr addr, byte[] buf, UIntPtr size, out UIntPtr read);
+    [DllImport("kernel32.dll")] static extern bool IsWow64Process(IntPtr p, out bool wow);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT pt);
+    public delegate bool EnumChildProc(IntPtr hwnd, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumChildProc cb, IntPtr l);
+    public const uint LVM_GETITEMCOUNT = 0x1004, LVM_GETITEMRECT = 0x100E, LVM_GETHEADER = 0x101F, LVM_GETITEMTEXTW = 0x1073, HDM_GETITEMCOUNT = 0x1200;
+
+    public static List<IntPtr> ChildrenOfClass(IntPtr parent, string cls)
+    {
+        var l = new List<IntPtr>();
+        EnumChildWindows(parent, (h, _) => { if (IsWindowVisible(h) && Class(h) == cls) l.Add(h); return true; }, IntPtr.Zero);
+        return l;
+    }
+
+    /// Rows of a foreign SysListView32 via LVM_GETITEMTEXTW: LVITEM + text buffer in the target process.
+    /// For lists whose items the UIA proxy does not return (MMC on Server 2022, measured 2026-10-29) and for the fast
+    /// row lookup by name. 64-bit and 32-bit (WOW64) target processes: the LVITEMW layout differs from pszText on.
+    /// cols: number of columns to read (default all, at most 8).
+    public static List<string[]> ListViewRows(IntPtr lv, int start, int max, out int total, int cols = 0)
+    {
+        total = (int)(long)Send(lv, LVM_GETITEMCOUNT, 0, 0, 2000);
+        var rows = new List<string[]>();
+        if (total <= 0) return rows;
+        if (cols <= 0)
+        {
+            var hdr = Send(lv, LVM_GETHEADER, 0, 0, 2000);
+            cols = Math.Clamp(hdr == IntPtr.Zero ? 1 : (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 2000), 1, 8);
+        }
+        var proc = OpenProcess(0x0008 | 0x0020 | 0x0010 | 0x0400, false, Pid(lv));
+        if (proc == IntPtr.Zero) return rows;
+        try
+        {
+            bool wow = IsWow64Process(proc, out var w32) && w32;
+            var (pText, pMax) = Decide.LvItemTextOffsets(wow);
+            const int TXT = 512;
+            var mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)(96 + TXT * 2), 0x3000, 0x04);
+            if (mem == IntPtr.Zero) return rows;
+            if (wow && (ulong)(long)mem > uint.MaxValue) { VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000); return rows; }
+            bool ok = true;
+            for (int i = start; i < Math.Min(total, start + max) && ok; i++)
+            {
+                var row = new string[cols];
+                for (int c = 0; c < cols; c++)
+                {
+                    var b = new byte[96];
+                    BitConverter.GetBytes(c).CopyTo(b, 8);                       // iSubItem
+                    if (wow) BitConverter.GetBytes((uint)((long)mem + 96)).CopyTo(b, pText);   // pszText (32-bit pointer)
+                    else BitConverter.GetBytes((long)mem + 96).CopyTo(b, pText);
+                    BitConverter.GetBytes(TXT).CopyTo(b, pMax);                  // cchTextMax
+                    if (!WriteProcessMemory(proc, mem, b, (UIntPtr)96, out _)) { ok = false; break; }
+                    if (SendMessageTimeout(lv, LVM_GETITEMTEXTW, (IntPtr)i, mem, SMTO_ABORTIFHUNG, 2000, out var n) == IntPtr.Zero) { ok = false; mem = IntPtr.Zero; break; }
+                    int len = Math.Clamp((int)(long)n, 0, TXT - 1);
+                    var tb = new byte[len * 2];
+                    if (len > 0) ReadProcessMemory(proc, mem + 96, tb, (UIntPtr)tb.Length, out _);
+                    row[c] = Encoding.Unicode.GetString(tb);
+                }
+                if (ok) rows.Add(row);
+            }
+            // On timeout (mem = 0) do not free: the message could still read the buffer
+            if (mem != IntPtr.Zero) VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000);
+        }
+        finally { CloseHandle(proc); }
+        return rows;
+    }
+
+
+    public const uint LVM_GETNEXTITEM = 0x1000 + 12;
+
+    /// Indices of the selected rows of a SysListView32 (LVM_GETNEXTITEM with LVNI_SELECTED, no buffer needed).
+    public static List<int> ListViewSelected(IntPtr lv, int max = 20)
+    {
+        var l = new List<int>();
+        long i = -1;
+        while (l.Count < max)
+        {
+            var r = SendMessageTimeout(lv, LVM_GETNEXTITEM, (IntPtr)i, (IntPtr)0x2 /* LVNI_SELECTED */, SMTO_ABORTIFHUNG, 1000, out var n);
+            if (r == IntPtr.Zero) break;
+            long idx = (int)(long)n;
+            if (idx < 0 || idx == i) break;
+            l.Add((int)idx);
+            i = idx;
+        }
+        return l;
+    }
+
+    // ------------------------------------------------------------ Win32 combo box (the system marshals these string messages)
+
+    public const uint CB_GETCOUNT = 0x0146, CB_GETCURSEL = 0x0147, CB_GETLBTEXT = 0x0148, CB_GETLBTEXTLEN = 0x0149,
+        CB_SETCURSEL = 0x014E, CB_SHOWDROPDOWN = 0x014F, CB_FINDSTRINGEXACT = 0x0158, CB_GETDROPPEDSTATE = 0x0157;
+    public const int CBN_SELCHANGE = 1, CBS_DROPDOWNLIST = 3;
+
+    public static int ComboCount(IntPtr cb) => (int)(long)Send(cb, CB_GETCOUNT, 0, 0, 2000);
+    public static int ComboCurSel(IntPtr cb) => (int)(long)Send(cb, CB_GETCURSEL, 0, 0, 2000);
+
+    public static string ComboItem(IntPtr cb, int i)
+    {
+        int len = (int)(long)Send(cb, CB_GETLBTEXTLEN, i, 0, 2000);
+        if (len < 0 || len > 4096) return null;
+        var sb = new StringBuilder(len + 2);
+        if (SendMessageTimeoutSb(cb, CB_GETLBTEXT, (IntPtr)i, sb, SMTO_ABORTIFHUNG, 2000, out var n) == IntPtr.Zero || (long)n < 0) return null;
+        return sb.ToString();
+    }
+
+    public static int ComboFindExact(IntPtr cb, string text)
+    {
+        if (SendMessageTimeoutText(cb, CB_FINDSTRINGEXACT, (IntPtr)(-1), text, SMTO_ABORTIFHUNG, 2000, out var r) == IntPtr.Zero) return -1;
+        return (int)(long)r;
+    }
+
+    /// Style CBS_DROPDOWNLIST: selection list without edit part (choose only, no free text).
+    public static bool IsDropDownList(IntPtr cb) => ((long)GetWindowLongPtr(cb, -16) & 3) == CBS_DROPDOWNLIST;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct COMBOBOXINFO { public int cbSize; public RECT rcItem, rcButton; public int stateButton; public IntPtr hwndCombo, hwndItem, hwndList; }
+    [DllImport("user32.dll")] static extern bool GetComboBoxInfo(IntPtr hwnd, ref COMBOBOXINFO info);
+
+    /// Drop-down list window (class ComboLBox) of a combo box; it is a separate top-level window while open.
+    public static IntPtr ComboList(IntPtr cb)
+    {
+        var i = new COMBOBOXINFO { cbSize = Marshal.SizeOf<COMBOBOXINFO>() };
+        return GetComboBoxInfo(cb, ref i) ? i.hwndList : IntPtr.Zero;
+    }
+
+    // ------------------------------------------------------------ processes
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct PROCESSENTRY32W
+    {
+        public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID, cntThreads, th32ParentProcessID;
+        public int pcPriClassBase; public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+    [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32W e);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W e);
+
+    /// Processes whose parent is the given process (one snapshot): programs a menu command or button started.
+    public static List<(int pid, string exe)> ChildProcesses(int parent)
+    {
+        var l = new List<(int, string)>();
+        var snap = CreateToolhelp32Snapshot(0x2, 0);
+        if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return l;
+        try
+        {
+            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+                if ((int)e.th32ParentProcessID == parent && (int)e.th32ProcessID != parent) l.Add(((int)e.th32ProcessID, e.szExeFile));
+        }
+        finally { CloseHandle(snap); }
+        return l;
+    }
+
+    /// Parent process IDs of the given processes (one snapshot). Used to attribute windows of a program that another
+    /// program started (menu command "Configure ..." starts a separate EXE).
+    public static Dictionary<int, int> ParentPids(IEnumerable<int> pids)
+    {
+        var want = pids.ToHashSet();
+        var d = new Dictionary<int, int>();
+        if (want.Count == 0) return d;
+        var snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
+        if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return d;
+        try
+        {
+            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+                if (want.Contains((int)e.th32ProcessID)) d[(int)e.th32ProcessID] = (int)e.th32ParentProcessID;
+        }
+        finally { CloseHandle(snap); }
+        return d;
+    }
+
+    /// Screen center (indented from the left) of a row of a foreign SysListView32
+    public static POINT? ListViewItemPoint(IntPtr lv, int idx)
+    {
+        var proc = OpenProcess(0x0008 | 0x0020 | 0x0010 | 0x0400, false, Pid(lv));
+        if (proc == IntPtr.Zero) return null;
+        try
+        {
+            var mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)16, 0x3000, 0x04);
+            if (mem == IntPtr.Zero) return null;
+            var b = new byte[16];   // left = LVIR_BOUNDS (0)
+            WriteProcessMemory(proc, mem, b, (UIntPtr)16, out _);
+            if (SendMessageTimeout(lv, LVM_GETITEMRECT, (IntPtr)idx, mem, SMTO_ABORTIFHUNG, 2000, out var r) == IntPtr.Zero || r == IntPtr.Zero) return null;
+            ReadProcessMemory(proc, mem, b, (UIntPtr)16, out _);
+            VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000);
+            int l = BitConverter.ToInt32(b, 0), t = BitConverter.ToInt32(b, 4), rr = BitConverter.ToInt32(b, 8), bo = BitConverter.ToInt32(b, 12);
+            var pt = new POINT { X = l + Math.Min((rr - l) / 2, 40), Y = (t + bo) / 2 };
+            ClientToScreen(lv, ref pt);
+            return pt;
+        }
+        finally { CloseHandle(proc); }
+    }
+
+    /// LVM_SETITEMSTATE needs an LVITEM in the target process: allocate 96 bytes, write state/stateMask, send, free.
+    /// (mask, iItem, iSubItem, state, stateMask have the same layout in 32- and 64-bit: offsets 0..19)
+    public static bool ListViewSetState(IntPtr lv, int index, uint state, uint mask)
+    {
+        var proc = OpenProcess(0x0008 | 0x0020 | 0x0010 | 0x0400, false, Pid(lv));   // VM_OPERATION|VM_WRITE|VM_READ|QUERY_INFORMATION
+        if (proc == IntPtr.Zero) return false;
+        try
+        {
+            var mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)96, 0x3000, 0x04);
+            if (mem == IntPtr.Zero) return false;
+            try
+            {
+                var b = new byte[96];
+                BitConverter.GetBytes(state).CopyTo(b, 12);
+                BitConverter.GetBytes(mask).CopyTo(b, 16);
+                if (!WriteProcessMemory(proc, mem, b, (UIntPtr)96, out _)) { VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000); return false; }
+                if (SendMessageTimeout(lv, LVM_SETITEMSTATE, (IntPtr)index, mem, SMTO_ABORTIFHUNG, 3000, out _) == IntPtr.Zero)
+                {
+                    // Timeout: the message may still be delivered and will then read this memory.
+                    // So do not free it (deliberately leak the 96 bytes).
+                    return false;
+                }
+                VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000);
+                return true;
+            }
+            catch { return false; }
+        }
+        finally { CloseHandle(proc); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MENUITEMINFO
+    {
+        public uint cbSize, fMask, fType, fState, wID;
+        public IntPtr hSubMenu, hbmpChecked, hbmpUnchecked, dwItemData;
+        public IntPtr dwTypeData;
+        public uint cch;
+        public IntPtr hbmpItem;
+    }
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr hmenu);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMenuItemInfo(IntPtr hmenu, uint item, bool byPos, ref MENUITEMINFO mii);
+    public const uint MN_GETHMENU = 0x01E1, MN_SELECTITEM = 0x01E5;
+
+    public record MenuEntry(int Pos, string Text, bool Disabled, bool Sub, bool Separator, uint Id);
+
+    /// Items of an open Win32 popup menu (#32768) via its HMENU (works across processes).
+    public static List<MenuEntry> MenuEntries(IntPtr popup)
+    {
+        var res = new List<MenuEntry>();
+        var hm = Send(popup, MN_GETHMENU, 0, 0, 1000);
+        if (hm == IntPtr.Zero) return null;
+        int n = GetMenuItemCount(hm);
+        for (int i = 0; i < n; i++)
+        {
+            var mii = new MENUITEMINFO { cbSize = (uint)Marshal.SizeOf<MENUITEMINFO>(), fMask = 0x1 | 0x2 | 0x4 | 0x40 | 0x100 };   // STATE|ID|SUBMENU|STRING|FTYPE
+            if (!GetMenuItemInfo(hm, (uint)i, true, ref mii)) continue;
+            string text = "";
+            if (mii.cch > 0)
+            {
+                var buf = Marshal.AllocHGlobal((int)(mii.cch + 1) * 2);
+                try
+                {
+                    mii.dwTypeData = buf;
+                    mii.cch += 1;
+                    mii.fMask = 0x40;
+                    if (GetMenuItemInfo(hm, (uint)i, true, ref mii)) text = Marshal.PtrToStringUni(buf) ?? "";
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+                mii.fMask = 0;
+            }
+            var fresh = new MENUITEMINFO { cbSize = (uint)Marshal.SizeOf<MENUITEMINFO>(), fMask = 0x1 | 0x2 | 0x4 | 0x100 };
+            GetMenuItemInfo(hm, (uint)i, true, ref fresh);
+            bool sep = (fresh.fType & 0x800) != 0;
+            res.Add(new MenuEntry(i, text, (fresh.fState & 0x3) != 0, fresh.hSubMenu != IntPtr.Zero, sep, fresh.wID));
+        }
+        return res;
+    }
+
+    /// BS_PUSHBUTTON, BS_DEFPUSHBUTTON, BS_SPLITBUTTON/BS_DEFSPLITBUTTON, BS_COMMANDLINK/BS_DEFCOMMANDLINK
+    public static bool IsPushButton(IntPtr h)
+    {
+        long t = (long)GetWindowLongPtr(h, -16) & 0xF;
+        return t == 0 || t == 1 || t == 0xC || t == 0xD || t == 0xE || t == 0xF;
+    }
+
+    public static IntPtr Send(IntPtr h, uint msg, long w, long l, uint ms = 3000)
+    {
+        SendMessageTimeout(h, msg, (IntPtr)w, (IntPtr)l, SMTO_ABORTIFHUNG, ms, out var r);
+        return r;
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder sb, ref int size);
+
+    /// No cache: pids get reused, and the allowlist is keyed on the name.
+    /// (Process.GetProcessById(...).ProcessName queries all processes every time, ~0.1 s per window.)
+    public static string ProcName(int pid)
+    {
+        var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (h == IntPtr.Zero) return "?";
+        try
+        {
+            var sb = new StringBuilder(1024);
+            int n = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref n) ? Path.GetFileName(sb.ToString()) : "?";
+        }
+        finally { CloseHandle(h); }
+    }
+}

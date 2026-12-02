@@ -1,0 +1,107 @@
+# cua-kraft
+
+> **Unofficial.** cua-kraft is an independent tool that works with Cua Driver. It is not made by, affiliated with or
+> endorsed by Cua AI, Inc. "Cua" and "Cua Driver" are trademarks of Cua AI, Inc.
+
+A small Windows agent that lets AI agents and scripts operate desktop applications through **UI Automation instead of
+pixels**: read a window in one bounded pass, act on controls without moving the mouse or stealing focus, verify every
+action, and keep secrets out of results and logs. It can run next to [Cua Driver](https://github.com/trycua/cua) and
+forward unknown tools to it, so callers need a single endpoint.
+
+## How it works
+
+```
+Linux controller                          Windows (user session, elevated)
+kraft-call.py ──ssh──► kraft.exe bridge ──named pipe──► kraftw.exe serve ── UIA3 / Win32 ──► applications
+kraft-remote.sh (MCP over stdio) ──┘   (stdio ⇄ pipe, starts         (MCP server, allowlist,
+                                         the agent on demand)          time limits, redacted log)
+```
+
+- **Agent** (`agent/`, C#/.NET 8, self-contained win-x64): `kraftw.exe serve` runs in the interactive user session,
+  started on demand by a scheduled task and ended after an idle period. It speaks MCP (JSON-RPC, one message per line)
+  on the named pipe `\\.\pipe\<instance>`, which only the same user at high integrity can open. No network port.
+- **Bridge**: `kraft.exe bridge` connects stdio to the pipe (used over SSH) and verifies that the pipe server is the
+  elevated agent from its own folder.
+- **Controller** (`vps/`, Python 3, standard library only): `kraft-call.py` for shell use with a per-host session daemon,
+  `kraft-remote.sh` as a stdio MCP server for MCP clients. Hosts come from `hosts.json` (see `examples/hosts.json`).
+
+## Tools
+
+| Tool | Purpose |
+|---|---|
+| `windows` | Visible top-level windows of allowed programs (with popup menus, `hung`, DPI). With `process` it also says whether that process has windows outside the allowlist (`hidden_matches`). |
+| `read` | Bounded tree read (elements, children per node, depth, time) with short IDs like `e12`. Win32 combo boxes show their entries natively and complete (`items=`). `native:true` lists the Win32 child windows without UIA (for windows whose UIA hangs); while an earlier `invoke` is still inside the program (its click opened a modal dialog), `read` gives this view by itself (`pending_call`). |
+| `find` | Find elements by selector `{name, name_contains, aid, role, class, index, within}`; `rects:true` adds rectangles, input fields get `label` when the caption left of them differs from the UIA name. |
+| `act` | `invoke`, `toggle`, `set_toggle`, `expand`, `collapse`, `select`, `set_value`, `type`, `focus`, `scroll_into_view`, `nudge`; reports `effect` (`changed`, `window_opened`, `window_closed`, `unchanged`, `already`, `value_set`, `unverifiable`), for `set_value`/`type` also `reacted` (did anything outside the field react, e.g. a button got enabled; in Win32 dialogs no reaction means `effect: value_set`) and `foreground_changed` if a program activated itself. `set_value` on a Win32 drop-down list chooses the entry like the keyboard (`CB_SETCURSEL` + `CBN_SELCHANGE`, exact text only), on an editable combo box text equal to an entry chooses it (`in_list`), on a date/time picker it sets the date/time and the program is notified; `select` on a list view row works like an arrow key and returns `list.selected`, on a tab it notifies the dialog, with `within` on a list box it searches all rows natively. A disabled target is retried until `timeout_ms` (max 120000); `invoke` that starts a program waits for its window (`late_window_ms`); `hidden_opened` names processes outside the allowlist whose windows appeared. Win32 and WinForms push buttons are clicked with `WM_COMMAND(BN_CLICKED)` to the parent, which returns at once even if the click opens a modal dialog; if a click stays inside the program anyway (`pending_call`), or UIA to a dialog times out, `invoke` on a dialog push button by `name`/`aid` (control ID) is done without UIA (`native: true`). `within` must be unique (`ambiguous_within`); `not_found` inside `within` names the scope and the list's selection. |
+| `menu` | Whole menu path in one call, menu bar or context menu. Only a menu name lists its entries (`menu_opened`); a command that starts another program reports its window (`window_opened`) or `process_started`; an open message box gives `blocked` with `blocking_windows`. Win32 menu bars open natively by their mnemonic (like Alt+letter); a path ending at a submenu lists its entries; context menus fall back to a right click on the element in the background. |
+| `wait` | Wait on the machine until a window or element appears or disappears. |
+| `close`, `launch`, `kill` | Close windows (a Yes/No box without Cancel gives `close_refused` with its `buttons`); start programs listed in the config (in the program's own folder); kill only processes it started. |
+| `screenshot` | Window or desktop image, fully rendered and DPI-correct (screen copy or `PrintWindow`). |
+
+Any other tool name is forwarded unchanged to Cua Driver if it runs in the same session (`passthrough`). A deny list
+blocks risky forwarded tools by default (process start/kill, clipboard, driver config, installers). Forwarded tools are
+**not** limited by the kraft allowlist and their images do not pass kraft's image filters; set `"passthrough": false`
+or deny the tools if that matters for you.
+
+## Quick start
+
+1. **Build** on a Windows machine with the .NET 8 SDK: `install/build.ps1`, or from Linux with
+   `KRAFT_BUILD_HOST=user@buildpc install/build-remote.sh` (uploads sources, builds, fetches `dist/cua-kraft-<version>.zip`).
+2. **Install** on the target (admin account, OpenSSH server): `install/deploy.sh admin@target`. Installs to
+   `C:\Tools\cua-kraft` (admin-only ACL), verifies package and installer by SHA-256 and registers the task
+   `cua-kraft-agent`. A default `config.json` allows only `mmc.exe`. The base folder and all its parents must not be
+   deletable or writable by non-admins (checked before every install; missing levels are created admin-only).
+3. **Configure the controller**: copy `examples/hosts.json` to `vps/hosts.json` or `~/.config/cua-kraft/hosts.json`.
+4. **Use**:
+   ```
+   vps/kraft-call.py pc1 list
+   vps/kraft-call.py pc1 launch '{"name":"certmgr"}'
+   vps/kraft-call.py pc1 read '{"window":{"title_contains":"certmgr"}}'
+   vps/kraft-call.py pc1 act '{"window":HWND,"target":{"role":"TreeItem","name":"Personal"},"action":"expand"}'
+   vps/kraft-call.py pc1 screenshot '{"window":HWND}' --out /tmp/w.png
+   pass show test-account | vps/kraft-call.py pc1 act '{"window":HWND,"target":{"aid":"101"},"action":"set_value","secret":true}' --secret-stdin text
+   ```
+
+## Notes on applications
+
+- **Web content in Edge/Chrome** (`Chrome_WidgetWin_1`): Chromium builds the UIA tree of a page only after the first
+  UI Automation access and fills it asynchronously. kraft wakes the renderer, waits once per page window (at most 3 s)
+  and searches the page before the browser UI. Web fields: `set_value` (background). `type` and `focus` are not
+  possible in the background there: every focus change activates the browser window (`foreground_changed`).
+- **Win32 dialogs**: `set_value` on edit fields and editable combo boxes sends all but the last character via
+  `WM_SETTEXT` and the last one as `WM_CHAR`, so dialogs react like to typing (e.g. "Map Network Drive" enables
+  "Finish"). `notify:false` restores plain `WM_SETTEXT`. `type` sends every character as `WM_CHAR` to the one field
+  (autocomplete may interfere; the result is verified).
+- **Installers**: the agent runs elevated, so elevated setup wizards work once their process is allowed, e.g. with
+  [`examples/config.d/60-installer.json`](examples/config.d/60-installer.json).
+- Live test for these cases: [`tests/live/`](tests/live/README.md).
+
+## Security model
+
+- kraft's own tools only read and operate windows of processes in `allow`; other windows appear only as a count, and
+  when asked for a process by name (`process`) as process name and count (never title or content).
+  Forwarded Cua Driver tools are not restricted by `allow` (see above).
+- The program folder and its parents are admin-only (verified by `install/safe-base.ps1`), so a non-elevated process
+  cannot swap the binaries that SSH logins and the elevated task start.
+- Configuration lives in the program folder, writable only by administrators; it cannot be changed over MCP.
+- Password field values never leave the agent; secrets are passed via stdin only and never logged.
+- The scheduled task starts the agent through `start-agent.vbs`, which strips .NET runtime variables
+  (`CORECLR_`, `COR_`, `COMPLUS_`, `DOTNET_`) that a non-elevated process could plant.
+- Every call runs on its own worker thread with a deadline; hung UI providers lead to `timeout`, not a stuck agent.
+
+## Customizing
+
+Configuration, profiles (`config.d`), extensions (`agent/ext`) and controller settings: see
+[`CUSTOMIZING.md`](CUSTOMIZING.md). Parallel feature work and pull requests:
+[`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md).
+
+## Requirements
+
+Target: Windows x64 with OpenSSH server (used so far on Windows 11, Windows Server 2022 and 2025). Build: a Windows
+machine with the .NET 8 SDK. Controller: Linux with Python 3, OpenSSH client and, for the session daemon,
+`systemd --user`.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). Release packages also contain the .NET runtime and other third-party components, see
+[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).

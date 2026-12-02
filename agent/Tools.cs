@@ -1,0 +1,199 @@
+using System.Text.Json.Nodes;
+
+namespace Kraft;
+
+static partial class Tools
+{
+    public const string Instructions =
+        "cua-kraft: operate Windows GUIs via UI Automation, without mouse and without focus changes. " +
+        "Flow: windows -> read (bounded, returns IDs like e12) -> act/menu with target (ID or {name,role,aid}) -> " +
+        "check the result 'effect' (changed, window_opened, window_closed, unchanged, already). " +
+        "kraft tools only operate programs from the allowlist on the machine. Password values are never returned. " +
+        "Images: screenshot (window or desktop, JPEG/PNG, physical pixels, rect + scale for conversion).";
+
+    public static string PassInstructions => !Config.Passthrough ? " Passthrough to cua-driver is disabled on the machine." :
+        " All other tools (list_windows, get_window_state, click, type_text, ...) belong to cua-driver and are forwarded there " +
+        "unchanged; the kraft allowlist does NOT apply to them. Exception: desktop x/y without capture_id are always treated " +
+        "as real screen pixels (even after a downscaled get_desktop_state; coordinates from such an image only with capture_id).";
+
+    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "close", "launch", "kill", "screenshot", "probe" };
+    /// Core tools and tools from agent/ext (IKraftTool)
+    public static bool Own(string name) => CoreNames.Contains(name) || Extensions.Tools.ContainsKey(name);
+
+    /// kraft tools plus those of cua-driver (on a name clash kraft wins)
+    public static JsonArray ListWithUpstream(Upstream up)
+    {
+        var own = List();
+        if (!Config.Passthrough) return own;
+        var ext = up.Tools();
+        if (ext == null)
+        {
+            Log.Write("tools/list without cua-driver: " + up.LastError);
+            // make it visible where every agent looks first: the cua tools are only missing for now
+            if (own.FirstOrDefault(t => (string)t["name"] == "windows") is JsonObject wt)
+                wt["description"] = (string)wt["description"] + " NOTE: cua-driver is currently unreachable (" + up.LastError +
+                                    "), its tools (list_windows, click, ...) are missing from this list; call tools/list again later.";
+            return own;
+        }
+        foreach (var t in ext)
+            if (t is JsonObject o && (string)o["name"] is string n && !Own(n) && !Config.PassDeny.Contains(n)) own.Add(o.DeepClone());
+        return own;
+    }
+
+    static JsonObject Obj(params (string k, JsonNode v)[] p)
+    {
+        var o = new JsonObject();
+        foreach (var (k, v) in p) o[k] = v;
+        return o;
+    }
+
+    static JsonObject T(string type, string desc) => Obj(("type", type), ("description", desc));
+    static JsonObject Any(string desc) => Obj(("description", desc));
+
+    const string WinDesc = "Window: hwnd (number) or {title|title_contains|process|class|pid}";
+    const string SelDesc = "Target: ID from read/find (\"e12\") or {name|name_contains|aid|role|class, index, within}";
+
+    static JsonObject Tool(string name, string desc, JsonObject props, params string[] req) => Obj(
+        ("name", name), ("description", desc),
+        ("inputSchema", Obj(("type", "object"), ("properties", props), ("required", new JsonArray(req.Select(r => (JsonNode)r).ToArray())))));
+
+    public static JsonArray List()
+    {
+        var l = CoreList();
+        foreach (var t in Extensions.Tools.Values) l.Add(t.Schema.DeepClone());
+        return l;
+    }
+
+    static JsonArray CoreList() => new()
+    {
+        Tool("windows", "Visible top-level windows of allowed programs (without helper windows, with popup menus, hung, dpi). Fast, no UIA.",
+            Obj(("process", T("string", "only this process, e.g. mmc.exe")), ("title_contains", T("string", "Filter")))),
+        Tool("read", "Read window content in one pass, bounded (elements, children per node, depth, time). Returns an indented list with IDs, roles, names, state and patterns.",
+            Obj(("window", Any(WinDesc)), ("within", Any("only the subtree from this target (" + SelDesc + ")")),
+                ("max_elements", T("integer", "default 400")), ("max_children", T("integer", "children per node, default 40")),
+                ("max_depth", T("integer", "default 30")), ("offset", T("integer", "skip the first n children of the root (page through lists)")),
+                ("timeout_ms", T("integer", "default 4000, max 20000")), ("rects", T("boolean", "append screen rectangles (physical pixels)")),
+                ("format", T("string", "text (default) or json")),
+                ("native", T("boolean", "Win32 child windows only, without UIA (class, control ID, text, combo entries): for windows whose UIA hangs (uia_timeout); automatic while a pending_call blocks the program"))), "window"),
+        Tool("find", "Find elements by selector (bounded). Returns IDs for act/menu. Input fields whose UIA name differs from the caption left of " +
+            "them carry label (that caption).",
+            Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("max", T("integer", "default 20")), ("timeout_ms", T("integer", "default 5000")),
+                ("rects", T("boolean", "add rect [x,y,w,h] (physical screen pixels)"))), "window", "target"),
+        Tool("act", "Action via UIA pattern or Win32 message (no mouse), then verification. action: invoke|toggle|set_toggle(state on/off)|expand|collapse|select|set_value(text, secret)|type(text, secret, clear)|focus|scroll_into_view. " +
+            "set_value replaces the value (Win32 edit fields like a keystroke, so dialogs notice it); type sends keystrokes (WM_CHAR) to this one Win32 edit field in the background (not for web content: use set_value). " +
+            "set_value on a Win32 drop-down list chooses the entry with exactly this text like the keyboard (CB_SETCURSEL + CBN_SELCHANGE); select on an entry of a combo box list does the same; " +
+            "on a combo box with an edit field, text equal to an entry chooses it, other text is written (in_list:false). " +
+            "set_value on a date/time picker (SysDateTimePick32): yyyy-MM-dd or dd.MM.yyyy, optionally with HH:mm[:ss], or only HH:mm[:ss]; the control notifies the program (notified:false + unverifiable if not). " +
+            "select on a list view row works like an arrow key (the program reacts as to a key press); select on a tab chooses it with notification; " +
+            "select with within on a Win32 list box searches all rows natively. A disabled target is retried until timeout_ms (max 120000). " +
+            "invoke that starts a program waits up to late_window_ms (default 12000) for its window. hidden_opened: windows of processes outside the allowlist appeared. " +
+            "invoke on a Win32/WinForms push button posts WM_COMMAND(BN_CLICKED) and returns at once even if a modal dialog follows; pending_call: the program is still inside a UIA click, " +
+            "UIA to it is blocked until the dialog it opened is closed; invoke on a dialog push button by name/aid then works without UIA (native:true, also after uia_timeout). " +
+            "select on a list view row reports list.selected (rows selected now): check it before acting on 'the current selection'. " +
+            "within must name exactly one element (ambiguous_within otherwise); not_found inside within names the scope (within) and, for lists, list.selected. " +
+            "Result effect: changed|window_opened|window_closed|unchanged|already|value_set|unverifiable; set_value/type also report reacted (did anything outside the field change; " +
+            "value_set = value is in the Win32 field, nothing else reacted); " +
+            "foreground_changed if the program activated a window itself (Chromium does that on focus).",
+            Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("action", T("string", "see description")),
+                ("state", T("string", "on|off for set_toggle")), ("text", T("string", "for set_value and type")),
+                ("clear", T("boolean", "type: replace the existing text instead of appending")),
+                ("notify", T("boolean", "set_value on Win32 edit fields: false = plain WM_SETTEXT without keystroke (default true)")),
+                ("secret", T("boolean", "text is secret: not read back and never logged")),
+                ("method", T("string", "invoke forces UIA Invoke instead of WM_COMMAND for Win32 buttons")),
+                ("fallback", T("string", "auto: on 'unchanged' try a second way (BM_CLICK/DoDefaultAction)")),
+                ("verify_ms", T("integer", "time to wait for the effect, default 2500")),
+                ("timeout_ms", T("integer", "search and wait for an enabled target, default 10000, max 120000")),
+                ("late_window_ms", T("integer", "invoke started a program: wait this long for its window, default 12000"))), "window", "target", "action"),
+        Tool("menu", "Menu path in ONE call: menu bar (path[0] = menu) or context menu of an element (context). Example path [\"Action\",\"All Tasks\",\"Export...\"] (labels in the UI language). " +
+            "Only a menu name: effect menu_opened with its items (closed again unless keep_open). A command that starts another program: " +
+            "window_opened (its window) or process_started. Error blocked (with blocking_windows) if a message box or dialog of the program is open. " +
+            "A path ending at a submenu lists its items. Win32 menu bars open natively by their mnemonic (method:\"uia\" forces UIA); " +
+            "context menus fall back to a right click on the element in the background.",
+            Obj(("window", Any(WinDesc)), ("path", T("array", "menu items, '&' and '...' are ignored")),
+                ("context", Any("open the context menu of this element (" + SelDesc + ")")), ("verify_ms", T("integer", "default 2500")),
+                ("keep_open", T("boolean", "path ending at a menu: leave it open (default false)")),
+                ("method", T("string", "uia: open the menu bar via UIA instead of the mnemonic"))), "window", "path"),
+        Tool("wait", "Wait on the machine (polling every 250 ms) until a window or element appears or disappears.",
+            Obj(("window", Any(WinDesc)), ("element", Any(SelDesc)), ("gone", T("boolean", "wait for disappearance")),
+                ("timeout_ms", T("integer", "default 10000, max 60000"))), "window"),
+        Tool("close", "Close a window politely (WindowPattern.Close or WM_CLOSE) and verify. A dialog without a Cancel button (Yes/No box) gives close_refused with its buttons: answer it with act invoke.",
+            Obj(("window", Any(WinDesc)), ("verify_ms", T("integer", "default 3000"))), "window"),
+        Tool("launch", "Start an allowed program (names from config.json 'launch'); returns pid and windows.",
+            Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("timeout_ms", T("integer", "default 30000, max 60000"))), "name"),
+        Tool("kill", "Terminate a self-started process (only pids from launch).", Obj(("pid", T("integer", "pid"))), "pid"),
+        Tool("screenshot", "Image of a window (allowlist) or the desktop, fully rendered and DPI-correct. auto: screen crop " +
+            "if the window is unobstructed, otherwise PrintWindow(PW_RENDERFULLCONTENT) with a stability check. Result: image plus rect " +
+            "(physical screen pixels), scale, method, complete. Screen point = rect[0..1] + image point / scale; never converted implicitly. " +
+            "Black edge lines of the window border (DWM, missing in PrintWindow) are trimmed: border_trimmed [l,t,r,b], rect shrinks with them.",
+            Obj(("window", Any(WinDesc)), ("desktop", T("boolean", "entire screen (all monitors), instead of window")),
+                ("region", T("array", "[x,y,w,h]: window image pixels from the top-left corner (after border trim, which can differ by method), or screen pixels with desktop")),
+                ("method", T("string", "auto (default) | screen | printwindow")), ("format", T("string", "jpeg (default) | png")),
+                ("quality", T("integer", "JPEG quality 1-100, default 80")),
+                ("max_dim", T("integer", "long edge at most this long (0 = full resolution, default)")))),
+    };
+
+    /// Time budget per tool (ms); after that the server responds with timeout.
+    public static int Budget(string name, JsonObject a)
+    {
+        int t(string k, int d, int max) => Math.Min(a.Int(k, d), max);
+        return name switch
+        {
+            "read" => t("timeout_ms", 4000, 20000) + 3000,
+            "find" => t("timeout_ms", 5000, 20000) + 2000,
+            // act: wait for a late window (late_window_ms) and the click after a selection without reaction
+            "act" => t("timeout_ms", 10000, 120000) + t("verify_ms", 2500, 15000) * 3 + t("late_window_ms", 12000, 30000) + 6000,
+            // menu: second attempt after 1.5 s, window of a started program up to 12 s
+            "menu" => t("timeout_ms", 10000, 30000) * 2 + t("verify_ms", 2500, 15000) + 16000,
+            "wait" => t("timeout_ms", 10000, 60000) + 3000,
+            "launch" => t("timeout_ms", 30000, 60000) + 2000,
+            "screenshot" => 15000,
+            _ when Extensions.Tools.TryGetValue(name, out var x) => x.Budget(a),
+            _ => 10000,
+        };
+    }
+
+    public static JsonObject Run(string name, JsonObject a) => name switch
+    {
+        "windows" => WindowsTool(a),
+        "read" => Uia.Read(a),
+        "find" => Uia.Find(a),
+        "act" => Uia.Act(a),
+        "menu" => Uia.Menu(a),
+        "wait" => Uia.Wait(a),
+        "close" => Uia.Close(a),
+        "launch" => Server.Launch(a),
+        "kill" => Server.Kill(a),
+        "probe" => Uia.Probe(a),
+        "screenshot" => Capture.Run(a),
+        _ when Extensions.Tools.TryGetValue(name, out var x) => x.Run(a),
+        _ => throw new ToolError("unknown_tool", "Unknown tool: " + name),
+    };
+
+    static JsonObject WindowsTool(JsonObject a)
+    {
+        var all = Wins.All();
+        var ok = all.Where(w => Config.Allowed(w.Proc));
+        if (a.Str("process") is string p) ok = ok.Where(w => string.Equals(w.Proc, p, StringComparison.OrdinalIgnoreCase));
+        if (a.Str("title_contains") is string tc) ok = ok.Where(w => w.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
+        var arr = new JsonArray(ok.Select(w => (JsonNode)w.ToJson()).ToArray());
+        var res = new JsonObject
+        {
+            ["windows"] = arr,
+            ["hidden_not_allowed"] = all.Count(w => !Config.Allowed(w.Proc)),
+            ["foreground_allowed"] = all.FirstOrDefault(w => w.Fg) is Win f && Config.Allowed(f.Proc),
+        };
+        // With a process filter: say whether that process has hidden windows, so that a missing allowlist entry is obvious
+        // (an installer wizard was simply missing from the list). Only by process name, never by title: a title filter would
+        // let a caller probe titles of non-allowed windows substring by substring.
+        if (a.Str("process") is string pf)
+        {
+            var hid = Wins.HiddenMatches(all, pf);
+            if (hid.Count > 0)
+            {
+                res["hidden_matches"] = hid;
+                res["hint"] = Wins.AllowHint(hid);
+            }
+        }
+        return res;
+    }
+}

@@ -1,0 +1,444 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+
+namespace Kraft;
+
+/// Own captures (issues 2, 6, 9, 10): screen crop if the window is unobstructed (always fully rendered,
+/// DPI-virtualized windows too, at their real size), otherwise PrintWindow(PW_RENDERFULLCONTENT) with a stability check.
+/// Edge lines that only PrintWindow returns black (DWM border of classic windows) are trimmed (border_trimmed).
+/// Everything in physical screen pixels; image point -> screen: sx = rect.x + ix / scale. Nothing is cached.
+static partial class Capture
+{
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h, int idx, System.Text.StringBuilder buf, int len, out int need);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Native.POINT pt, uint flags);
+
+    const uint SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000, PW_RENDERFULLCONTENT = 0x2;
+    const uint GW_HWNDPREV = 3;
+
+    public static JsonObject Run(JsonObject a)
+    {
+        var dl = new Deadline(0);
+        var fmt = (a.Str("format") ?? "jpeg").ToLowerInvariant();
+        if (fmt == "jpg") fmt = "jpeg";
+        if (fmt != "jpeg" && fmt != "png") throw new ToolError("bad_args", "format: jpeg or png");
+        int quality = Math.Clamp(a.Int("quality", 80), 1, 100);
+        int maxDim = Math.Max(0, a.Int("max_dim", 0));
+        var method = (a.Str("method") ?? "auto").ToLowerInvariant();
+        if (method != "auto" && method != "screen" && method != "printwindow") throw new ToolError("bad_args", "method: auto, screen or printwindow");
+        int[] region = null;
+        if (a["region"] is JsonArray ra)
+        {
+            if (ra.Count != 4) throw new ToolError("bad_args", "region: [x,y,w,h]");
+            region = ra.Select(x => x.GetValue<int>()).ToArray();
+            if (region[2] <= 0 || region[3] <= 0) throw new ToolError("bad_args", "region: w and h must be > 0");
+        }
+        // Desktop only on explicit request: a mistyped or cua-style argument (pid, window_id) must not silently
+        // return an image of the whole screen
+        bool desktop = a.Bool("desktop", false);
+        if (desktop && a["window"] != null) throw new ToolError("bad_args", "either window or desktop:true");
+        if (!desktop && a["window"] == null)
+            throw new ToolError("bad_args", "window missing (hwnd or {title|title_contains|process|class|pid}); whole screen only with desktop:true");
+        var res = new JsonObject();
+        Bitmap bmp;
+        Native.RECT rc;
+        string used;
+        bool complete = true;
+        string check;
+        Win win = null;
+
+        if (desktop)
+        {
+            if (!Config.DesktopCapture) throw new ToolError("not_allowed", "Desktop captures are disabled in config.json (desktop_capture)");
+            ScreenAvailable();
+            int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+            rc = new Native.RECT { Left = vx, Top = vy, Right = vx + vw, Bottom = vy + vh };
+            if (region != null)
+            {
+                var want = new Native.RECT { Left = region[0], Top = region[1], Right = region[0] + region[2], Bottom = region[1] + region[3] };
+                rc = Intersect(rc, want);
+                if (Empty(rc)) throw new ToolError("bad_args", "region lies outside the screen");
+            }
+            bmp = Screen(rc);
+            used = "screen";
+            check = "screen crop";
+            res["desktop"] = true;
+        }
+        else
+        {
+            var w = win = Wins.Resolve(a["window"]);
+            int[] virtTrim = null;
+            res["hwnd"] = (long)w.H; res["process"] = w.Proc; res["title"] = w.Title;
+            res["dpi"] = Native.GetDpiForWindow(w.H); res["monitor_dpi"] = Native.MonitorDpi(w.H);
+            res["dpi_awareness"] = Native.Awareness(w.H) switch { 0 => "unaware", 1 => "system", 2 => "per_monitor", _ => "?" };
+            var frame = Frame(w.H);
+            var occ = Occluders(w.H, frame);
+            res["occluded"] = occ.Count > 0;
+            if (occ.Count > 0)
+                res["occluders"] = new JsonArray(occ.GroupBy(o => o).Select(g => (JsonNode)new JsonObject { ["process"] = g.Key, ["count"] = g.Count() }).ToArray());
+            bool onScreen = OnScreen(frame);
+            bool canScreen = !w.Min && occ.Count == 0 && onScreen;
+            if (method == "screen" && !canScreen)
+            {
+                if (w.Min) throw new ToolError("minimized", "Window is minimized; use method printwindow or auto");
+                if (!onScreen) throw new ToolError("occluded", "Window does not lie entirely on one screen; use method printwindow or auto");
+                throw new ToolError("occluded", "Window is occluded; use method printwindow or auto", new JsonObject { ["occluders"] = res["occluders"]?.DeepClone() });
+            }
+            if (w.Min && method != "screen") throw new ToolError("minimized", "Window is minimized; minimized windows do not paint (PrintWindow then returns only the title bar)");
+            bmp = null; rc = frame; used = null; check = null;
+            if (method == "screen" || (method == "auto" && canScreen))
+            {
+                ScreenAvailable();
+                bmp = Screen(frame);
+                used = "screen";
+                check = "screen crop, window unobstructed";
+                if (method == "auto" && Uniform(bmp))
+                {
+                    // Display off, power saving or a black image: the screen does not show the window. Use PrintWindow.
+                    bmp.Dispose(); bmp = null;
+                    res["screen_fallback"] = "screen crop is uniform (display off?), used PrintWindow";
+                }
+            }
+            if (bmp == null)
+            {
+                if (!Native.Responsive(w.H, 1500)) throw new ToolError("hung", "Window is not responding; PrintWindow would hang");
+                var virt = Native.GetDpiForWindow(w.H) != Native.MonitorDpi(w.H);
+                bmp = PrintStable(w.H, frame, virt, a.Bool("pw_physical", false), out complete, out check, out var tries, out virtTrim);
+                res["printwindow_tries"] = tries;
+                if (virt) res["dpi_virtualized"] = true;
+                used = "printwindow";
+            }
+            // Black edge lines the window does not paint (DWM border, missing in PrintWindow's image): not part of the
+            // visible window. rect shrinks with them, so image point -> screen stays exact.
+            var t = virtTrim ?? BorderTrim(bmp);
+            if (t[0] + t[1] + t[2] + t[3] > 0)
+            {
+                var cut = Crop(bmp, t[0], t[1], bmp.Width - t[0] - t[2], bmp.Height - t[1] - t[3]);
+                bmp.Dispose();
+                bmp = cut;
+                frame = new Native.RECT { Left = frame.Left + t[0], Top = frame.Top + t[1], Right = frame.Right - t[2], Bottom = frame.Bottom - t[3] };
+                res["border_trimmed"] = new JsonArray(t[0], t[1], t[2], t[3]);
+            }
+            rc = frame;
+            if (region != null)
+            {
+                rc = SubRect(frame, region);
+                var cut = Crop(bmp, rc.Left - frame.Left, rc.Top - frame.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
+                bmp.Dispose();
+                bmp = cut;
+            }
+        }
+        if (Uniform(bmp)) { complete = false; check = "image is uniform" + (used == "screen" ? " (display off or locked?)" : ""); }
+        // Extension point: capture filters (e.g. redaction) at full resolution, before downscaling and encoding.
+        // An error in a filter discards the image (no unfiltered image leaves the machine).
+        if (Extensions.CaptureFilters.Count > 0)
+        {
+            var cc = new CaptureContext { Image = bmp, Window = win, Rect = rc, Args = a, Result = res };
+            try { foreach (var f in Extensions.CaptureFilters) f.Apply(cc); }
+            catch (Exception e) when (e is not ToolError) { bmp.Dispose(); throw new ToolError("filter_failed", "Capture filter " + e.GetType().Name + ": " + e.Message); }
+            catch { bmp.Dispose(); throw; }
+            bmp = cc.Image;
+        }
+
+        double scale = 1.0;
+        if (maxDim > 0 && Math.Max(bmp.Width, bmp.Height) > maxDim)
+        {
+            scale = (double)maxDim / Math.Max(bmp.Width, bmp.Height);
+            var sm = Resize(bmp, Math.Max(1, (int)Math.Round(bmp.Width * scale)), Math.Max(1, (int)Math.Round(bmp.Height * scale)));
+            bmp.Dispose();
+            bmp = sm;
+        }
+        byte[] data;
+        using (bmp)
+        {
+            res["width"] = bmp.Width; res["height"] = bmp.Height;
+            data = Encode(bmp, fmt, quality);
+        }
+        res["rect"] = new JsonArray(rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
+        res["scale"] = Math.Round(scale, 6);
+        res["method"] = used;
+        res["complete"] = complete;
+        res["complete_check"] = check;
+        res["format"] = fmt;
+        res["bytes"] = data.Length;
+        res["ms"] = dl.Ms;
+        if (scale != 1.0) res["hint"] = "Image downscaled: screen point = rect[0..1] + image point / scale (kraft never converts on its own)";
+        res["_image"] = new JsonObject { ["mimeType"] = "image/" + fmt, ["data"] = Convert.ToBase64String(data) };
+        return res;
+    }
+
+    // ------------------------------------------------------------ Geometry
+
+    /// Visible window frame without invisible borders/shadows (physical pixels, DWM never uses virtualized coordinates)
+    public static Native.RECT Frame(IntPtr h)
+    {
+        if (Native.DwmGetWindowRect(h, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out Native.RECT r, Marshal.SizeOf<Native.RECT>()) == 0 && !Empty(r)) return r;
+        Native.GetWindowRect(h, out r);
+        return r;
+    }
+
+    static bool Empty(Native.RECT r) => r.Right <= r.Left || r.Bottom <= r.Top;
+
+    static Native.RECT Intersect(Native.RECT a, Native.RECT b) => new()
+    { Left = Math.Max(a.Left, b.Left), Top = Math.Max(a.Top, b.Top), Right = Math.Min(a.Right, b.Right), Bottom = Math.Min(a.Bottom, b.Bottom) };
+
+    static Native.RECT SubRect(Native.RECT frame, int[] region)
+    {
+        var r = Intersect(frame, new Native.RECT
+        { Left = frame.Left + region[0], Top = frame.Top + region[1], Right = frame.Left + region[0] + region[2], Bottom = frame.Top + region[1] + region[3] });
+        if (Empty(r)) throw new ToolError("bad_args", "region lies outside the window image (window pixels from the top-left corner)");
+        return r;
+    }
+
+    static bool OnScreen(Native.RECT r)
+    {
+        foreach (var (x, y) in new[] { (r.Left, r.Top), (r.Right - 1, r.Top), (r.Left, r.Bottom - 1), (r.Right - 1, r.Bottom - 1) })
+            if (MonitorFromPoint(new Native.POINT { X = x, Y = y }, 0 /* MONITOR_DEFAULTTONULL */) == IntPtr.Zero) return false;
+        return true;
+    }
+
+    /// Visible top-level windows above the target (Z order) that intersect its frame. Process names only.
+    static List<string> Occluders(IntPtr h, Native.RECT frame)
+    {
+        var res = new List<string>();
+        var cur = Native.GetWindow(h, GW_HWNDPREV);
+        int guard = 0;
+        while (cur != IntPtr.Zero && guard++ < 2000)
+        {
+            if (Native.IsWindowVisible(cur) && !Native.Cloaked(cur) && !Native.IsIconic(cur))
+            {
+                var r = Frame(cur);
+                if (!Empty(r) && !Empty(Intersect(r, frame)) && !Transparent(cur))
+                    res.Add(Native.ProcName(Native.Pid(cur)));
+            }
+            cur = Native.GetWindow(cur, GW_HWNDPREV);
+        }
+        return res;
+    }
+
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
+
+    /// Fully transparent layered windows (alpha 0) paint nothing
+    static bool Transparent(IntPtr h)
+    {
+        long ex = (long)Native.GetWindowLongPtr(h, -20);
+        if ((ex & 0x80000 /* WS_EX_LAYERED */) == 0) return false;
+        return GetLayeredWindowAttributes(h, out _, out var alpha, out var fl) && (fl & 0x2 /* LWA_ALPHA */) != 0 && alpha == 0;
+    }
+
+    // ------------------------------------------------------------ Capture
+
+    /// Locked screen or secure desktop (UAC): the screen then does not show the windows.
+    static void ScreenAvailable()
+    {
+        var d = OpenInputDesktop(0, false, 0x0001 /* DESKTOP_READOBJECTS */);
+        if (d == IntPtr.Zero) throw new ToolError("screen_unavailable", "Input desktop not readable (locked or UAC prompt)");
+        try
+        {
+            var sb = new System.Text.StringBuilder(64);
+            if (!GetUserObjectInformation(d, 2 /* UOI_NAME */, sb, sb.Capacity * 2, out _) || !sb.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase))
+                throw new ToolError("screen_unavailable", "Input desktop is '" + sb + "' (locked or UAC prompt)");
+        }
+        finally { CloseDesktop(d); }
+        var fg = Native.GetForegroundWindow();
+        if (fg != IntPtr.Zero && Native.ProcName(Native.Pid(fg)).Equals("LockApp.exe", StringComparison.OrdinalIgnoreCase))
+            throw new ToolError("screen_unavailable", "Screen is locked");
+    }
+
+    static Bitmap Screen(Native.RECT r)
+    {
+        int w = r.Right - r.Left, h = r.Bottom - r.Top;
+        var bmp = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bmp);
+        var dst = g.GetHdc();
+        var src = GetDC(IntPtr.Zero);
+        try
+        {
+            if (!BitBlt(dst, 0, 0, w, h, src, r.Left, r.Top, SRCCOPY | CAPTUREBLT))
+                throw new ToolError("capture_failed", "BitBlt from screen failed (" + Marshal.GetLastWin32Error() + ")");
+        }
+        finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
+        return bmp;
+    }
+
+    /// PrintWindow(PW_RENDERFULLCONTENT) of the whole window, cropped to the visible frame.
+    /// DPI-virtualized windows (unaware/system on a monitor with different DPI) render at their logical size:
+    /// then capture in the window's DPI context and scale to the physical size (as DWM does on screen).
+    /// trim: for a DPI-virtualized window the border lines to trim, found in the logical image (scaling first would
+    /// blur the black line into a dark gray one that no longer counts as black) and converted to physical pixels
+    /// (rounded up); otherwise null (the caller looks at the physical image).
+    static Bitmap PrintOnce(IntPtr h, Native.RECT frame, bool virt, bool forcePhysical, out int[] trim)
+    {
+        Native.GetWindowRect(h, out var wr);   // physical (process is PerMonitorV2)
+        int pw = wr.Right - wr.Left, ph = wr.Bottom - wr.Top;
+        Bitmap full;
+        trim = null;
+        if (virt && !forcePhysical)
+        {
+            var aw = Native.GetWindowDpiAwarenessContext(h);
+            var old = SetThreadDpiAwarenessContext(aw);
+            Native.RECT lr;
+            try { Native.GetWindowRect(h, out lr); }
+            finally { SetThreadDpiAwarenessContext(old); }
+            int lw = lr.Right - lr.Left, lh = lr.Bottom - lr.Top;
+            using var logical = Print(h, lw, lh, aw);
+            double fx = (double)pw / Math.Max(1, lw), fy = (double)ph / Math.Max(1, lh);
+            int lx = (int)Math.Round((frame.Left - wr.Left) / fx), ly = (int)Math.Round((frame.Top - wr.Top) / fy);
+            int lx2 = (int)Math.Round((frame.Right - wr.Left) / fx), ly2 = (int)Math.Round((frame.Bottom - wr.Top) / fy);
+            if (lx2 - lx > 0 && ly2 - ly > 0)
+            {
+                using var lframe = Crop(logical, lx, ly, lx2 - lx, ly2 - ly);
+                var tl = BorderTrim(lframe);
+                trim = new[] { (int)Math.Ceiling(tl[0] * fx), (int)Math.Ceiling(tl[1] * fy), (int)Math.Ceiling(tl[2] * fx), (int)Math.Ceiling(tl[3] * fy) };
+            }
+            full = Resize(logical, pw, ph);
+        }
+        else full = Print(h, pw, ph, IntPtr.Zero);
+        var cut = Crop(full, frame.Left - wr.Left, frame.Top - wr.Top, frame.Right - frame.Left, frame.Bottom - frame.Top);
+        full.Dispose();
+        return cut;
+    }
+
+    static Bitmap Print(IntPtr h, int w, int hh, IntPtr ctx)
+    {
+        var bmp = new Bitmap(Math.Max(1, w), Math.Max(1, hh), PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.White);
+        var dc = g.GetHdc();
+        IntPtr old = IntPtr.Zero;
+        if (ctx != IntPtr.Zero) old = SetThreadDpiAwarenessContext(ctx);
+        try
+        {
+            if (!PrintWindow(h, dc, PW_RENDERFULLCONTENT))
+                throw new ToolError("capture_failed", "PrintWindow failed");
+        }
+        finally { if (ctx != IntPtr.Zero) SetThreadDpiAwarenessContext(old); g.ReleaseHdc(dc); }
+        return bmp;
+    }
+
+    /// Up to 5 captures 100 ms apart, until two consecutive ones are pixel-identical.
+    static Bitmap PrintStable(IntPtr h, Native.RECT frame, bool virt, bool forcePhysical, out bool complete, out string check, out int tries, out int[] trim)
+    {
+        var prev = PrintOnce(h, frame, virt, forcePhysical, out trim);
+        tries = 1;
+        while (tries < 5)
+        {
+            Thread.Sleep(100);
+            var cur = PrintOnce(h, frame, virt, forcePhysical, out trim);
+            tries++;
+            if (Same(prev, cur)) { prev.Dispose(); complete = true; check = "PrintWindow, " + tries + " captures, last two pixel-identical"; return cur; }
+            prev.Dispose();
+            prev = cur;
+        }
+        complete = false;
+        check = "unstable: PrintWindow returned no two identical images in 5 captures (window still painting or changing)";
+        return prev;
+    }
+
+    // ------------------------------------------------------------ Image helpers
+
+    static Bitmap Crop(Bitmap src, int x, int y, int w, int h)
+    {
+        var r = Rectangle.Intersect(new Rectangle(x, y, w, h), new Rectangle(0, 0, src.Width, src.Height));
+        if (r.Width <= 0 || r.Height <= 0) throw new ToolError("capture_failed", "Crop is empty");
+        return src.Clone(r, PixelFormat.Format24bppRgb);
+    }
+
+    static Bitmap Resize(Bitmap src, int w, int h)
+    {
+        var dst = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(dst);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingMode = CompositingMode.SourceCopy;
+        using var ia = new ImageAttributes();
+        ia.SetWrapMode(WrapMode.TileFlipXY);
+        g.DrawImage(src, new Rectangle(0, 0, w, h), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
+        return dst;
+    }
+
+    static byte[] Bytes(Bitmap b)
+    {
+        var d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try
+        {
+            var buf = new byte[d.Stride * d.Height];
+            Marshal.Copy(d.Scan0, buf, 0, buf.Length);
+            return buf;
+        }
+        finally { b.UnlockBits(d); }
+    }
+
+    static bool Same(Bitmap a, Bitmap b) =>
+        a.Width == b.Width && a.Height == b.Height && Bytes(a).AsSpan().SequenceEqual(Bytes(b));
+
+    /// Lines to trim per side {left, top, right, bottom}, see Decide.EdgeTrim, with two meanings of black, the larger
+    /// trim per side wins (measured 30.11.2026): near-black (channels <= 40) for the border of a Windows 11 dark theme
+    /// (on screen 8 to 32, Edge paints its own in 32 next to content 51), and exactly black (<= 2) because PrintWindow
+    /// returns the unpainted DWM border as (0,0,0), also next to dark content (Windows Terminal 12,12,12), where
+    /// near-black would count the content too and keep the border.
+    static int[] BorderTrim(Bitmap b)
+    {
+        int w = b.Width, h = b.Height;
+        if (w < 8 || h < 8) return new int[4];
+        var buf = Bytes(b);
+        int stride = buf.Length / h;
+        int[] Trim(int black)
+        {
+            bool Black(int x, int y) { int o = y * stride + x * 3; return buf[o] <= black && buf[o + 1] <= black && buf[o + 2] <= black; }
+            double Dark(int side, int i)
+            {
+                int n = 0, len = side % 2 == 0 ? h : w;
+                for (int j = 0; j < len; j++)
+                    if (side switch { 0 => Black(i, j), 1 => Black(j, i), 2 => Black(w - 1 - i, j), _ => Black(j, h - 1 - i) }) n++;
+                return (double)n / len;
+            }
+            return Decide.EdgeTrim(Dark, w, h);
+        }
+        var near = Trim(40);
+        var exact = Trim(2);
+        return new[] { Math.Max(near[0], exact[0]), Math.Max(near[1], exact[1]), Math.Max(near[2], exact[2]), Math.Max(near[3], exact[3]) };
+    }
+
+    /// All samples (40x40 grid) equal -> blank image
+    static bool Uniform(Bitmap b)
+    {
+        var buf = Bytes(b);
+        int stride = buf.Length / b.Height;
+        int first = -1;
+        for (int i = 0; i < 40; i++)
+            for (int j = 0; j < 40; j++)
+            {
+                int x = (int)((long)b.Width * j / 40), y = (int)((long)b.Height * i / 40);
+                int o = y * stride + x * 3;
+                int v = buf[o] | buf[o + 1] << 8 | buf[o + 2] << 16;
+                if (first < 0) first = v;
+                else if (v != first) return false;
+            }
+        return true;
+    }
+
+    static byte[] Encode(Bitmap b, string fmt, int quality)
+    {
+        using var ms = new MemoryStream();
+        if (fmt == "png") b.Save(ms, ImageFormat.Png);
+        else
+        {
+            var enc = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            using var ep = new EncoderParameters(1);
+            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+            b.Save(ms, enc, ep);
+        }
+        return ms.ToArray();
+    }
+}

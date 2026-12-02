@@ -1,0 +1,12 @@
+{
+  "instance": "cua-kraft",
+  "allow": ["mmc.exe"],
+  "idle_minutes": 15,
+  "desktop_capture": true,
+  "passthrough": true,
+  "launch": {
+    "eventvwr": ["C:\\Windows\\System32\\mmc.exe", "eventvwr.msc"],
+    "certmgr": ["C:\\Windows\\System32\\mmc.exe", "certmgr.msc"],
+    "services": ["C:\\Windows\\System32\\mmc.exe", "services.msc"]
+  }
+}

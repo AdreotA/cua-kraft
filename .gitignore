@@ -1,0 +1,11 @@
+bin/
+obj/
+*.user
+__pycache__/
+dist/
+/bench/out/
+# Local customization (keep out of the core; a customization branch may add them with git add -f)
+/install/local.env
+/vps/hosts.json
+/out/
+/cua-kraft.zip

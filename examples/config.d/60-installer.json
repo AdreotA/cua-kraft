@@ -1,0 +1,3 @@
+{
+  "allow": ["msiexec.exe", "setup.exe", "install.exe", "installer.exe", "unins000.exe"]
+}

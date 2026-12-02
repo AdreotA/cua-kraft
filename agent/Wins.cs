@@ -1,0 +1,142 @@
+using System.Text.Json.Nodes;
+
+namespace Kraft;
+
+class Win
+{
+    public IntPtr H;
+    public int Pid;
+    public string Proc, Title, Cls;
+    public Native.RECT R;
+    public IntPtr Owner;
+    public bool Min, Hung, Fg;
+    public uint Dpi;
+    public bool IsMenu => Cls == "#32768";
+
+    public JsonObject ToJson() => new()
+    {
+        ["hwnd"] = (long)H, ["pid"] = Pid, ["process"] = Proc, ["title"] = Title, ["class"] = Cls,
+        ["rect"] = new JsonArray(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top),
+        ["owner"] = Owner == IntPtr.Zero ? null : (long)Owner,
+        ["menu"] = IsMenu ? true : null, ["minimized"] = Min ? true : null, ["hung"] = Hung ? true : null,
+        ["foreground"] = Fg ? true : null, ["dpi"] = Dpi, ["monitor_dpi"] = Native.MonitorDpi(H),
+        ["dpi_awareness"] = Native.Awareness(H) switch { 0 => "unaware", 1 => "system", 2 => "per_monitor", _ => "?" },
+    };
+}
+
+/// Top-level windows without helper windows (OLEChannelWnd, IME, 0x0, invisible, cloaked).
+static partial class Wins
+{
+    /// Set by the worker thread: the most recently resolved window of the running call (for the lock after a timeout,
+    /// without the client thread having to enumerate windows itself).
+    [ThreadStatic] public static long[] Holder;
+    static readonly HashSet<string> HelperClasses = new(StringComparer.OrdinalIgnoreCase)
+    { "OleMainThreadWndClass", "IME", "MSCTFIME UI", "GDI+ Hook Window Class", "tooltips_class32", "Shell_TrayWnd",
+      "Progman", "WorkerW", "Windows.UI.Core.CoreWindow" };
+    static readonly HashSet<string> HelperTitles = new() { "OLEChannelWnd", "Default IME", "MSCTFIME UI", "GDI+ Window" };
+
+    public static List<Win> All()
+    {
+        var list = new List<Win>();
+        var fg = Native.GetForegroundWindow();
+        Native.EnumWindows((h, _) =>
+        {
+            if (!Native.IsWindowVisible(h) || Native.Cloaked(h)) return true;
+            Native.GetWindowRect(h, out var r);
+            if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return true;
+            var cls = Native.Class(h);
+            var title = Native.Text(h);
+            if (HelperClasses.Contains(cls) || HelperTitles.Contains(title)) return true;
+            var pid = Native.Pid(h);
+            list.Add(new Win
+            {
+                H = h, Pid = pid, Proc = Native.ProcName(pid), Title = title, Cls = cls, R = r,
+                Owner = Native.GetWindow(h, Native.GW_OWNER), Min = Native.IsIconic(h), Hung = Native.IsHungAppWindow(h),
+                Fg = h == fg, Dpi = Native.GetDpiForWindow(h),
+            });
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    public static string Norm(string s)
+    {
+        return Decide.Norm(s);
+    }
+
+    /// Window from args.window (number = hwnd, or object with hwnd/title/title_contains/process/class/pid).
+    public static Win Resolve(JsonNode spec)
+    {
+        if (spec == null) throw new ToolError("bad_args", "window missing (hwnd or {title|title_contains|process|class|pid})");
+        var all = All();
+        if (spec is JsonValue v)
+        {
+            long hv = v.GetValue<long>();
+            var w = all.FirstOrDefault(x => (long)x.H == hv);
+            if (w == null) throw new ToolError("window_not_found", "Window " + hv + " not found (anymore)",
+                new JsonObject { ["windows_now"] = Listing(all, 12) });
+            return Check(w);
+        }
+        var o = spec.AsObject();
+        if (o["hwnd"] != null) return Resolve(o["hwnd"].DeepClone());
+        IEnumerable<Win> c = all.Where(x => Config.Allowed(x.Proc));
+        string title = (string)o["title"], tc = (string)o["title_contains"], proc = (string)o["process"], cls = (string)o["class"];
+        if (title != null) c = c.Where(x => Norm(x.Title) == Norm(title));
+        if (tc != null) c = c.Where(x => x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
+        if (proc != null) c = c.Where(x => string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase));
+        if (cls != null) c = c.Where(x => x.Cls == cls);
+        if (o["pid"] != null) { int pid = (int)o["pid"]; c = c.Where(x => x.Pid == pid); }
+        var m = c.Where(x => !x.IsMenu).ToList();
+        if (m.Count == 1) return Check(m[0]);
+        if (m.Count == 0)
+        {
+            // only for a process selector (by title this would leak titles of non-allowed windows)
+            var hid = proc != null ? HiddenMatches(all, proc) : new JsonArray();
+            if (hid.Count > 0)
+                throw new ToolError("not_allowed", "Matching window belongs to a process outside the allowlist: " + AllowHint(hid),
+                    new JsonObject { ["hidden_matches"] = hid });
+            throw new ToolError("window_not_found", "no matching window", new JsonObject { ["windows_now"] = Listing(all, 12) });
+        }
+        throw new ToolError("ambiguous_window", m.Count + " windows match, specify hwnd",
+            new JsonObject { ["candidates"] = Listing(m, 12) });
+    }
+
+    public static Win Check(Win w)
+    {
+        if (Holder != null) Holder[0] = (long)w.H;
+        if (!Config.Allowed(w.Proc))
+            throw new ToolError("not_allowed", "Process " + w.Proc + " is not in the allowlist. " + AllowHint(new JsonArray(new JsonObject { ["process"] = w.Proc })),
+                new JsonObject { ["process"] = w.Proc });
+        return w;
+    }
+
+    /// Non-allowed windows of the named process (process name and count only, never titles).
+    public static JsonArray HiddenMatches(List<Win> all, string proc)
+    {
+        var h = all.Where(x => !Config.Allowed(x.Proc) && !x.IsMenu && string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase));
+        return new JsonArray(h.GroupBy(x => x.Proc, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key)
+            .Select(g => (JsonNode)new JsonObject { ["process"] = g.Key, ["windows"] = g.Count() }).ToArray());
+    }
+
+    public static string AllowHint(JsonArray hid)
+    {
+        var names = string.Join(", ", hid.Select(x => "\"" + (string)x["process"] + "\""));
+        return "add " + names + " to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
+               "(only changeable elevated), then restart the agent. The agent runs elevated, so elevated programs " +
+               "(installers) can be operated once they are allowed";
+    }
+
+    public static JsonArray Listing(IEnumerable<Win> ws, int max)
+    {
+        var a = new JsonArray();
+        foreach (var w in ws.Where(x => Config.Allowed(x.Proc)).Take(max)) a.Add(w.ToJson());
+        return a;
+    }
+}
+
+class ToolError : Exception
+{
+    public string Code;
+    public JsonObject Extra;
+    public ToolError(string code, string msg, JsonObject extra = null) : base(msg) { Code = code; Extra = extra; }
+}

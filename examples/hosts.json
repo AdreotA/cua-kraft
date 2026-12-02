@@ -1,0 +1,10 @@
+{
+  "ssh_key": "~/.ssh/id_ed25519",
+  "log_dir": "~/.local/state/cua-kraft",
+  "hosts": {
+    "pc1": {"user": "admin", "address": "192.0.2.10"},
+    "lab-vm": {"user": "Administrator", "address": "127.0.0.1", "root": "C:\\Tools\\cua-kraft",
+               "ssh_options": ["-o", "Port=2222", "-o", "HostKeyAlias=lab-vm"]},
+    "pc1-test": {"user": "admin", "address": "192.0.2.10", "root": "C:\\Tools\\kraft-test"}
+  }
+}

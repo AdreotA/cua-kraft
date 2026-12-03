@@ -113,9 +113,9 @@ Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator a
    ```
    Restart the client and ask it to "launch certmgr and list my personal certificates".
 
-   Tested on a fresh Windows 11 VM with this entry in [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
-   (CLI, `--config`) and [mcpc](https://github.com/apify/mcpc). Claude Desktop reads the same format but was not tested
-   end to end (its sign-in could not be completed in the test VM).
+   Tested on a fresh Windows 11 VM with this entry in Claude Desktop (asked the prompt above: it launched certmgr and
+   listed the certificate, asking once per tool call), [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+   (CLI, `--config`) and [mcpc](https://github.com/apify/mcpc).
 
 **Uninstall:** elevated PowerShell: `Unregister-ScheduledTask cua-kraft-agent -Confirm:$false`, stop `kraftw.exe`,
 delete `C:\Tools\cua-kraft`, remove the `kraft.exe bridge` line from

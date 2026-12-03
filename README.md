@@ -22,14 +22,15 @@ step. kraft reads the window's UI Automation tree, addresses controls by name or
 mouse, no focus change), then reports what changed (`window_opened`, `changed`, `unchanged`, ...). Screenshots stay
 available (`screenshot`) and still win where no accessibility tree exists (games, canvas UIs).
 
-We have not benchmarked kraft against a vision-model agent. What we did measure (2026-12-03, kraft 0.6.7 against
-Cua Driver 0.73.0, in a Windows 11 VM: Hyper-V, 4 vCPU, 8 GB, 1024x768 at 100 %, English UI; both as local stdio MCP
+We have not benchmarked kraft against a vision-model agent. What we did measure (2026-12-03, kraft 0.6.7 and 0.6.8
+against Cua Driver 0.73.0, in a Windows 11 VM: Hyper-V, 4 vCPU, 8 GB, 1024x768 at 100 %, English UI; both as local stdio MCP
 servers, kraft through the SSH bridge from the quick start, Cua Driver through `cua-driver mcp` to its daemon; one
 script per tool and task, written against each tool's own tools, the result checked outside the tool). Neither tool
 wins everywhere.
 
 **Microsoft Management Console snap-ins** (what kraft was built for; wall time per run including program start, Cua
-Driver reading its accessibility tree with screenshots off, the Application log filled to 24 400 entries):
+Driver reading its accessibility tree with screenshots off, the Application log filled to 24 400 entries; kraft 0.6.8
+gave the same results in a recheck of the certificates, wizard and context menu tasks):
 
 | Task | Cua Driver 0.73.0 (tree, no screenshots) | kraft 0.6.7 |
 |---|---|---|
@@ -47,30 +48,29 @@ were timed, without pauses.
 **Everyday Windows 11 apps** (5 runs per tool and task, all succeeded; median time from the open window to the
 checked result, program start listed separately below):
 
-| Task | Cua Driver 0.73.0 | kraft 0.6.7 |
+| Task | Cua Driver 0.73.0 | kraft 0.6.8 |
 |---|---|---|
-| Calculator: 12 × 34 =, read the display | 2.5 s | 5.4 s (each button press waits about 0.9 s for its check) |
-| Notepad: type a line, File → Save as, file name, Save | 3.7 s | 3.0 s |
-| Settings: System → About, read the Windows edition | 2.3 s | 2.7 s |
-| File Explorer: rename a file (value of the Name cell) | 0.2 s | 3.0 s |
+| Calculator: 12 × 34 =, read the display | 2.5 s | 5.5 s (each button press waits about 0.9 s for its check) |
+| Notepad: type a line, File → Save as, file name, Save | 3.7 s | 2.8 s |
+| Settings: System → About, read the Windows edition | 2.3 s | 2.6 s |
+| File Explorer: rename a file (value of the Name cell) | 0.2 s | 3.6 s |
 | Edge, web form: name, drop-down, checkbox, submit, read the result | 2.9 s (tree); 31.8 s with Cua's browser tools, about 6 s per action | 3.0 s |
 | Task Manager, Details: filter for Notepad, read its PID | 4.9 s (one read of the filtered list took 3 s) | 1.2 s |
 | Edge, canvas without accessibility tree: find the red square in a screenshot, click it | 0.6 s | no click by coordinates of its own; Cua Driver's `get_window_state` and `click` forwarded through kraft: 0.4 s |
+| Program start (the window above, until it is reported) | 0.6 to 1.3 s, Edge and Settings 4 to 5 s | 0.4 to 1.1 s |
 
-What each tool needed on the way:
-- kraft `launch` does not see the window when the program hands it to another process (Notepad and Calculator from the
-  Store, Settings, File Explorer, Edge): it waits until its time limit (default 30 s, 2 s in these runs) and returns
-  without a window; the scripts then used `wait` for the window. Cua Driver's `launch_app` returned with the window in
-  0.6 to 1.3 s, for Edge and Settings in 4 to 5 s.
-- kraft `menu` does not open WinUI menus (Notepad's menu bar, the Windows 11 context menu in File Explorer); `act expand`
-  on the menu item and `act invoke` in the popup worked. On the web form's checkbox `act toggle` reported `unchanged`,
-  `act invoke` worked.
+What each tool needed on the way (kraft 0.6.7 is the version measured first; 0.6.8 fixes its gaps):
+- kraft 0.6.7 `launch` did not see the window when the program hands it to another process (Notepad and Calculator
+  from the Store, Settings, File Explorer, Edge): it waited until its time limit (default 30 s) and returned without a
+  window. 0.6.8 takes the single new window of an allowed process and marks it `handed_off`.
+- kraft 0.6.7 `menu` did not open WinUI menus (Notepad's menu bar, the Windows 11 context menu in File Explorer), and
+  `act toggle` on a web checkbox reported `unchanged`; both work in 0.6.8 (`menu` with the whole path, `set_toggle`).
 - Cua Driver did not select the drop-down entry with a background click or `set_value`; a `foreground` click did (it
   brings Edge to the front for a moment). Its browser tools need the daemon started with `--grant existing-profile`.
 - kraft checks the effect of every action and reports it (`changed`, `window_opened`, ...); Cua Driver mostly answers
-  "sent, effect not verified". That check is most of kraft's extra time: about 0.8 s per Calculator button, and 2.5 s
-  in File Explorer, where kraft reported `unchanged` although the file had been renamed (wrong report, the scripts
-  check the file itself).
+  "sent, effect not verified". That check is most of kraft's extra time: about 0.8 s per Calculator button and 3 s in
+  File Explorer, where the Name cell does not read back the new name (0.6.7 reported `unchanged` there although the
+  file had been renamed; 0.6.8 reports `changed` with a `value_check` note).
 
 One VM, our own tasks, one script per tool; another agent may find faster paths in either tool. Any Cua Driver tool
 that kraft does not have is forwarded to Cua Driver if it runs in the same session (see Tools), so with both installed

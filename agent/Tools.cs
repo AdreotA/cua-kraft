@@ -118,7 +118,7 @@ static partial class Tools
                 ("timeout_ms", T("integer", "default 10000, max 60000"))), "window"),
         Tool("close", "Close a window politely (WindowPattern.Close or WM_CLOSE) and verify. A dialog without a Cancel button (Yes/No box) gives close_refused with its buttons: answer it with act invoke.",
             Obj(("window", Any(WinDesc)), ("verify_ms", T("integer", "default 3000"))), "window"),
-        Tool("launch", "Start an allowed program (names from config.json 'launch'); returns pid and windows.",
+        Tool("launch", "Start an allowed program (names from config.json 'launch'); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
             Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("timeout_ms", T("integer", "default 30000, max 60000"))), "name"),
         Tool("kill", "Terminate a self-started process (only pids from launch).", Obj(("pid", T("integer", "pid"))), "pid"),
         Tool("screenshot", "Image of a window (allowlist) or the desktop, fully rendered and DPI-correct. auto: screen crop " +

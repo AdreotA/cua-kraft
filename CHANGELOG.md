@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.8 (2026-12-03)
+
+### Fixed
+- `launch` found no window for programs that hand their window to another process (Notepad and Calculator from the
+  Store, Settings, File Explorer, a running Edge) and waited until its time limit (30 s by default). It now takes the
+  single new, unowned, titled window of an allowed process once the started process has exited or after 1 s, and marks
+  the result `handed_off` (`kill` still only knows the started process).
+- `menu` did not open WinUI menus: Notepad's menu bar (`["File", "Save as"]` gave `menu_not_opened`) and the Windows 11
+  context menu in File Explorer. Popup windows of XAML apps that hold a menu now count as menus, their entries are read
+  through UI Automation (including the command buttons on top of the Windows 11 context menu).
+- `act toggle`/`set_toggle` on a web checkbox (Edge) reported `unchanged` and left it unchecked: Chromium applies Toggle
+  asynchronously and kraft toggled again while the state still read the old value. It now toggles once and waits for
+  the state to move before another step.
+- `act set_value` on File Explorer's Name cell reported `unchanged` although the file was renamed (the row is rebuilt,
+  the old element keeps the old value). If the field does not read back the value but the window changed, the effect is
+  `changed` with a `value_check` note.
+
 ## 0.6.7 (2026-12-03)
 
 ### Fixed

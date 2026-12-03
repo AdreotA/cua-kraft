@@ -111,7 +111,7 @@ feature (table below), and then only one such feature at a time.
 | Settings and rules of a feature | own section in `config.json` or `config.d\*.json` | `Config.Sections("<section>")`, section name = feature |
 | Examples and docs of a feature | `examples/config.d/<feature>.json`, section in `CUSTOMIZING.md` | one section per feature at the end |
 
-Core files (`agent/Config.cs`, `Server.cs`, `Tools.cs`, `Uia.cs`, `Capture.cs`, `Wins.cs`, `Native.cs`,
+Core files (`agent/Config.cs`, `Server.cs`, `Tools.cs`, `Uia*.cs`, `Capture.cs`, `Wins.cs`, `Native*.cs`,
 `Upstream.cs`, `Extensions.cs`, `vps/kraft-call.py`, `install/*`): only in a feature intended for that, and with a
 small diff. If a feature needs a new extension point, bring that alone into `main` first.
 

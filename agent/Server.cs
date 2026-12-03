@@ -21,7 +21,8 @@ static class Server
     static readonly SemaphoreSlim toolGate = new(1, 1);
     static readonly List<Thread> abandoned = new();
     static readonly Dictionary<long, DateTime> poisoned = new();
-    static readonly HashSet<int> launched = new();
+    // pid -> start time: a pid alone may be reused by another process after the started one ended
+    static readonly Dictionary<int, DateTime> launched = new();
     static long lastActivity = Environment.TickCount64;
     static int active;
 
@@ -233,6 +234,9 @@ static class Server
                 }
                 else if (ex != null) { code = "error"; err = ex.GetType().Name + ": " + ex.Message; Log.Write("exception in " + name + ": " + ex); }
             }
+            // Deliberate trade-off: after a timeout the gate is released although the abandoned worker may still run.
+            // Holding it would block every later call behind one hung program; instead its window is poisoned for 60 s
+            // and the agent exits after three abandoned workers (above).
             finally { toolGate.Release(); }
         }
         JsonObject img = null;
@@ -295,7 +299,9 @@ static class Server
         var psi = new ProcessStartInfo(cmd[0]) { UseShellExecute = false, WorkingDirectory = wd };
         foreach (var x in cmd.Skip(1)) psi.ArgumentList.Add(x);
         var p = Process.Start(psi);
-        lock (launched) launched.Add(p.Id);
+        DateTime started;
+        try { started = p.StartTime; } catch (Exception) { started = DateTime.MinValue; }
+        lock (launched) launched[p.Id] = started;
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
         while (!dl.Over)
         {
@@ -322,10 +328,27 @@ static class Server
     public static JsonObject Kill(JsonObject a)
     {
         int pid = a.Int("pid", 0);
+        DateTime started;
         lock (launched)
-            if (!launched.Contains(pid)) throw new ToolError("not_allowed", "only processes started by cua-kraft (launch) may be killed");
-        try { using var p = Process.GetProcessById(pid); p.Kill(); p.WaitForExit(5000); }
-        catch (ArgumentException) { }
+            if (!launched.TryGetValue(pid, out started)) throw new ToolError("not_allowed", "only processes started by cua-kraft (launch) may be killed");
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            DateTime now;
+            try { now = p.StartTime; } catch (Exception) { now = DateTime.MinValue; }
+            if (started == DateTime.MinValue || now != started)
+            {
+                // the started process has ended and the pid now belongs to another one: never kill that
+                lock (launched) launched.Remove(pid);
+                return new JsonObject { ["pid"] = pid, ["killed"] = false, ["reason"] = "the started process has already exited (pid now used by another process)" };
+            }
+            p.Kill(); p.WaitForExit(5000);
+        }
+        catch (ArgumentException)
+        {
+            lock (launched) launched.Remove(pid);
+            return new JsonObject { ["pid"] = pid, ["killed"] = false, ["reason"] = "the started process has already exited" };
+        }
         lock (launched) launched.Remove(pid);
         return new JsonObject { ["pid"] = pid, ["killed"] = true };
     }

@@ -106,5 +106,5 @@ if (-not $NoTask) {
   $set = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Days 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   Register-ScheduledTask -TaskName $task -Action $act -Principal $pr -Settings $set -Force `
     -Description ('cua-kraft Agent (UIA, Pipe ' + $Instance + '). Started only on demand by kraft.exe bridge, exits after idle time.') | Out-Null
-  L ('Task ' + $task + ' registered (start-agent.vbs from bin, no trigger)')
+  L ('Task ' + $task + ' registered for ' + $env:USERDOMAIN + '\' + $env:USERNAME + ' (start-agent.vbs from bin, no trigger; the agent runs on this account''s desktop only)')
 }

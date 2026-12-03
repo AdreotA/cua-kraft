@@ -52,6 +52,17 @@ class Rules(unittest.TestCase):
     def test_private_term_case_insensitive(self):
         self.assertEqual(["P1"], self.hits(f"see {TERM.upper()}"))
 
+    def test_bom_does_not_hide_the_first_pattern(self):
+        d = tempfile.mkdtemp()
+        try:
+            f = os.path.join(d, "p.txt")
+            with open(f, "w", encoding="utf-8-sig") as fh:
+                fh.write(TERM + "\nsecondterm\n")
+            rules = pc.load_private(f, True)
+            self.assertEqual(["P1"], pc.text_rules(f"see {TERM}", rules))
+        finally:
+            shutil.rmtree(d)
+
 
 class Repo(unittest.TestCase):
     def setUp(self):

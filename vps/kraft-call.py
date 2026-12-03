@@ -835,9 +835,13 @@ def main(argv):
             entry["note"] = note
         if conn is not None and conn.notes:
             entry["daemon_note"] = conn.notes
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a") as f:
-            f.write(scrub(json.dumps(entry, ensure_ascii=False)) + "\n")
+        # the call itself is done: a log that cannot be written must not turn its result into a failure
+        try:
+            os.makedirs(os.path.dirname(LOG), exist_ok=True)
+            with open(LOG, "a") as f:
+                f.write(scrub(json.dumps(entry, ensure_ascii=False)) + "\n")
+        except OSError as e:
+            print("kraft-call: log not written (%s): %s" % (LOG, e), file=sys.stderr)
 
 
 if __name__ == "__main__":

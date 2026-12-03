@@ -15,6 +15,8 @@ fi
 mkdir -p "$dst"; chmod 700 "$HOME/.config/cua-kraft"
 install -m 0755 "$src/pre-push" "$dst/pre-push"
 install -m 0644 "$src/privacy_check.py" "$dst/privacy_check.py"
+# privacy_check.py looks for the reviewed binaries next to itself
+install -m 0644 "$src/binary-allowlist.txt" "$dst/binary-allowlist.txt"
 printf '#!/bin/sh\nexec python3 "$HOME/.config/cua-kraft/hooks/pre-push" "$@"\n' > "$hooks/pre-push"
 chmod 0755 "$hooks/pre-push"
 [ -f "$HOME/.config/cua-kraft/private-patterns.txt" ] || echo "WARNING: ~/.config/cua-kraft/private-patterns.txt missing; pushes to the public repository will be refused" >&2

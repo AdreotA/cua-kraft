@@ -35,5 +35,11 @@ function Assert-SafeBase([string]$b) {
       $p = $parent
     }
   } catch { Write-Output ('Base folder unsafe: check failed: ' + $_.Exception.Message); exit 3 }
-  if ($bad.Count -gt 0) { Write-Output ('Base folder unsafe: ' + ($bad -join '; ')); exit 3 }
+  if ($bad.Count -gt 0) {
+    Write-Output ('Base folder unsafe: ' + ($bad -join '; '))
+    # typical case: C:\Tools already exists, created normally (users may change or delete it)
+    Write-Output ('Fix: pass -BaseDir with a folder that does not exist yet (e.g. -BaseDir C:\KraftTools); it is created admin-only. ' +
+      'Or make the named folders admin-only yourself (owner Administrators, no write/delete for users) if nothing else needs them writable.')
+    exit 3
+  }
 }

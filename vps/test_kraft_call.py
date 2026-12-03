@@ -122,6 +122,16 @@ class Direct(unittest.TestCase):
         self.assertEqual(log_entries()[-1]["via"], "direct")
         self.assertEqual(kc("status", "fake")[0], 3)                # KRAFT_CALL_DAEMON=0 starts no daemon
 
+    def test_02b_unwritable_log_does_not_fail_the_call(self):
+        blocker = os.path.join(TMP, "not-a-dir")
+        with open(blocker, "w") as f:
+            f.write("x")
+        rc, out, err = kc("fake", "counter", "{}", daemon=False, extra={"KRAFT_CALL_LOGDIR": os.path.join(blocker, "logs")})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(j(out)["result"]["n"], 1)
+        self.assertIn("log not written", err)
+        self.assertNotIn("Traceback", err)
+
     def test_03_list(self):
         rc, out, err = kc("fake", "list", daemon=False)
         self.assertEqual(rc, 0, err)

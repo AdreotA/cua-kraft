@@ -80,10 +80,12 @@ def load_private(path, required):
     if path:
         p = os.path.expanduser(path)
         if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
+            with open(p, encoding="utf-8-sig") as f:   # -sig: a BOM must not hide the first pattern
                 raw = f.read()
     if raw is None:
         raw = os.environ.get("PRIVATE_PATTERNS") or None
+    if raw is not None:
+        raw = raw.lstrip("\ufeff")
     if raw is None:
         if required:
             print("privacy check: SETUP ERROR, private pattern list not available "

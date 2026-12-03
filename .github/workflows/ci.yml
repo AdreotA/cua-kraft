@@ -63,10 +63,17 @@ jobs:
           $got = & ./pkgcheck/kraft.exe version
           if ($got -ne "cua-kraft $($want[0])") { throw "kraft.exe version says '$got', project files say $($want[0])" }
           Remove-Item -Recurse -Force pkgcheck
+      # artifact names may not contain "/": a branch like fix/x would fail the upload
+      - name: artifact name
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ref = $env:GITHUB_REF_NAME -replace '[/\\:<>|*?]', '-'
+          "ARTIFACT=cua-kraft-$ref-$env:GITHUB_SHA" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
-          name: cua-kraft-${{ github.ref_name }}-${{ github.sha }}
+          name: ${{ env.ARTIFACT }}
           path: cua-kraft.zip
           retention-days: 2
           if-no-files-found: error

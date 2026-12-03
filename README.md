@@ -3,7 +3,9 @@
 **An MCP server that lets AI agents operate Windows desktop programs through UI Automation instead of screenshots and
 mouse clicks, and checks the effect of every action.**
 
-<!-- Demo video/GIF goes here (20-30 s: an agent walks a Windows wizard through kraft, every step verified). -->
+![An MCP client exports a certificate through the Certificate Export Wizard via cua-kraft; every step verified](docs/demo.gif)
+
+<sub>MCP tool calls (left) and the window kraft sees after each call (right), recorded in a Windows 11 VM; pauses between steps shortened.</sub>
 
 > **Unofficial.** cua-kraft is an independent tool that works with Cua Driver. It is not made by, affiliated with or
 > endorsed by Cua AI, Inc. "Cua" and "Cua Driver" are trademarks of Cua AI, Inc.
@@ -110,6 +112,10 @@ Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator a
      "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "<you>@127.0.0.1"]}}}
    ```
    Restart the client and ask it to "launch certmgr and list my personal certificates".
+
+   Tested on a fresh Windows 11 VM with this entry in [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+   (CLI, `--config`) and [mcpc](https://github.com/apify/mcpc). Claude Desktop reads the same format but was not tested
+   end to end (its sign-in could not be completed in the test VM).
 
 **Uninstall:** elevated PowerShell: `Unregister-ScheduledTask cua-kraft-agent -Confirm:$false`, stop `kraftw.exe`,
 delete `C:\Tools\cua-kraft`, remove the `kraft.exe bridge` line from

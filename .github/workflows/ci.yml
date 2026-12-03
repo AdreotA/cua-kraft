@@ -68,7 +68,7 @@ jobs:
         if: github.event_name == 'push'
         shell: pwsh
         run: |
-          $ref = $env:GITHUB_REF_NAME -replace '[/\\:<>|*?]', '-'
+          $ref = $env:GITHUB_REF_NAME -replace '[/\\:<>|*?"]', '-'
           "ARTIFACT=cua-kraft-$ref-$env:GITHUB_SHA" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'

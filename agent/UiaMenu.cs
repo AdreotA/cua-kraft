@@ -349,19 +349,25 @@ static partial class Uia
             }
             if (!last)
             {
-                // a command in the middle of the path would be executed by OpenSub's Invoke fallback: refuse it, like the
-                // Win32 path does (entries of an open popup that have a submenu expose ExpandCollapse)
-                if (!B(it.e, P_HasExpand))
+                // A classic popup (#32768) shows a submenu with ExpandCollapse: an entry without it is a command and would run
+                // through OpenSub's Invoke fallback, so refuse it. XAML popups (Windows 11 context menu, WinUI) open real
+                // submenus ("Open with", "Show more options") only through Invoke, so there an entry cannot be told apart
+                // beforehand: it is invoked, and if no submenu opens the error says that it ran.
+                bool hasExpand = B(it.e, P_HasExpand);
+                if (!hasExpand && popup.Cls == "#32768")
                 {
                     CloseMenus(w);
                     throw new ToolError("bad_args", "Menu item \"" + it.name + "\" is a command, not a submenu, but the path continues after it; nothing was executed",
                         new JsonObject { ["steps"] = steps });
                 }
-                popup = OpenSub(it.e, w.Pid, known, steps, it.name);
+                popup = OpenSub(it.e, w.Pid, known, steps, it.name, out bool invoked);
                 if (popup == null)
                 {
                     CloseMenus(w);
-                    throw new ToolError("menu_not_opened", "Submenu \"" + it.name + "\" did not open", new JsonObject { ["steps"] = steps });
+                    var ex = new JsonObject { ["steps"] = steps };
+                    if (invoked) ex["invoked"] = true;
+                    throw new ToolError("menu_not_opened", "Submenu \"" + it.name + "\" did not open" +
+                        (invoked ? "; the entry was invoked, so if it is a command it has run (the path continues after a command?)" : ""), ex);
                 }
             }
             else

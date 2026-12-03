@@ -16,7 +16,9 @@ Fixes from a code review (50 narrow reviewers, each finding checked against the 
   silently the first one.
 - `wait` with `gone: true` and an `element`: met (`window_gone`) when the whole window is gone (it ran into
   `wait_timeout` before), and no longer met by a search that was cut off by time.
-- `menu`: a command in the middle of a path (`["File", "New tab", "x"]`) is refused with `bad_args` instead of executed.
+- `menu`: a command in the middle of a path is refused with `bad_args` instead of executed in classic Win32 menus read
+  through UI Automation. In XAML menus (Windows 11 context menu, WinUI apps) real submenus such as "Open with" also open
+  only by Invoke, so an entry is still invoked there; if no submenu opens, `menu_not_opened` now says so (`invoked`).
 - `kill`: a launched process that has exited answers `killed: false` with the reason, and a pid now used by another
   process is never killed (start time check). Before, an exited pid reported `killed: true`.
 - `kraft-call.py`: a log folder that cannot be written no longer turns a successful call into exit 1.

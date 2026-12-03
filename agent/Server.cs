@@ -336,7 +336,8 @@ static class Server
             using var p = Process.GetProcessById(pid);
             DateTime now;
             try { now = p.StartTime; } catch (Exception) { now = DateTime.MinValue; }
-            if (started == DateTime.MinValue || now != started)
+            // start time unreadable at launch: the handle from launch is still open, so the pid cannot have been reused
+            if (started != DateTime.MinValue && now != started)
             {
                 // the started process has ended and the pid now belongs to another one: never kill that
                 lock (launched) launched.Remove(pid);

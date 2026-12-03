@@ -98,7 +98,8 @@ static partial class Native
     {
         method = "DTM_SETSYSTEMTIME";
         notified = false;
-        if (!Remote(dtp, SystemTime(t), mem => SendMessageTimeout(dtp, DTM_SETSYSTEMTIME, IntPtr.Zero /* GDT_VALID */, mem, SMTO_ABORTIFHUNG, 2000, out var r) != IntPtr.Zero && r != IntPtr.Zero, out _))
+        bool set = false;
+        if (!Remote(dtp, SystemTime(t), mem => { bool ok = SendMessageTimeout(dtp, DTM_SETSYSTEMTIME, IntPtr.Zero /* GDT_VALID */, mem, SMTO_ABORTIFHUNG, 2000, out var r) != IntPtr.Zero; set = ok && r != IntPtr.Zero; return ok; }, out _) || !set)
             return false;
         // The program learns about the value from DTN_DATETIMECHANGE, which only the control itself can send: Windows
         // refuses WM_NOTIFY from another process (access denied, measured 27.11.2026). An arrow key makes the control

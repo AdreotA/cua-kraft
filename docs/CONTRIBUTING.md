@@ -136,7 +136,9 @@ PR texts. Three layers make sure of it:
    `…@users.noreply.github.com`.
 3. **CI job "privacy check"** (`.github/workflows/privacy.yml`, required): the same checks on every PR, plus the
    PR title and body, with the checker from the base branch. Logs name only location and rule number (`G<n>` generic,
-   `P<n>` line of the private list), never the matched text.
+   `P<n>` line of the private list), never the matched text. **Pull requests from forks always fail this check:**
+   GitHub gives them no secrets, so the private list is missing (setup error). A maintainer reviews such a PR, pushes
+   its commits to a `feat/<name>` branch of this repository and opens the PR from there.
 
 Binary files (images, archives) need a reviewed entry `<blob id> <path>` in `ci/binary-allowlist.txt`
 (`git rev-parse HEAD:<path>` gives the blob id).

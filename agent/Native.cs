@@ -248,10 +248,11 @@ static partial class Native
     /// Rows of a foreign SysListView32 via LVM_GETITEMTEXTW: LVITEM + text buffer in the target process.
     /// For lists whose items the UIA proxy does not return (MMC on Server 2022, measured 2026-10-29) and for the fast
     /// row lookup by name. 64-bit and 32-bit (WOW64) target processes: the LVITEMW layout differs from pszText on.
-    /// cols: number of columns to read (default all, at most 8).
+    /// cols: number of columns to read (default all, at most 8). total is -1 if the list did not answer in time.
     public static List<string[]> ListViewRows(IntPtr lv, int start, int max, out int total, int cols = 0)
     {
-        total = (int)(long)Send(lv, LVM_GETITEMCOUNT, 0, 0, 2000);
+        // total -1: the list did not answer in time (not the same as an empty list)
+        total = TrySend(lv, LVM_GETITEMCOUNT, 0, 0, 2000, out var cnt) ? (int)(long)cnt : -1;
         var rows = new List<string[]>();
         if (total <= 0) return rows;
         if (cols <= 0)
@@ -509,10 +510,20 @@ static partial class Native
         return t == 0 || t == 1 || t == 0xC || t == 0xD || t == 0xE || t == 0xF;
     }
 
+    /// SendMessageTimeout; on a timeout (or a hung target) the result is 0, like a real 0. Where 0 means something
+    /// (a count, a handle, a state), use TrySend and handle the timeout.
     public static IntPtr Send(IntPtr h, uint msg, long w, long l, uint ms = 3000)
     {
-        SendMessageTimeout(h, msg, (IntPtr)w, (IntPtr)l, SMTO_ABORTIFHUNG, ms, out var r);
+        TrySend(h, msg, w, l, ms, out var r);
         return r;
+    }
+
+    /// false: the message was not delivered in time (target hung or busy); r is then 0.
+    public static bool TrySend(IntPtr h, uint msg, long w, long l, uint ms, out IntPtr r)
+    {
+        if (SendMessageTimeout(h, msg, (IntPtr)w, (IntPtr)l, SMTO_ABORTIFHUNG, ms, out r) != IntPtr.Zero) return true;
+        r = IntPtr.Zero;
+        return false;
     }
 
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);

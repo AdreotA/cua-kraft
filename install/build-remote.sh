@@ -30,11 +30,12 @@ upload() {
   ssh "${K[@]}" "$H" "powershell -NoProfile -Command \"Remove-Item -Recurse -Force $WR -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $WR\\agent\\w, $WR\\agent\\ext, $WR\\install | Out-Null\""
   scp -q "${K[@]}" agent/*.cs agent/Kraft.csproj agent/app.manifest "$H:$R/agent/"
   scp -q "${K[@]}" agent/w/KraftW.csproj "$H:$R/agent/w/"
-  if compgen -G "agent/ext/*.cs" >/dev/null; then scp -q "${K[@]}" agent/ext/*.cs "$H:$R/agent/ext/"; fi
+  # extensions including subfolders (CUSTOMIZING.md allows one subfolder per feature)
+  if [ -n "$(find agent/ext -name '*.cs' 2>/dev/null | head -1)" ]; then scp -rq "${K[@]}" agent/ext "$H:$R/agent/"; fi
   scp -q "${K[@]}" install/build.ps1 "$H:$R/build.ps1"
   scp -q "${K[@]}" install/install-local.ps1 install/install.ps1 install/safe-base.ps1 install/start-agent.vbs "$H:$R/install/"
   scp -q "${K[@]}" LICENSE THIRD-PARTY-NOTICES.txt "$H:$R/"
-  echo "uploaded to $WR (version $V), source SHA-256 $(cat agent/*.cs agent/ext/*.cs agent/*.csproj agent/w/*.csproj agent/app.manifest 2>/dev/null | sha256sum | cut -d' ' -f1)"
+  echo "uploaded to $WR (version $V), source SHA-256 $( { cat agent/*.cs; find agent/ext -name '*.cs' 2>/dev/null | LC_ALL=C sort | xargs -r cat; cat agent/*.csproj agent/w/*.csproj agent/app.manifest; } 2>/dev/null | sha256sum | cut -d' ' -f1)"
 }
 
 fetch() {

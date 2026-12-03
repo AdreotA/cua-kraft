@@ -17,7 +17,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../*.cs" />
-    <Compile Include="../ext/*.cs" />
+    <!-- extensions in subfolders too (Kraft.csproj takes ext/** by default) -->
+    <Compile Include="../ext/**/*.cs" />
     <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
   </ItemGroup>

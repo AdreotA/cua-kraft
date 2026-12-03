@@ -5,7 +5,7 @@
 # verifies the copy against -Sha256 and takes install.ps1 and start-agent.vbs from that verified copy (not from the
 # extracted folder, which any process of the user can change). Only this script and safe-base.ps1 run from the
 # extracted folder: verify the zip (Get-FileHash) before extracting it. The agent task is registered for the current
-# user. Afterwards it prints the MCP client entry (see README, "Quick start").
+# user (refused if another account owns the desktop). Afterwards it prints the MCP client entry (see README, "Quick start").
 param([Parameter(Mandatory = $true)][string]$Zip, [Parameter(Mandatory = $true)][string]$Sha256,
       [string]$Instance = 'cua-kraft', [string]$BaseDir = 'C:\Tools')
 $ErrorActionPreference = 'Stop'
@@ -20,6 +20,21 @@ if ($Sha256 -cnotmatch '^[0-9A-Fa-f]{64}$') { Write-Output 'Sha256 must be the 6
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not (Test-Path -LiteralPath (Join-Path $here 'safe-base.ps1'))) { Write-Output 'safe-base.ps1 missing next to install-local.ps1'; exit 1 }
 if (-not (Test-Path -LiteralPath $Zip)) { Write-Output ('Package not found: ' + $Zip); exit 1 }
+# The agent task runs as the account of THIS elevated session, on that account's own desktop, and its pipe accepts only
+# that account. Elevated with a separate admin account (credentials at the UAC prompt), that account has no desktop of its
+# own and the agent would never run: refuse with the reason instead of installing something unusable.
+$self = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$desk = @()
+try {
+  $desk = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | ForEach-Object {
+    $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; if ($o.User) { $o.Domain + '\' + $o.User } })
+} catch { }
+if ($desk.Count -gt 0 -and $desk -notcontains $self) {
+  Write-Output ('This PowerShell runs as ' + $self + ', which has no desktop session here (desktops: ' + (($desk | Sort-Object -Unique) -join ', ') + ').')
+  Write-Output 'cua-kraft runs its agent on the installing account''s own desktop: install from the account you work in, and that'
+  Write-Output 'account must be an administrator (a separate admin account entered at the UAC prompt does not work).'
+  exit 1
+}
 
 # base folder: missing levels admin-only, no parent writable/deletable by non-admins (exit 3 with the reason)
 . (Join-Path $here 'safe-base.ps1')

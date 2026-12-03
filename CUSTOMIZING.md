@@ -33,7 +33,8 @@ exit) after a change. Template: [`examples/config.json`](examples/config.json).
 | `upstream_pipe`, `upstream_timeout_ms` | `cua-driver`, 180000 | Pipe and timeout for forwarding. |
 | `uia_connection_ms`, `uia_transaction_ms` | 2000, 3000 | UI Automation timeouts. |
 
-Without `config.json` nothing is allowed. `install.ps1` creates a minimal one on first install.
+Without `config.json` no program is allowed (`allow` and `launch` are empty), but the defaults above still apply:
+`screenshot` with `desktop:true` and forwarding to Cua Driver stay on. `install.ps1` creates a minimal one on first install.
 
 ## Profiles (`config.d`)
 

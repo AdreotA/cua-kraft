@@ -140,7 +140,9 @@ or deny the tools if that matters for you.
 
 ## Quick start (one Windows PC, no build machine)
 
-Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator account, an MCP client that starts stdio servers.
+Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an MCP client that starts stdio servers, and an
+administrator account that you work in: the agent runs on the installing account's own desktop, so a separate admin
+account entered only at the UAC prompt does not work (the installer refuses it).
 
 1. **Install.** Download `cua-kraft-<version>-win-x64.zip` from
    [Releases](https://github.com/AdreotA/cua-kraft/releases), check it against the SHA-256 in the release notes
@@ -149,6 +151,8 @@ Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator a
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip <path>\cua-kraft-<version>-win-x64.zip -Sha256 <sha256>
    ```
+   If `C:\Tools` already exists as a normal folder, the installer stops with "Base folder unsafe": pass
+   `-BaseDir` with a folder that does not exist yet (e.g. `-BaseDir C:\KraftTools`).
    It installs to `C:\Tools\cua-kraft` (admin-only folder), registers the on-demand task `cua-kraft-agent` and creates
    `config.json`, which allows only `mmc.exe` (Event Viewer, Certificates, Services) until you add programs.
 2. **Allow a local SSH logon that can only start the bridge** (once). The agent's pipe accepts only elevated callers;
@@ -189,7 +193,7 @@ added it only for this (`Remove-WindowsCapability -Online -Name OpenSSH.Server~~
 
 ## Remote use from a Linux controller
 
-1. **Build** on a Windows machine with the .NET 8 SDK: `install/build.ps1`, or from Linux with
+1. **Build** on a Windows machine with the .NET 8 SDK, from the repository folder: `install/build.ps1 -Root .`, or from Linux with
    `KRAFT_BUILD_HOST=user@buildpc install/build-remote.sh` (uploads sources, builds, fetches `dist/cua-kraft-<version>.zip`).
 2. **Install** on the target (admin account, OpenSSH server): `install/deploy.sh admin@target`. Installs to
    `C:\Tools\cua-kraft` (admin-only ACL), verifies package and installer by SHA-256 and registers the task
@@ -224,7 +228,9 @@ added it only for this (`Remove-WindowsCapability -Online -Name OpenSSH.Server~~
 
 - kraft's own tools only read and operate windows of processes in `allow`; other windows appear only as a count, and
   when asked for a process by name (`process`) as process name and count (never title or content).
-  Forwarded Cua Driver tools are not restricted by `allow` (see above).
+  Exception: `screenshot` with `desktop:true` shows the whole screen, including windows outside `allow`; it is on by
+  default, switch it off with `"desktop_capture": false` in `config.json`. Forwarded Cua Driver tools are not
+  restricted by `allow` either (see above).
 - The program folder and its parents are admin-only (verified by `install/safe-base.ps1`), so a non-elevated process
   cannot swap the binaries that SSH logins and the elevated task start.
 - Configuration lives in the program folder, writable only by administrators; it cannot be changed over MCP.
@@ -241,7 +247,8 @@ added it only for this (`Remove-WindowsCapability -Online -Name OpenSSH.Server~~
 
 Configuration, profiles (`config.d`), extensions (`agent/ext`) and controller settings: see
 [`CUSTOMIZING.md`](CUSTOMIZING.md). Parallel feature work and pull requests:
-[`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md).
+[`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md). Pull requests from forks always fail the required privacy check (forks
+get no secrets); a maintainer re-runs them from a branch of this repository.
 
 ## Requirements
 

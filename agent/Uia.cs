@@ -342,6 +342,8 @@ static partial class Uia
                 if (h != IntPtr.Zero && Native.Class(h) == "SysListView32")
                 {
                     var rows = Native.ListViewRows(h, offset, maxKids, out int total);
+                    if (total < 0)
+                        sb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
                     if (total > 0)
                     {
                         var ind = new string(' ', (n.Depth + 1) * 2);
@@ -523,10 +525,14 @@ static partial class Uia
         return e;
     }
 
+    /// The last One() took a single match from a search that was cut off: a second match may exist behind the limit.
+    [ThreadStatic] static bool LastOneUnconfirmed;
+
     static IUIAutomationElement One(Win w, JsonNode sel, Deadline dl, out string id)
     {
         int index = (sel as JsonObject)?.Int("index", -1) ?? -1;
         var found = Search(w, sel, dl, index >= 0 ? index + 1 : 2, out var trunc);
+        LastOneUnconfirmed = index < 0 && found.Count == 1 && trunc != null;
         if (index >= 0)
         {
             if (found.Count > index) { id = NewRef(found[index].e, (long)w.H); return found[index].e; }
@@ -623,7 +629,7 @@ static partial class Uia
         var lv = NativeHwnd(scope);
         if (lv == IntPtr.Zero || Native.Class(lv) != "SysListView32") return null;
         // more than 5000 rows would not be read completely: then the ambiguity check is not sure, take the UIA walk
-        if ((int)(long)Native.Send(lv, Native.LVM_GETITEMCOUNT, 0, 0, 1000) > 5000) return null;
+        if (!Native.TrySend(lv, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var cnt) || (int)(long)cnt > 5000) return null;
         var rows = Native.ListViewRows(lv, 0, 5000, out int total, cols: 1);
         if (total <= 0 || total > 5000 || rows.Count != total || dl.Over) return null;
         var found = new List<(IUIAutomationElement, int)>();
@@ -652,7 +658,7 @@ static partial class Uia
     /// Rows and current selection of a list view (for error details and the select result).
     static JsonObject ListState(IntPtr lv)
     {
-        var o = new JsonObject { ["rows"] = (int)(long)Native.Send(lv, Native.LVM_GETITEMCOUNT, 0, 0, 1000) };
+        var o = new JsonObject { ["rows"] = Native.TrySend(lv, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var cnt) ? (JsonNode)(int)(long)cnt : null };
         var sel = new JsonArray();
         foreach (var i in Native.ListViewSelected(lv, 5))
         {
@@ -673,7 +679,9 @@ static partial class Uia
         if (role != null && !string.Equals(role, "ListItem", StringComparison.OrdinalIgnoreCase)) return null;
         string nm = s.Str("name"), nc = s.Str("name_contains");
         if (nm == null && nc == null) return null;
-        int index = s.Int("index", 0), hit = 0;
+        // without index the row must be unique, as for One (ambiguous_target), not silently the first of several
+        int index = s.Int("index", -1);
+        var hits = new List<(IntPtr lv, int idx, string name)>();
         foreach (var lv in Native.ChildrenOfClass(w.H, "SysListView32"))
         {
             var rows = Native.ListViewRows(lv, 0, 5000, out _);
@@ -681,10 +689,26 @@ static partial class Uia
             {
                 var c0 = rows[i][0] ?? "";
                 bool m = nm != null ? Wins.Norm(c0) == Wins.Norm(nm) : c0.Contains(nc, StringComparison.OrdinalIgnoreCase);
-                if (m && hit++ == index) return (lv, i, c0);
+                if (!m) continue;
+                hits.Add((lv, i, c0));
+                if (index >= 0 && hits.Count > index) return hits[index];
+                if (index < 0 && hits.Count > 5) break;
             }
         }
-        return null;
+        if (index < 0 && hits.Count > 1)
+        {
+            var c = new JsonArray();
+            foreach (var h in hits) c.Add(new JsonObject { ["role"] = "ListItem", ["name"] = h.name, ["native_row"] = h.idx });
+            throw new ToolError("ambiguous_target", "Selector matches multiple rows (read natively): use index or a more specific name",
+                new JsonObject { ["candidates"] = c });
+        }
+        return index < 0 && hits.Count == 1 ? hits[0] : null;
+    }
+
+    static bool NativeRowPresent(Win w, JsonNode sel)
+    {
+        try { return NativeRow(w, sel) != null; }
+        catch (ToolError te) when (te.Code == "ambiguous_target") { return true; }
     }
 
     static bool NativeRowSelect(IntPtr lv, int idx)
@@ -951,16 +975,22 @@ static partial class Uia
         if (action == "select" && ListBoxSelect(w, a["target"], dl, t0) is JsonObject lbr) return lbr;
         try { e = Ready(w, a["target"] ?? throw TargetMissing(a), dl, tmoAct, needEnabled, out id); }
         catch (ToolError te) when (te.Code == "uia_timeout" && NativeInvoke(w, a, te.Code) is JsonObject nt) { return nt; }
-        catch (ToolError te) when (te.Code == "not_found" && action == "select" && NativeRow(w, a["target"]) is { } nr)
+        catch (ToolError te) when (te.Code == "not_found" && action == "select")
         {
-            // Row only visible natively (UIA proxy exposes no items): select directly via LVM
-            var ok = NativeRowSelect(nr.lv, nr.idx);
-            return new JsonObject
+            if (NativeRow(w, a["target"]) is not { } nr) throw;
+            // Row only visible natively (UIA proxy exposes no items): select like the keyboard, as for UIA rows
+            var m = ListViewSelectRow(nr.lv, nr.idx, out var isSel) ?? "none worked";
+            bool ok = isSel?.Invoke() == true;
+            // LVM_SETITEMSTATE alone: the list shows the selection, but the program was not told (no LVN_ITEMCHANGED from a key)
+            bool silent = m.StartsWith("LVM_SETITEMSTATE");
+            var r = new JsonObject
             {
-                ["action"] = action, ["method"] = "LVM_SETITEMSTATE(" + nr.idx + ", native)", ["effect"] = ok ? "changed" : "unchanged",
-                ["verified"] = ok, ["target"] = new JsonObject { ["role"] = "ListItem", ["name"] = nr.name, ["native_row"] = nr.idx },
-                ["ms"] = t0.ElapsedMilliseconds,
+                ["action"] = action, ["method"] = m + " (native row)", ["effect"] = ok ? (m == "none" ? "already" : "changed") : "unchanged",
+                ["verified"] = ok && !silent, ["target"] = new JsonObject { ["role"] = "ListItem", ["name"] = nr.name, ["native_row"] = nr.idx },
+                ["list"] = ListState(nr.lv), ["ms"] = t0.ElapsedMilliseconds,
             };
+            if (ok && silent) r["note"] = "selected in the list only; the program may not have noticed (check before acting on the selection)";
+            return r;
         }
         }
         finally { if (ownMemo) scopeMemo = null; }
@@ -1295,6 +1325,7 @@ static partial class Uia
         if (action == "select" && role == "ListItem" && ListItemHandle(e) is var (slv, _) && slv != IntPtr.Zero)
             try { res["list"] = ListState(slv); } catch { }
         res["target"] = Describe(e, id);
+        if (LastOneUnconfirmed) res["target"]["unique"] = "not confirmed (search truncated by time; another match may exist)";
         if (!pend) try
         {
             var st = States(Cached(e));
@@ -1611,7 +1642,15 @@ static partial class Uia
             return "TVM_SELECTITEM";
         }
         var (lv, idx) = ListItemHandle(e);
-        if (idx >= 0)
+        if (idx >= 0) return ListViewSelectRow(lv, idx, out isSel);
+        isSel = null;
+        return null;
+    }
+
+    /// Select one row of a Win32 list view like the keyboard (focus the neighbour, arrow key); LVM_SETITEMSTATE only if that
+    /// fails (the program is then not notified: the method says so). null: nothing worked.
+    static string ListViewSelectRow(IntPtr lv, int idx, out Func<bool?> isSel)
+    {
         {
             const uint SEL = 0x2, FOC = 0x1;
             isSel = () => ((long)Native.Send(lv, Native.LVM_GETITEMSTATE, idx, SEL, 1000) & SEL) != 0;
@@ -1645,7 +1684,6 @@ static partial class Uia
                 return "LVM_SETITEMSTATE(" + idx + ")" + (count > 1 ? " (arrow key did not select)" : "");
             }
         }
-        isSel = null;
         return null;
     }
 
@@ -1926,8 +1964,10 @@ static partial class Uia
         {
             IUIAutomationElement e = null; string cid = null;
             try { e = Ready(w, a["context"], dl, Math.Min(a.Int("timeout_ms", 10000), 30000), true, out cid); }
-            catch (ToolError te) when (te.Code == "not_found" && NativeRow(w, a["context"]) is { } nr)
+            catch (ToolError te) when (te.Code == "not_found")
             {
+                // NativeRow outside the filter: an exception inside a when filter would be swallowed (ambiguous_target)
+                if (NativeRow(w, a["context"]) is not { } nr) throw;
                 // Row only visible natively: select it, then WM_CONTEXTMENU at the row's point
                 steps.Add(NativeRowSelect(nr.lv, nr.idx) ? "LVM_SETITEMSTATE(" + nr.idx + ", native)" : "native selection unconfirmed");
                 var pt = Native.ListViewItemPoint(nr.lv, nr.idx);
@@ -2076,7 +2116,12 @@ static partial class Uia
                     CloseMenus(w);
                     throw new ToolError("disabled", "Menu item \"" + en.Text + "\" is disabled", new JsonObject { ["steps"] = steps });
                 }
-                Native.Send(popup.H, Native.MN_SELECTITEM, en.Pos, 0, 1000);
+                if (!Native.TrySend(popup.H, Native.MN_SELECTITEM, en.Pos, 0, 1000, out _))
+                {
+                    // not delivered: Enter/Right below would act on whatever entry is highlighted
+                    CloseMenus(w);
+                    throw new ToolError("hung", "The menu did not answer (program busy or hung); nothing was chosen", new JsonObject { ["steps"] = steps });
+                }
                 if (last && en.Sub)
                 {
                     // The path ends at a submenu (real case 27.11.2026: a "set state" entry with ON/OFF): open it and list its
@@ -2118,6 +2163,14 @@ static partial class Uia
             }
             if (!last)
             {
+                // a command in the middle of the path would be executed by OpenSub's Invoke fallback: refuse it, like the
+                // Win32 path does (entries of an open popup that have a submenu expose ExpandCollapse)
+                if (!B(it.e, P_HasExpand))
+                {
+                    CloseMenus(w);
+                    throw new ToolError("bad_args", "Menu item \"" + it.name + "\" is a command, not a submenu, but the path continues after it; nothing was executed",
+                        new JsonObject { ["steps"] = steps });
+                }
                 popup = OpenSub(it.e, w.Pid, known, steps, it.name);
                 if (popup == null)
                 {
@@ -2435,15 +2488,29 @@ static partial class Uia
                 if (!gone && w != null) return new JsonObject { ["met"] = true, ["window"] = w.ToJson(), ["ms"] = dl.Ms, ["polls"] = polls };
                 if (gone && err?.Code == "window_not_found") return new JsonObject { ["met"] = true, ["ms"] = dl.Ms, ["polls"] = polls };
             }
+            else if (gone && err?.Code == "window_not_found")
+            {
+                // the whole window is gone, and with it the element
+                return new JsonObject { ["met"] = true, ["window_gone"] = true, ["ms"] = dl.Ms, ["polls"] = polls };
+            }
             else if (w != null && Native.Responsive(w.H, 500))
             {
                 List<(IUIAutomationElement e, int depth)> f = null;
-                try { f = Search(w, a["element"], new Deadline(1500), 1, out _); } catch (ToolError) { }
+                string trunc = null;
+                try { f = Search(w, a["element"], new Deadline(1500), 1, out trunc); } catch (ToolError) { }
                 if (!gone && f?.Count > 0)
                     return new JsonObject { ["met"] = true, ["window"] = w.ToJson(), ["element"] = Describe(Cached(f[0].e), NewRef(f[0].e, (long)w.H)), ["ms"] = dl.Ms, ["polls"] = polls };
-                if (!gone && (f == null || f.Count == 0) && NativeRow(w, a["element"]) is { } nr)
-                    return new JsonObject { ["met"] = true, ["window"] = w.ToJson(), ["element"] = new JsonObject { ["role"] = "ListItem", ["name"] = nr.name, ["native_row"] = nr.idx }, ["ms"] = dl.Ms, ["polls"] = polls };
-                if (gone && f != null && f.Count == 0) return new JsonObject { ["met"] = true, ["ms"] = dl.Ms, ["polls"] = polls };
+                if (!gone && (f == null || f.Count == 0))
+                {
+                    JsonObject row = null;
+                    try { if (NativeRow(w, a["element"]) is { } nr) row = new JsonObject { ["role"] = "ListItem", ["name"] = nr.name, ["native_row"] = nr.idx }; }
+                    catch (ToolError te) when (te.Code == "ambiguous_target") { row = new JsonObject { ["role"] = "ListItem", ["candidates"] = te.Extra?["candidates"]?.DeepClone() }; }
+                    if (row != null) return new JsonObject { ["met"] = true, ["window"] = w.ToJson(), ["element"] = row, ["ms"] = dl.Ms, ["polls"] = polls };
+                }
+                // gone only from a complete search: a search cut off by time proves nothing; rows that UIA does not expose
+                // are checked natively
+                if (gone && f != null && f.Count == 0 && trunc == null && !NativeRowPresent(w, a["element"]))
+                    return new JsonObject { ["met"] = true, ["ms"] = dl.Ms, ["polls"] = polls };
             }
             if (dl.Over)
                 throw new ToolError("wait_timeout", "Condition not met after " + tmo + " ms",

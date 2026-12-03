@@ -35,7 +35,8 @@ static partial class Native
     // ------------------------------------------------------------ memory in the target process
 
     /// Runs send(mem) with a buffer in the target process (initialized with buf), then reads the buffer back.
-    /// The buffer is freed only if the message was delivered in time (a late message would read freed memory).
+    /// send must return whether the message was DELIVERED in time (SendMessageTimeout != 0), not whether it succeeded:
+    /// the buffer is freed only then (a late message would write into freed memory of the other program).
     static bool Remote(IntPtr hwnd, byte[] buf, Func<IntPtr, bool> send, out bool wow64)
     {
         wow64 = false;
@@ -174,7 +175,7 @@ static partial class Native
         var b = new byte[16];
         BitConverter.GetBytes(2 /* LVIR_LABEL */).CopyTo(b, 0);
         bool sent = false;
-        if (!Remote(lv, b, mem => { sent = SendMessageTimeout(lv, LVM_GETITEMRECT, (IntPtr)idx, mem, SMTO_ABORTIFHUNG, 2000, out var r) != IntPtr.Zero && r != IntPtr.Zero; return true; }, out _) || !sent)
+        if (!Remote(lv, b, mem => { bool ok = SendMessageTimeout(lv, LVM_GETITEMRECT, (IntPtr)idx, mem, SMTO_ABORTIFHUNG, 2000, out var r) != IntPtr.Zero; sent = ok && r != IntPtr.Zero; return ok; }, out _) || !sent)
             return null;
         int l = BitConverter.ToInt32(b, 0), t = BitConverter.ToInt32(b, 4), rr = BitConverter.ToInt32(b, 8), bo = BitConverter.ToInt32(b, 12);
         if (rr <= l || bo <= t) return null;
@@ -188,7 +189,7 @@ static partial class Native
         bool sent = false;
         bool wow = Is32BitProcess(tree);
         if (wow) BitConverter.GetBytes((int)(long)item).CopyTo(b, 0); else BitConverter.GetBytes((long)item).CopyTo(b, 0);
-        if (!Remote(tree, b, mem => { sent = SendMessageTimeout(tree, 0x1100 + 4 /* TVM_GETITEMRECT */, (IntPtr)1, mem, SMTO_ABORTIFHUNG, 2000, out var r) != IntPtr.Zero && r != IntPtr.Zero; return true; }, out _) || !sent)
+        if (!Remote(tree, b, mem => { bool ok = SendMessageTimeout(tree, 0x1100 + 4 /* TVM_GETITEMRECT */, (IntPtr)1, mem, SMTO_ABORTIFHUNG, 2000, out var r) != IntPtr.Zero; sent = ok && r != IntPtr.Zero; return ok; }, out _) || !sent)
             return null;
         int l = BitConverter.ToInt32(b, 0), t = BitConverter.ToInt32(b, 4), rr = BitConverter.ToInt32(b, 8), bo = BitConverter.ToInt32(b, 12);
         if (rr <= l || bo <= t) return null;

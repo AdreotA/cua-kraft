@@ -300,10 +300,23 @@ static class Server
         while (!dl.Over)
         {
             Thread.Sleep(200);
-            var w = Wins.All().FirstOrDefault(x => !before.Contains(x.H) && x.Pid == p.Id && !x.IsMenu && x.Title != "");
-            if (w != null) return new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+            var fresh = Wins.All().Where(x => !before.Contains(x.H) && !x.IsMenu).ToList();
+            bool exited;
+            try { exited = p.HasExited; } catch (InvalidOperationException) { exited = true; }
+            int i = Decide.LaunchPick(fresh.Select(x => new Decide.LaunchCand(x.Pid, x.Owner != IntPtr.Zero, x.Title != "",
+                Config.Allowed(x.Proc))).ToList(), p.Id, exited, dl.Ms);
+            if (i < 0) continue;
+            var w = fresh[i];
+            var r = new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+            // the window belongs to another process (the started one handed it over): kill only knows the started pid
+            if (w.Pid != p.Id) r["handed_off"] = true;
+            return r;
         }
-        return new JsonObject { ["pid"] = p.Id, ["window"] = null, ["working_dir"] = wd, ["hint"] = "process is running, but no new window seen", ["ms"] = dl.Ms };
+        bool gone;
+        try { gone = p.HasExited; } catch (InvalidOperationException) { gone = true; }
+        return new JsonObject { ["pid"] = p.Id, ["window"] = null, ["working_dir"] = wd, ["hint"] = gone
+            ? "the started process has exited without a window of its own, and no single new window of an allowed process appeared: check windows (its process may be missing from allow)"
+            : "process is running, but no new window seen", ["ms"] = dl.Ms };
     }
 
     public static JsonObject Kill(JsonObject a)

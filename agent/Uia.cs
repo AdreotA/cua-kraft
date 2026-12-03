@@ -1008,7 +1008,20 @@ static partial class Uia
                 if (BmClick(e, () => (int)tp.CurrentToggleState == target) is bool) method = "BM_CLICK";
                 else
                 {
-                    Fire(() => { for (int i = 0; i < 3 && (int)tp.CurrentToggleState != target; i++) tp.Toggle(); });
+                    // One Toggle at a time, then wait for the state to move: Chromium applies it asynchronously, and the
+                    // old loop toggled again while the state still read the old value (web checkbox stayed off).
+                    // Three steps at most for tri-state boxes (off -> on -> mixed -> off).
+                    Fire(() =>
+                    {
+                        for (int i = 0; i < 3 && (int)tp.CurrentToggleState != target; i++)
+                        {
+                            int s0 = (int)tp.CurrentToggleState;
+                            tp.Toggle();
+                            var td = new Deadline(1500);
+                            while ((int)tp.CurrentToggleState == s0 && !td.Over) Thread.Sleep(50);
+                            if ((int)tp.CurrentToggleState == s0) break;
+                        }
+                    }, 6000);
                     method = "Toggle";
                 }
                 want = () => (int)tp.CurrentToggleState == target;
@@ -1233,6 +1246,15 @@ static partial class Uia
             }
         }
         HiddenOpened(before, res);
+        if (action == "set_value" && v.Effect == "unchanged" && method == "Value.SetValue" && sigNV0 != null
+            && Decide.SignatureDiffers(sigNV0, Signature(w.H, values: false, excludeRid: excl)))
+        {
+            // The field does not read the value back, but the window changed outside it (File Explorer's Name cell: the
+            // row is rebuilt under the new name and the old element keeps the old value; kraft reported "unchanged"
+            // although the file was renamed). Report the reaction, not a failure; the caller checks with read.
+            v.Effect = "changed";
+            res["value_check"] = "the field does not read back the new value, but the window changed: check with read";
+        }
         if ((action == "set_value" || action == "type") && (v.Effect == "changed" || v.Effect == "unverifiable"))
         {
             // Did the window react to the input (a button enabled, text shown, ...)? Values themselves do not count.
@@ -1765,7 +1787,32 @@ static partial class Uia
 
     // ------------------------------------------------------------ Tool: menu (menu bar and context menu)
 
-    static List<Win> Popups(int pid) => Wins.All().Where(x => x.IsMenu && x.Pid == pid).ToList();
+    static List<Win> Popups(int pid) => Wins.All().Where(x => x.Pid == pid && (x.IsMenu || IsXamlMenu(x))).ToList();
+
+    /// XAML popup windows (WinUI 3, system XAML): menus of Notepad's menu bar and the Windows 11 context menu in File
+    /// Explorer open in such a window instead of #32768. Tooltips use the same class, so only windows that hold a
+    /// Menu or MenuItem count. Positive results are cached per window; negative ones for 300 ms (content still building).
+    static readonly HashSet<string> XamlPopupClasses = new() { "Microsoft.UI.Content.PopupWindowSiteBridge", "Xaml_WindowedPopupClass" };
+    static readonly Dictionary<IntPtr, (bool menu, long tick)> xamlMenuCache = new();
+    static bool IsXamlMenu(Win x)
+    {
+        if (!XamlPopupClasses.Contains(x.Cls)) return false;
+        lock (xamlMenuCache)
+            if (xamlMenuCache.TryGetValue(x.H, out var c) && (c.menu || Environment.TickCount64 - c.tick < 300)) return c.menu;
+        bool m = false;
+        try
+        {
+            m = Walk(auto.ElementFromHandleBuildCache(x.H, cr), 80, 8, 40, 0, new Deadline(400), out _)
+                .Any(n => Role(n.E) is "Menu" or "MenuItem");
+        }
+        catch { }
+        lock (xamlMenuCache)
+        {
+            if (xamlMenuCache.Count > 200) xamlMenuCache.Clear();
+            xamlMenuCache[x.H] = (m, Environment.TickCount64);
+        }
+        return m;
+    }
 
     static Win WaitPopup(int pid, HashSet<IntPtr> known, int ms)
     {
@@ -1782,8 +1829,9 @@ static partial class Uia
     static List<(IUIAutomationElement e, string name, bool enabled)> MenuItems(IntPtr popup)
     {
         var root = auto.ElementFromHandleBuildCache(popup, cr);
-        var nodes = Walk(root, 200, 3, 100, 0, new Deadline(2000), out _);
-        return nodes.Where(n => Role(n.E) == "MenuItem")
+        bool xaml = XamlPopupClasses.Contains(Native.Class(popup));
+        var nodes = Walk(root, 200, xaml ? 8 : 3, 100, 0, new Deadline(2000), out _);
+        return nodes.Where(n => Role(n.E) == "MenuItem" || (xaml && Role(n.E) == "Button" && S(n.E, P_Name) != ""))
                     .Select(n => (n.E, S(n.E, P_Name), !(Get(n.E, P_Enabled) is bool b) || b)).ToList();
     }
 
@@ -1805,7 +1853,11 @@ static partial class Uia
         Native.Send(w.H, Native.WM_CANCELMODE, 0, 0, 1000);
         var d = new Deadline(300);
         while (Popups(w.Pid).Count > 0 && !d.Over) Thread.Sleep(30);
-        foreach (var p in Popups(w.Pid)) Native.PostMessage(p.H, 0x0100, (IntPtr)0x1B, IntPtr.Zero);   // WM_KEYDOWN Esc
+        foreach (var p in Popups(w.Pid))
+        {
+            Native.PostMessage(p.H, 0x0100, (IntPtr)0x1B, IntPtr.Zero);   // WM_KEYDOWN Esc
+            if (!p.IsMenu) foreach (var c in Native.Children(p.H)) Native.PostMessage(c, 0x0100, (IntPtr)0x1B, IntPtr.Zero);
+        }
         var d2 = new Deadline(700);
         while (Popups(w.Pid).Count > 0 && !d2.Over) Thread.Sleep(30);
     }
@@ -2000,9 +2052,9 @@ static partial class Uia
             var entries = Native.MenuEntries(popup.H);
             // A freshly opened popup can have no readable entries yet; UIA on it then failed with 0x80040201
             // (measured 25.11.2026, first menu call after a restart and after 35 min idle). Wait for them briefly.
-            var md = new Deadline(1000);
+            var md = new Deadline(popup.IsMenu ? 1000 : 0);
             while ((entries == null || !entries.Any(x => x.Text != "")) && !md.Over) { Thread.Sleep(80); entries = Native.MenuEntries(popup.H); }
-            if (entries != null && entries.Count > 0 && entries.Any(x => x.Text != ""))
+            if (popup.IsMenu && entries != null && entries.Count > 0 && entries.Any(x => x.Text != ""))
             {
                 var want = Wins.Norm(path[i]);
                 var cands = entries.Where(x => !x.Separator && Wins.Norm(x.Text) == want).ToList();

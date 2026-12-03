@@ -231,6 +231,13 @@ static partial class Native
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumChildProc cb, IntPtr l);
     public const uint LVM_GETITEMCOUNT = 0x1004, LVM_GETITEMRECT = 0x100E, LVM_GETHEADER = 0x101F, LVM_GETITEMTEXTW = 0x1073, HDM_GETITEMCOUNT = 0x1200;
 
+    public static List<IntPtr> Children(IntPtr parent)
+    {
+        var l = new List<IntPtr>();
+        EnumChildWindows(parent, (h, _) => { l.Add(h); return true; }, IntPtr.Zero);
+        return l;
+    }
+
     public static List<IntPtr> ChildrenOfClass(IntPtr parent, string cls)
     {
         var l = new List<IntPtr>();

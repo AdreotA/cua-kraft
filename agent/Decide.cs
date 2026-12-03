@@ -36,6 +36,28 @@ static class Decide
     public static int AttemptMs(bool lastCutByTime, long leftMs) =>
         (int)Math.Max(500, lastCutByTime ? leftMs : Math.Min(4000, leftMs));
 
+    /// A new top-level window seen after launch (not there before the start, no menu).
+    public record LaunchCand(int Pid, bool Owned, bool Titled, bool Allowed);
+
+    /// Which new window launch reports: a titled window of the started process first. Programs that hand their window
+    /// to another process (Store apps behind a stub EXE, Settings, File Explorer, a browser that is already running)
+    /// never get one; then, once the started process has exited or after handOffMs, the only new titled, unowned window
+    /// of an allowed process (several: none, launch must not guess). Returns the index or -1 (keep waiting).
+    public static int LaunchPick(IReadOnlyList<LaunchCand> c, int startedPid, bool startedExited, long elapsedMs,
+        long handOffMs = 1000)
+    {
+        for (int i = 0; i < c.Count; i++) if (c[i].Pid == startedPid && c[i].Titled) return i;
+        if (!startedExited && elapsedMs < handOffMs) return -1;
+        int pick = -1;
+        for (int i = 0; i < c.Count; i++)
+        {
+            if (c[i].Pid == startedPid || c[i].Owned || !c[i].Titled || !c[i].Allowed) continue;
+            if (pick >= 0) return -1;
+            pick = i;
+        }
+        return pick;
+    }
+
     /// Share of an attempt for resolving the within scope; the target search inside the scope needs the rest.
     public static int ScopeMs(long attemptLeftMs) => (int)Math.Max(800, attemptLeftMs * 6 / 10);
 

@@ -149,6 +149,29 @@ public class DecideTests
         Assert.Equal(@"C:\Tools\cua-kraft-2", Decide.LaunchDir(@"C:\Tools\cua-kraft-2", true, @"C:\Tools\cua-kraft", @"C:\Windows\System32"));
     }
 
+    // 0.6.8: launch returned no window for programs that hand their window to another process (Notepad and Calculator
+    // from the Store, Settings, File Explorer, a running Edge) and waited until its time limit (30 s by default).
+    [Fact]
+    public void LaunchPickPrefersTheStartedProcessAndTakesASingleHandOff()
+    {
+        Decide.LaunchCand C(int pid, bool owned = false, bool titled = true, bool allowed = true) => new(pid, owned, titled, allowed);
+        // own titled window: at once, even next to another new window
+        Assert.Equal(1, Decide.LaunchPick(new[] { C(50), C(10) }, 10, false, 100));
+        // own window without a title yet: keep waiting
+        Assert.Equal(-1, Decide.LaunchPick(new[] { C(10, titled: false) }, 10, false, 5000));
+        // another process: only after the started one exited or after the hand-off time
+        Assert.Equal(-1, Decide.LaunchPick(new[] { C(50) }, 10, false, 500));
+        Assert.Equal(0, Decide.LaunchPick(new[] { C(50) }, 10, true, 300));
+        Assert.Equal(0, Decide.LaunchPick(new[] { C(50) }, 10, false, 1200));
+        // never popups, untitled windows or processes outside the allowlist
+        Assert.Equal(-1, Decide.LaunchPick(new[] { C(50, owned: true) }, 10, true, 5000));
+        Assert.Equal(-1, Decide.LaunchPick(new[] { C(50, titled: false) }, 10, true, 5000));
+        Assert.Equal(-1, Decide.LaunchPick(new[] { C(50, allowed: false) }, 10, true, 5000));
+        Assert.Equal(1, Decide.LaunchPick(new[] { C(50, allowed: false), C(60) }, 10, true, 5000));
+        // two candidates: do not guess
+        Assert.Equal(-1, Decide.LaunchPick(new[] { C(50), C(60) }, 10, true, 5000));
+    }
+
     // 0.6.2: date/time pickers could not be set at all (25 min lost in one test run).
     [Fact]
     public void DateTimeValueParsesDateTimeAndKeepsTheOtherPart()

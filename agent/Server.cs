@@ -13,7 +13,10 @@ namespace Kraft;
 static class Server
 {
     public static string PipeName => Config.Instance;
-    public const string Version = "0.6.5";
+    /// Version from the project file (the SDK appends "+commit", which is cut off).
+    public static readonly string Version = (typeof(Server).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "0.0.0").Split('+')[0];
     static readonly JsonSerializerOptions JsonOpt = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
     static readonly SemaphoreSlim toolGate = new(1, 1);
     static readonly List<Thread> abandoned = new();

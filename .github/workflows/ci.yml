@@ -56,6 +56,13 @@ jobs:
           foreach ($f in 'kraftw.exe', 'kraft.exe', 'install/install-local.ps1', 'install/install.ps1', 'install/safe-base.ps1', 'install/start-agent.vbs') {
             if ($names -notcontains $f) { throw "package lacks $f" }
           }
+          # the packaged program reports the version of both project files
+          $want = @('agent/Kraft.csproj', 'agent/w/KraftW.csproj' | ForEach-Object { ([xml](Get-Content $_)).Project.PropertyGroup.Version } | Where-Object { $_ } | Sort-Object -Unique)
+          if ($want.Count -ne 1) { throw "project files disagree on the version: $($want -join ', ')" }
+          Expand-Archive cua-kraft.zip -DestinationPath pkgcheck
+          $got = & ./pkgcheck/kraft.exe version
+          if ($got -ne "cua-kraft $($want[0])") { throw "kraft.exe version says '$got', project files say $($want[0])" }
+          Remove-Item -Recurse -Force pkgcheck
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.6.9 (2026-12-04)
+
+Fixes from a code review (50 narrow reviewers, each finding checked against the code).
+
+### Fixed
+- List view and tree rectangle queries (used for posted clicks) freed their buffer in the other program even when the
+  message had timed out; a late reply could then write into freed memory of that program. The buffer is now kept
+  (a deliberate small leak) unless the message was delivered.
+- Message timeouts were read as the result 0: a hung list looked empty, and a menu entry that was not highlighted could
+  still be confirmed with Enter. `read` now says when a list did not answer, and `menu` stops with `hung` (nothing chosen).
+- `act`: a single match from a search that was cut off by time is marked `"unique": "not confirmed ..."` in `target`.
+  Rows that only exist natively (no UIA rows) are selected like the keyboard, as other list rows are, and are reported
+  `verified` only when the program was told; several native rows with the same name give `ambiguous_target` instead of
+  silently the first one.
+- `wait` with `gone: true` and an `element`: met (`window_gone`) when the whole window is gone (it ran into
+  `wait_timeout` before), and no longer met by a search that was cut off by time.
+- `menu`: a command in the middle of a path (`["File", "New tab", "x"]`) is refused with `bad_args` instead of executed.
+- `kill`: a launched process that has exited answers `killed: false` with the reason, and a pid now used by another
+  process is never killed (start time check). Before, an exited pid reported `killed: true`.
+- `kraft-call.py`: a log folder that cannot be written no longer turns a successful call into exit 1.
+- `install-local.ps1` refuses an elevated session of an account without its own desktop (a separate admin account
+  entered at the UAC prompt), which would have installed an agent that never runs; an unsafe existing base folder
+  (e.g. a normal `C:\Tools`) now prints how to fix it (`-BaseDir`).
+- Extensions in subfolders of `agent/ext` were missing from `kraftw.exe` (the actual agent) and from
+  `build-remote.sh` uploads.
+- Privacy check: a private pattern list saved with a BOM hid its first pattern; the local pre-push hook now gets
+  `binary-allowlist.txt` (rerun `ci/install-pre-push.sh`); CI artifact names work for branches with `/`.
+
+### Changed
+- `Uia.cs` is split into `Uia.cs`, `UiaAct.cs`, `UiaMenu.cs` and `UiaWait.cs` (same partial class, code moved unchanged).
+- Docs: `build.ps1 -Root .`, what applies without `config.json`, the security model now names `screenshot` with
+  `desktop:true` (whole screen, on by default, `"desktop_capture": false` switches it off), and pull requests from forks
+  fail the privacy check by design.
+
 ## 0.6.8 (2026-12-03)
 
 ### Fixed

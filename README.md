@@ -22,20 +22,25 @@ step. kraft reads the window's UI Automation tree, addresses controls by name or
 mouse, no focus change), then reports what changed (`window_opened`, `changed`, `unchanged`, ...). Screenshots stay
 available (`screenshot`) and still win where no accessibility tree exists (games, canvas UIs).
 
-We have not benchmarked kraft against a vision-model agent. What we did measure (Windows 11 laptop, 1920x1200,
-125 %, 2026-10-28, kraft 0.1.0 against Cua Driver 0.34.0 reading its own accessibility tree with screenshots off,
-same tasks in Microsoft Management Console snap-ins, wall time per run including program start):
+We have not benchmarked kraft against a vision-model agent. What we did measure (2026-12-03, kraft 0.6.7 against
+Cua Driver 0.73.0 reading its own accessibility tree with screenshots off, in a Windows 11 VM: Hyper-V, 4 vCPU, 8 GB,
+1024x768 at 100 %, English UI; both as local stdio MCP servers, kraft through the SSH bridge from the quick start,
+Cua Driver through `cua-driver mcp` to its daemon; same tasks in Microsoft Management Console snap-ins, wall time per
+run including program start; the Application log was filled to 24 400 entries):
 
-| Task | Cua Driver 0.34.0 (tree, no screenshots) | kraft 0.1.0 |
+| Task | Cua Driver 0.73.0 (tree, no screenshots) | kraft 0.6.7 |
 |---|---|---|
-| Event Viewer, System log: read the first 10 events | 5 of 5, median 14.2 s | 5 of 5, median 13.4 s |
-| Event Viewer, Application log (~24 400 rows): first 10 events | 0 of 3 (list not read) | 3 of 3, median 13.2 s |
-| Certificates snap-in: open "Personal → Certificates", read the list | 0 of 5 (tree not read) | 5 of 5, median 5.5 s |
-| Read the Application log 20 times in a row | 0 of 20, Event Viewer crashed once | 20 of 20 (and 60 of 60), no crash |
-| Certificate export wizard to its last page | 3 of 3, about 9.4 s for the steps | 5 of 5, about 3.2 s for the steps |
-| Win32 context menu: open and pick an entry | menu opens, entries not addressable | works (`menu` with the whole path) |
+| Event Viewer, System log: read the first 10 events | 5 of 5, median 9.7 s | 5 of 5, median 5.2 s |
+| Event Viewer, Application log (24 400 rows): first 10 events | 0 of 3: reads ran into the 5 s limit without the list, then Event Viewer crashed (every run) | 3 of 3, median 5.3 s |
+| Certificates snap-in: open "Personal → Certificates", read the list | 5 of 5, median 14.3 s | 5 of 5, median 0.9 s |
+| Read the Application log 20 times in a row | 0 of 20: the first four reads ran into the 5 s limit without the list, then Event Viewer crashed | 20 of 20 (and 60 of 60), no crash |
+| Certificate export wizard to its last page, then Cancel | 5 of 5, median 5.8 s for the steps | 5 of 5, median 4.4 s for the steps |
+| Win32 context menu: All Tasks → Export... on a certificate | right-click sent, menu entries not addressable; `invoke_menu` does not find the MMC menu bar | 3 of 3, 0.7 s (`menu` with the whole path) |
 
-About 8 s of each Event Viewer run is the log loading. One machine, our own tasks, older versions of both tools.
+Cua Driver reads ran with `timeout_ms` 5000, as in our earlier measurement; 13 of its 14 s in the certificates task are
+three tree reads of 4 to 5 s each. The wizard was opened the same way for both (kraft's context menu) and only its steps were timed,
+without pauses. One VM, our own tasks. The earlier measurement (2026-10-28, kraft 0.1.0 against Cua Driver 0.34.0 on a
+laptop) is in the history of this file.
 
 ## How it works
 

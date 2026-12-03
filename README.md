@@ -90,15 +90,17 @@ Needs: Windows x64 (used on Windows 11 and Server 2022/2025), an administrator a
    has no passphrase, so every program running under your account can use it and operate the allowlisted programs
    **elevated**. With the default list (MMC: Services, Event Viewer, Certificates) that amounts to administrator rights
    in practice. Use this on a single-user machine without untrusted software, keep the allowlist small, and remove
-   `services` from `launch` in `config.json` if you do not need it. Elevated PowerShell:
+   `services` from `launch` in `config.json` if you do not need it. Elevated PowerShell (on a fresh Windows the first
+   line downloads OpenSSH Server and can take 10 to 20 minutes):
    ```powershell
    Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
    Start-Service sshd; Set-Service sshd -StartupType Automatic      # first start writes sshd_config
    $cfg = 'C:\ProgramData\ssh\sshd_config'                          # ListenAddress must come before any Match block
    Set-Content $cfg (@('ListenAddress 127.0.0.1') + (Get-Content $cfg)); Restart-Service sshd
+   New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null   # missing on a fresh account
    ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\kraft_ed25519"   # Enter twice: no passphrase (BatchMode)
    $k = Get-Content "$env:USERPROFILE\.ssh\kraft_ed25519.pub"
-   Add-Content C:\ProgramData\ssh\administrators_authorized_keys ('command="C:\Tools\cua-kraft\bin\kraft.exe bridge",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ' + $k)
+   if ($k) { Add-Content C:\ProgramData\ssh\administrators_authorized_keys ('command="C:\Tools\cua-kraft\bin\kraft.exe bridge",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ' + $k) }
    icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "*S-1-5-32-544:F" "*S-1-5-18:F"
    ```
    If sshd was already in use on this machine, skip the `ListenAddress` line and decide yourself.

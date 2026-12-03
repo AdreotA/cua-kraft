@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.7 (2026-12-03)
+
+### Fixed
+- `kraft version` and the MCP `serverInfo` reported 0.6.5 in 0.6.6: the version now comes from the project file, and
+  CI fails when the packaged `kraft.exe` reports another version than the project files.
+
 ## 0.6.6 (2026-12-03)
 
 ### Added

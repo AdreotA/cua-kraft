@@ -9,7 +9,7 @@
     <RootNamespace>Kraft</RootNamespace>
     <ApplicationManifest>../app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>0.6.6</Version>
+    <Version>0.6.7</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <StartupHookSupport>false</StartupHookSupport>

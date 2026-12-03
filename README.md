@@ -72,6 +72,31 @@ What each tool needed on the way (kraft 0.6.7 is the version measured first; 0.6
   File Explorer, where the Name cell does not read back the new name (0.6.7 reported `unchanged` there although the
   file had been renamed; 0.6.8 reports `changed` with a `value_check` note).
 
+**Web sites and more desktop programs** (kraft 0.6.8, 3 runs per tool and task; median wall time per successful run
+including the program start, which took kraft 0.4 to 1 s and Cua Driver about 5 s for Edge and 0.5 s for FileZilla):
+
+| Task | Cua Driver 0.73.0 | kraft 0.6.8 |
+|---|---|---|
+| Google: search, read the result links, open the first one | 3 of 3, 7.9 s | 3 of 3, 4.2 s |
+| YouTube: search, read the video titles | 0 of 3: the search was not submitted (background and foreground click on Search, Enter in the field, typing the query) | 3 of 3, 4.8 s |
+| Wikipedia: search, open the article from the results, read a sentence | 3 of 3, 8.8 s | 3 of 3, 5.7 s |
+| X: open a profile, read the newest posts | 3 of 3, 5.6 s | 3 of 3, 2.3 s |
+| GitHub: download a release asset (checked: file content) | 3 of 3, 11.5 s (scroll and click only in the foreground) | 3 of 3, 2.2 s |
+| Reddit: read the post titles of a subreddit | blocked: "Prove your humanity" page | blocked: same page |
+| FileZilla 3.72.1, Site Manager: new SFTP site with host and user, OK (checked in `sitemanager.xml`) | 3 of 3, 10.9 s (the Win32 menu is not reachable; Ctrl+S in the foreground) | 3 of 3, 6.4 s (`menu` with the whole path) |
+| FileZilla, local pane: go to a folder, list its files | 3 of 3, 5.2 s (Enter only in the foreground) | 3 of 3, 3.9 s |
+| LibreOffice 26.8 Writer and Calc: read a paragraph, read a cell | not possible: the text is not in the accessibility tree (paragraphs are unnamed elements, cells are not exposed) | not possible: same; a screenshot would show it |
+
+Notes:
+- We did not solve the CAPTCHA on Reddit. Microsoft Word, Excel and Outlook were not tested (no license in the VM).
+- GitHub loads the asset list only when it scrolls into view: kraft did that with `act scroll_into_view` on the
+  "Assets" button; Cua Driver's `scroll` and its click on the link worked only with `delivery_mode: foreground`.
+- Every Cua Driver foreground action brings the window to the front for a moment; kraft did all of these tasks in the
+  background.
+- kraft's 6.4 s in the Site Manager are mostly four field actions of about 1.2 s each (search plus effect check).
+- Writing into LibreOffice did not work for kraft (no writable value, VCL menus not opened); Cua Driver's `type_text`
+  answered "sent, not verified" and we could not read the result back with either tool.
+
 One VM, our own tasks, one script per tool; another agent may find faster paths in either tool. Any Cua Driver tool
 that kraft does not have is forwarded to Cua Driver if it runs in the same session (see Tools), so with both installed
 an agent can use either. The earlier measurement (2026-10-28, kraft 0.1.0 against Cua Driver 0.34.0 on a laptop) is in

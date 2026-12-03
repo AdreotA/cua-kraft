@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.6 (2026-12-03)
 
 ### Added
 - `install/install-local.ps1`: install from a release package on the same Windows machine, without a Linux

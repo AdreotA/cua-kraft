@@ -20,9 +20,36 @@ static partial class Uia
         var w = Wins.Resolve(a["window"]);
         // UIA to this program is blocked by an earlier call that has not returned (modal dialog): dialog buttons natively
         if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np) return np;
-        try { Guard(w); }
-        catch (ToolError te) when (te.Code == "window_cooldown" && NativeInvoke(w, a, te.Code) is JsonObject nc) { return nc; }
+        // The program does not answer UIA at all (a modal dialog from a click of an earlier agent process, which kraft
+        // does not know as pending_call): a dialog button by name natively at once instead of searching until the time
+        // limit (real case 01.12.2026: 13.4 s, search 11.2 s).
+        if (a.Str("action") == "invoke" && a.Str("method") == null && a["target"] is JsonObject pt
+            && pt.All(kv => kv.Key is "name" or "name_contains" or "aid" or "role") && !UiaAnswers(w.H, 1500)
+            && NativeInvoke(w, a, "uia_not_answering") is JsonObject nq) return nq;
+        var tHung = Stopwatch.StartNew();
+        while (true)
+        {
+            try { Guard(w); break; }
+            catch (ToolError te) when (te.Code == "window_cooldown" && NativeInvoke(w, a, te.Code) is JsonObject nc) { return nc; }
+            catch (ToolError te) when (te.Code == "app_hung")
+            {
+                // briefly busy (writing a file after a button): wait within timeout_ms instead of failing at once
+                if (!Decide.KeepWaitingHung(tHung.ElapsedMilliseconds, Math.Min(a.Int("timeout_ms", 10000), 120000)))
+                {
+                    if (tHung.ElapsedMilliseconds > 1000) te.Extra = new JsonObject { ["waited_ms"] = tHung.ElapsedMilliseconds };
+                    throw;
+                }
+                Thread.Sleep(500);
+            }
+        }
+        long hungMs = tHung.ElapsedMilliseconds > 1000 ? tHung.ElapsedMilliseconds : 0;
         var action = a.Str("action") ?? throw new ToolError("bad_args", "action missing");
+        // A modal box of the program is open (the window is disabled): input to the window would go nowhere or fail with
+        // an unclear UIA error (real case 30.11.2026: invoke "Exit" after a checkbox had opened a confirmation gave
+        // uia_error 0x80040200). Say which window has to be answered first, as menu does.
+        if (Blocking(w) is JsonArray bw0)
+            throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",
+                new JsonObject { ["blocking_windows"] = bw0 });
         int verifyMs = Math.Min(a.Int("verify_ms", 2500), 15000);
         // waiting for a disabled button (database generation: longer than 10 s, real case 27.11.2026) needs more than 30 s
         int tmoAct = Math.Min(a.Int("timeout_ms", 10000), 120000);
@@ -70,6 +97,10 @@ static partial class Uia
         bool win32Input = false;                // set_value/type went into a Win32 edit field (dialogs react to it)
         var fg0 = Native.GetForegroundWindow();
         var res = new JsonObject();
+        if (hungMs > 0) res["waited_hung_ms"] = hungMs;
+        uint clip0 = GetClipboardSequenceNumber();
+        // web content: dialogs before the action (a switch or button that asks first opens one inside the page)
+        var dlg0 = action is "invoke" or "toggle" or "set_toggle" ? WebDialogKeys(w) : null;
 
         switch (action)
         {
@@ -225,6 +256,17 @@ static partial class Uia
                     if (!secret && Native.GetText(eh) != text) { SetText(eh, text); method += " + WM_SETTEXT (autocomplete corrected)"; }
                     if (!secret) want = () => Native.GetText(eh) == text;
                 }
+                else if (NativeHwnd(e) is var rh && rh != IntPtr.Zero && IsRichEdit(Native.Class(rh))
+                         && ((long)Native.GetWindowLongPtr(rh, -16) & 0x800 /* ES_READONLY */) == 0)
+                {
+                    // Rich edit control: like a keystroke and read back with WM_GETTEXT. Value.SetValue set the text but
+                    // activated the window, and the Value property kept the old text (RichEdit 1.0), so kraft reported
+                    // "unchanged" (real case 30.11.2026).
+                    if (!secret) value0 = Native.GetText(rh);
+                    win32Input = true;
+                    method = a.Bool("notify", true) ? SetTextNotify(rh, text) : SetText(rh, text);
+                    if (!secret) want = () => Decide.SameText(Native.GetText(rh), text);
+                }
                 else if (vp != null && vp.CurrentIsReadOnly == 0)
                 {
                     if (!secret) value0 = vp.CurrentValue;
@@ -336,6 +378,30 @@ static partial class Uia
                 while (!kdl.Over && (kw = Wins.All().Where(x => kp.Contains(x.Pid)).ToList()).Count == 0) Thread.Sleep(200);
                 v = kw.Count > 0 ? new Verify { Effect = "window_opened", Opened = kw } : new Verify { Effect = "process_started" };
                 res["started"] = new JsonArray(kids.Select(x => (JsonNode)x.exe).ToArray());
+            }
+        }
+        if (action == "invoke" || ext != null)
+        {
+            var ce = Decide.ClipboardEffect(v.Effect, GetClipboardSequenceNumber() != clip0);
+            if (ce != v.Effect)
+            {
+                v.Effect = ce;
+                res["hint"] = "Nothing in the window changed, but the clipboard did (kraft does not read its content). " +
+                              "Another program may have written it at the same moment";
+            }
+        }
+        // Chromium opens an untitled popup window (Chrome_WidgetWin_2) on a UIA Toggle: no dialog of the page
+        bool popupsOnly = v.Effect == "window_opened" && v.Opened.Count > 0 && v.Opened.All(x => x.Cls == "Chrome_WidgetWin_2" && x.Title == "");
+        if (dlg0 != null && (v.Effect is "unchanged" or "changed" or "already" || popupsOnly))
+        {
+            var nd = WebDialogs(w).Where(d => RidKey(d) is not string k || !dlg0.Contains(k)).ToList();
+            var de = Decide.WebDialogEffect(popupsOnly ? "changed" : v.Effect, nd.Count > 0);
+            if (de == "dialog_opened")
+            {
+                v.Effect = de;
+                v.Opened.Clear();
+                res["dialog"] = DescribeDialog(w, nd[0]);
+                res["hint"] = "A dialog opened in the page (confirmation?): answer it with act invoke on one of dialog.buttons";
             }
         }
         HiddenOpened(before, res);
@@ -593,6 +659,68 @@ static partial class Uia
         return singleLineOnly && multi ? IntPtr.Zero : h;
     }
 
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+    /// Does the program's UIA side answer within ms (window element and its first child)? An error is an answer too.
+    static bool UiaAnswers(IntPtr h, int ms)
+    {
+        var t = new Thread(() =>
+        {
+            try { var r = auto.ElementFromHandleBuildCache(h, cr); walker.GetFirstChildElement(r); }
+            catch (Exception e) { Log.Write("UIA probe: " + e.GetType().Name + " " + e.Message); }
+        }) { IsBackground = true };
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+        return t.Join(ms);
+    }
+
+    static bool IsRichEdit(string cls) => cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase);
+
+    const int P_AriaRole = 30101;
+
+    /// Dialog elements (role dialog/alertdialog, control type Window) in the web content of a Chromium window (Edge, Chrome, Electron apps);
+    /// empty for other windows. Bounded: the search runs in the page's provider.
+    static List<IUIAutomationElement> WebDialogs(Win w)
+    {
+        var l = new List<IUIAutomationElement>();
+        if (w.Cls != "Chrome_WidgetWin_1") return l;
+        try
+        {
+            // Chromium gives dialogs the control type Window (alertdialog did not match by AriaRole on Edge 2026-12)
+            var cond = auto.CreateOrCondition(auto.CreatePropertyCondition(P_Ctl, 50032 /* Window */),
+                auto.CreateOrCondition(auto.CreatePropertyCondition(P_AriaRole, "dialog"), auto.CreatePropertyCondition(P_AriaRole, "alertdialog")));
+            foreach (var r in WebRoots(w, new Deadline(1500), 500))
+            {
+                var arr = r.FindAllBuildCache(TreeScope.TreeScope_Descendants, cond, cr);
+                for (int i = 0; arr != null && i < arr.Length && l.Count < 10; i++) l.Add(arr.GetElement(i));
+            }
+        }
+        catch (COMException) { }
+        return l;
+    }
+
+    static HashSet<string> WebDialogKeys(Win w) =>
+        w.Cls != "Chrome_WidgetWin_1" ? null : WebDialogs(w).Select(RidKey).Where(k => k != null).ToHashSet();
+
+    /// Name, role and buttons (with IDs for act) of a dialog element in web content.
+    static JsonObject DescribeDialog(Win w, IUIAutomationElement d)
+    {
+        var o = Describe(d, NewRef(d, (long)w.H));
+        var bs = new JsonArray();
+        try
+        {
+            var arr = d.FindAllBuildCache(TreeScope.TreeScope_Descendants, auto.CreatePropertyCondition(P_Ctl, 50000 /* Button */), cr);
+            for (int i = 0; arr != null && i < arr.Length && bs.Count < 8; i++)
+            {
+                var b = arr.GetElement(i);
+                bs.Add(new JsonObject { ["id"] = NewRef(b, (long)w.H), ["name"] = S(b, P_Name) });
+            }
+        }
+        catch (COMException) { }
+        o["buttons"] = bs;
+        return o;
+    }
+
     static string SetText(IntPtr h, string text)
     {
         Native.SendMessageTimeoutText(h, Native.WM_SETTEXT, IntPtr.Zero, text, Native.SMTO_ABORTIFHUNG, 3000, out _);
@@ -639,7 +767,9 @@ static partial class Uia
             if (method != "invoke" && h != IntPtr.Zero && Decide.CommandButton(cls, (long)Native.GetWindowLongPtr(h, -16), Role(e)))
             {
                 if (!ChainEnabled(h))
-                    throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first");
+                    throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",
+                        Native.GetAncestor(h, 2 /* GA_ROOT */) is var rt && Wins.All().FirstOrDefault(x => x.H == rt) is Win rw && Blocking(rw) is JsonArray bw
+                            ? new JsonObject { ["blocking_windows"] = bw } : null);
                 // Win32 or WinForms button: exactly the message the dialog receives on a click (BN_CLICKED to the
                 // parent window). Works without activation and returns immediately, even if a modal dialog follows
                 // (UIA Invoke on a WinForms button blocks the program's UIA until such a dialog is closed).

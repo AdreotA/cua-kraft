@@ -12,6 +12,7 @@
     <Compile Include="../../agent/Config.cs" Link="agent/Config.cs" />
     <Compile Include="../../agent/TextInput.cs" Link="agent/TextInput.cs" />
     <Compile Include="../../agent/Decide.cs" Link="agent/Decide.cs" />
+    <Compile Include="../../agent/DecideWins.cs" Link="agent/DecideWins.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

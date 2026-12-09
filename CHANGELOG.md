@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.7.0 (2026-12-09)
+
+Fixes for findings from real use (30.11. to 09.12.2026).
+
+### Added
+- `act` effect `dialog_opened`: an `invoke` or `toggle` in web content (Edge, Chrome, Electron apps) that opens a dialog
+  element inside the page (a confirmation such as "Turn on ...?") reports it with its name and `dialog.buttons` (IDs for the
+  next `act`) instead of `unchanged`.
+- `act` effect `clipboard_changed`: a button that only copies to the clipboard was reported as `unchanged` with "do not
+  blindly repeat". The clipboard content is not read.
+- `windows` lists hidden windows per process (`hidden`: process, window count, reason `not_in_allowlist` or
+  `other_account_or_higher_integrity`, never titles); `not_allowed` errors carry the reason. A process of another account
+  or at a higher integrity level (e.g. SYSTEM) cannot be operated even when allowed (UIPI).
+- `read` on a Win32 list view whose UIA rows are cut by `max_children`: all rows are added natively with the real number
+  (`rows_total`); before, 38 of 113 rows were shown without any notice.
+- `not_found` names the selected tab of Win32 tab controls (`active_tab`): the field may be on another tab.
+- `find` accepts `query` as an alias of `target`.
+
+### Fixed
+- `act` on a window disabled by a message box or dialog of the program answers `blocked` with `blocking_windows`
+  (before: `uia_error 0x80040200` for `invoke`).
+- `act` on a program that is busy for a moment (writing a file after a button) waits up to `timeout_ms` instead of
+  failing at once with `app_hung` (`waited_hung_ms` in the result).
+- `act invoke` on a dialog button by name when the program does not answer UIA at all (a modal dialog from a click of an
+  earlier agent process): the button is clicked natively after a 1.5 s probe instead of searching until the time limit
+  (13.4 s before).
+- `set_value` on a rich edit control: written like a keystroke and read back with `WM_GETTEXT` (line breaks
+  normalised). Before, `Value.SetValue` activated the window and the control's Value kept the old text, so a successful
+  write was reported as `unchanged`.
+- `find` of a list view row by name (`role: ListItem`) without `within` reads the row texts natively first; the UIA walk
+  through a list with 113 rows ran out of time with 0 matches.
+- Process names that cannot be read via OpenProcess (SYSTEM, other account, higher integrity) come from the process
+  snapshot instead of `?`, so allowing such a process by name works; a vanished pid shows `?(exited)` (e.g. in
+  `hidden_opened` for a short-lived installer).
+- Pass-through tools no longer receive kraft's own `secret` flag (the upstream driver rejected it as an unknown argument).
+- `screenshot` of a window falls back to PrintWindow when the screen BitBlt fails (`method_fallback`,
+  `method_fallback_reason`); a failing capture reports the session connect state. `screenshot {"desktop":true}` adds
+  `screen_stale_possible` and a hint when the session is not active (disconnected, console display off).
+
+### Tests
+- `tests/live/befunde_070.py` (test window: list view rows, native row search, clipboard button, busy window, rich edit,
+  modal box, active tab) and `tests/live/web_dialog.py` with `web_dialog.html` (dialogs in web content).
+
 ## 0.6.9 (2026-12-04)
 
 Fixes from a code review (50 narrow reviewers, each finding checked against the code).

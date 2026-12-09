@@ -91,9 +91,12 @@ static partial class Tools
             "UIA to it is blocked until the dialog it opened is closed; invoke on a dialog push button by name/aid then works without UIA (native:true, also after uia_timeout). " +
             "select on a list view row reports list.selected (rows selected now): check it before acting on 'the current selection'. " +
             "within must name exactly one element (ambiguous_within otherwise); not_found inside within names the scope (within) and, for lists, list.selected. " +
-            "Result effect: changed|window_opened|window_closed|unchanged|already|value_set|unverifiable; set_value/type also report reacted (did anything outside the field change; " +
+            "Result effect: changed|window_opened|window_closed|unchanged|already|value_set|unverifiable|clipboard_changed|dialog_opened " +
+            "(dialog_opened: a dialog appeared inside web content, its buttons with IDs in dialog.buttons); set_value/type also report reacted (did anything outside the field change; " +
             "value_set = value is in the Win32 field, nothing else reacted); " +
-            "foreground_changed if the program activated a window itself (Chromium does that on focus).",
+            "foreground_changed if the program activated a window itself (Chromium does that on focus). " +
+            "Error blocked (with blocking_windows) if a message box or dialog of the program disables the window; app_hung only after waiting timeout_ms (waited_hung_ms); " +
+            "not_found names active_tab when the window has Win32 tabs.",
             Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("action", T("string", "see description")),
                 ("state", T("string", "on|off for set_toggle")), ("text", T("string", "for set_value and type")),
                 ("clear", T("boolean", "type: replace the existing text instead of appending")),
@@ -182,6 +185,8 @@ static partial class Tools
             ["hidden_not_allowed"] = all.Count(w => !Config.Allowed(w.Proc)),
             ["foreground_allowed"] = all.FirstOrDefault(w => w.Fg) is Win f && Config.Allowed(f.Proc),
         };
+        var hidden = Wins.HiddenDetail(all, null);
+        if (hidden.Count > 0) res["hidden"] = hidden;
         // With a process filter: say whether that process has hidden windows, so that a missing allowlist entry is obvious
         // (an installer wizard was simply missing from the list). Only by process name, never by title: a title filter would
         // let a caller probe titles of non-allowed windows substring by substring.

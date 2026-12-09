@@ -236,4 +236,26 @@ static class Decide
         }
         return t;
     }
+
+    /// Effect after an action whose own check found nothing: a button that copies to the clipboard (real case 30.11.2026:
+    /// "copy password" reported "unchanged" and "do not blindly repeat" although it had worked). Only "unchanged" is
+    /// turned into "clipboard_changed"; a seen effect stays.
+    public static string ClipboardEffect(string effect, bool clipboardChanged) =>
+        effect == "unchanged" && clipboardChanged ? "clipboard_changed" : effect;
+
+    /// Effect after invoke/toggle in web content when a dialog element (role dialog/alertdialog) appeared that was not
+    /// there before (real case 09.12.2026: a switch opened "Turn on ...?", kraft said "unchanged"). Window changes win.
+    public static string WebDialogEffect(string effect, bool newDialog) =>
+        newDialog && effect is "unchanged" or "changed" or "already" ? "dialog_opened" : effect;
+
+    /// Text of an edit control compared with the text that was set: rich edit controls return line breaks as "\r"
+    /// (RichEdit 1.0 also as "\r\n"), the caller usually sends "\n" or "\r\n".
+    public static bool SameText(string have, string want) =>
+        have != null && want != null && NormLines(have) == NormLines(want);
+
+    static string NormLines(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n');
+
+    /// act on an unresponsive program: keep waiting while the call's time allows (real case 30.11.2026: "Exit" right
+    /// after a long save reported app_hung; 15 s later the same call worked).
+    public static bool KeepWaitingHung(long waitedMs, int timeoutMs) => waitedMs + 500 < timeoutMs;
 }

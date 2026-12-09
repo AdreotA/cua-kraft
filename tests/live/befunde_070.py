@@ -120,8 +120,8 @@ check("Copy: clipboard_changed", r.get("effect") == "clipboard_changed" and r.ge
 # 4. busy program: the next act waits within timeout_ms instead of app_hung
 r = call("act", {"window": main, "target": {"role": "Button", "name": "Busy"}, "action": "invoke"})
 time.sleep(1.0)   # the window hangs from 3 s to 9 s after the click; the click itself returns after about 5 s
-r = act({"aid": "1190"}, "focus", timeout_ms=15000)
-check("busy: act waits instead of app_hung", not r.get("_isError") and r.get("waited_hung_ms", 0) > 0, short(r, "effect", "waited_hung_ms", "code", "_sec"))
+r = act({"role": "Button", "name": "Start"}, "invoke", timeout_ms=15000)
+check("busy: act invoke waits instead of app_hung", not r.get("_isError") and r.get("waited_hung_ms", 0) > 0, short(r, "effect", "waited_hung_ms", "code", "_sec"))
 check("busy: program finished", react("busy done", 6) == "busy done")
 
 # 5. rich edit: set_value multi-line, read back with WM_GETTEXT, no foreground change

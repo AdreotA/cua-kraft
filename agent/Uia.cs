@@ -361,7 +361,7 @@ static partial class Uia
                 var h = NativeHwnd(n.E);
                 if (h != IntPtr.Zero && Native.Class(h) == "SysListView32")
                 {
-                    var rows = Native.ListViewRows(h, offset, maxKids, out int total);
+                    var rows = Native.ListViewRows(h, offset, Math.Max(maxKids, 500), out int total);   // all rows, not only max_children
                     if (total < 0)
                         sb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
                     if (total > 0)

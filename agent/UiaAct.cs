@@ -20,12 +20,6 @@ static partial class Uia
         var w = Wins.Resolve(a["window"]);
         // UIA to this program is blocked by an earlier call that has not returned (modal dialog): dialog buttons natively
         if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np) return np;
-        // The program does not answer UIA at all (a modal dialog from a click of an earlier agent process, which kraft
-        // does not know as pending_call): a dialog button by name natively at once instead of searching until the time
-        // limit (real case 01.12.2026: 13.4 s, search 11.2 s).
-        if (a.Str("action") == "invoke" && a.Str("method") == null && a["target"] is JsonObject pt
-            && pt.All(kv => kv.Key is "name" or "name_contains" or "aid" or "role") && !UiaAnswers(w.H, 1500)
-            && NativeInvoke(w, a, "uia_not_answering") is JsonObject nq) return nq;
         var tHung = Stopwatch.StartNew();
         while (true)
         {
@@ -36,18 +30,25 @@ static partial class Uia
                 // briefly busy (writing a file after a button): wait within timeout_ms instead of failing at once
                 if (!Decide.KeepWaitingHung(tHung.ElapsedMilliseconds, Math.Min(a.Int("timeout_ms", 10000), 120000)))
                 {
-                    if (tHung.ElapsedMilliseconds > 1000) te.Extra = new JsonObject { ["waited_ms"] = tHung.ElapsedMilliseconds };
+                    if (tHung.ElapsedMilliseconds > 1000) te.Extra = new JsonObject { ["waited_hung_ms"] = tHung.ElapsedMilliseconds };
                     throw;
                 }
                 Thread.Sleep(500);
             }
         }
         long hungMs = tHung.ElapsedMilliseconds > 1000 ? tHung.ElapsedMilliseconds : 0;
+        // The program answers messages (Guard) but not UIA at all (a modal dialog from a click of an earlier agent
+        // process, which kraft does not know as pending_call): a dialog button by name natively at once instead of
+        // searching until the time limit (real case 01.12.2026: 13.4 s, search 11.2 s).
+        if (a.Str("action") == "invoke" && a.Str("method") == null && a["target"] is JsonObject pt
+            && pt.All(kv => kv.Key is "name" or "name_contains" or "aid" or "role") && !UiaAnswers(w.H, 1500)
+            && NativeInvoke(w, a, "uia_not_answering") is JsonObject nq) return nq;
         var action = a.Str("action") ?? throw new ToolError("bad_args", "action missing");
         // A modal box of the program is open (the window is disabled): input to the window would go nowhere or fail with
         // an unclear UIA error (real case 30.11.2026: invoke "Exit" after a checkbox had opened a confirmation gave
         // uia_error 0x80040200). Say which window has to be answered first, as menu does.
-        if (Blocking(w) is JsonArray bw0)
+        Extensions.Actions.TryGetValue(action, out var ext0);
+        if ((ext0?.NeedsEnabled ?? true) && Blocking(w) is JsonArray bw0)
             throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",
                 new JsonObject { ["blocking_windows"] = bw0 });
         int verifyMs = Math.Min(a.Int("verify_ms", 2500), 15000);
@@ -394,7 +395,7 @@ static partial class Uia
         bool popupsOnly = v.Effect == "window_opened" && v.Opened.Count > 0 && v.Opened.All(x => x.Cls == "Chrome_WidgetWin_2" && x.Title == "");
         if (dlg0 != null && (v.Effect is "unchanged" or "changed" or "already" || popupsOnly))
         {
-            var nd = WebDialogs(w).Where(d => RidKey(d) is not string k || !dlg0.Contains(k)).ToList();
+            var nd = (WebDialogs(w) ?? new()).Where(d => RidKey(d) is not string k || !dlg0.Contains(k)).ToList();
             var de = Decide.WebDialogEffect(popupsOnly ? "changed" : v.Effect, nd.Count > 0);
             if (de == "dialog_opened")
             {
@@ -682,8 +683,15 @@ static partial class Uia
     /// empty for other windows. Bounded: the search runs in the page's provider.
     static List<IUIAutomationElement> WebDialogs(Win w)
     {
+        if (w.Cls != "Chrome_WidgetWin_1") return new();
+        // bounded: a slow page must not slow down every click (no detection then)
+        var t = Task.Run(() => WebDialogsNow(w));
+        return t.Wait(1500) ? t.Result : null;
+    }
+
+    static List<IUIAutomationElement> WebDialogsNow(Win w)
+    {
         var l = new List<IUIAutomationElement>();
-        if (w.Cls != "Chrome_WidgetWin_1") return l;
         try
         {
             // Chromium gives dialogs the control type Window (alertdialog did not match by AriaRole on Edge 2026-12)
@@ -700,7 +708,7 @@ static partial class Uia
     }
 
     static HashSet<string> WebDialogKeys(Win w) =>
-        w.Cls != "Chrome_WidgetWin_1" ? null : WebDialogs(w).Select(RidKey).Where(k => k != null).ToHashSet();
+        w.Cls != "Chrome_WidgetWin_1" ? null : WebDialogs(w)?.Select(RidKey).Where(k => k != null).ToHashSet();
 
     /// Name, role and buttons (with IDs for act) of a dialog element in web content.
     static JsonObject DescribeDialog(Win w, IUIAutomationElement d)

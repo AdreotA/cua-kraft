@@ -74,3 +74,12 @@ tests/live/window_border.py <kraft-host> '{"process":"powershell.exe"}' '{"proce
 
 Exit code = number of failed checks; reads only. Measured 30.11.2026: test window, MMC and Edge each 0 failed.
 
+
+## Findings of 0.7.0 (`befunde_070.py`, `web_dialog.py`)
+
+`befunde_070.py <kraft-host>` uses the test window above (new: button "Copy" #1803, button "Busy" #1804, rich edit #1805):
+list view rows beyond `max_children` (`rows_total`), native row search without `within`, `clipboard_changed`, waiting for a
+busy window instead of `app_hung`, `set_value` into a rich edit, `blocked` while a modal box is open, `active_tab` on
+`not_found`. `web_dialog.py <kraft-host>` needs `web_dialog.html` open in a Chromium browser that renders in the background
+(`--disable-features=CalculateNativeWinOcclusion`) and checks `dialog_opened` for a switch and a button; every dialog is
+cancelled.

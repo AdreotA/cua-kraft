@@ -10,6 +10,8 @@ class Win
     public Native.RECT R;
     public IntPtr Owner;
     public bool Min, Hung, Fg;
+    /// Process could not be opened (SYSTEM, other account, higher integrity) or is gone: name from the snapshot.
+    public bool Foreign;
     public uint Dpi;
     public bool IsMenu => Cls == "#32768";
 
@@ -50,7 +52,7 @@ static partial class Wins
             var pid = Native.Pid(h);
             list.Add(new Win
             {
-                H = h, Pid = pid, Proc = Native.ProcName(pid), Title = title, Cls = cls, R = r,
+                H = h, Pid = pid, Proc = Native.ProcName(pid, out var opened), Foreign = !opened, Title = title, Cls = cls, R = r,
                 Owner = Native.GetWindow(h, Native.GW_OWNER), Min = Native.IsIconic(h), Hung = Native.IsHungAppWindow(h),
                 Fg = h == fg, Dpi = Native.GetDpiForWindow(h),
             });
@@ -105,25 +107,38 @@ static partial class Wins
     {
         if (Holder != null) Holder[0] = (long)w.H;
         if (!Config.Allowed(w.Proc))
-            throw new ToolError("not_allowed", "Process " + w.Proc + " is not in the allowlist. " + AllowHint(new JsonArray(new JsonObject { ["process"] = w.Proc })),
-                new JsonObject { ["process"] = w.Proc });
+        {
+            var one = HiddenDetail(new List<Win> { w }, null);
+            throw new ToolError("not_allowed", "Process " + w.Proc + " is not in the allowlist. " + AllowHint(one),
+                new JsonObject { ["process"] = w.Proc, ["reason"] = (string)one[0]["reason"] });
+        }
         return w;
     }
 
     /// Non-allowed windows of the named process (process name and count only, never titles).
-    public static JsonArray HiddenMatches(List<Win> all, string proc)
+    public static JsonArray HiddenMatches(List<Win> all, string proc) => HiddenDetail(all, proc);
+
+    /// Hidden (non-allowed, non-menu) windows per process with a reason: name, count, reason, never titles.
+    /// Reason other_account_or_higher_integrity: kraft cannot operate the process even if it is allowed (UIPI).
+    public static JsonArray HiddenDetail(List<Win> all, string proc, int max = 20)
     {
-        var h = all.Where(x => !Config.Allowed(x.Proc) && !x.IsMenu && string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase));
-        return new JsonArray(h.GroupBy(x => x.Proc, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key)
-            .Select(g => (JsonNode)new JsonObject { ["process"] = g.Key, ["windows"] = g.Count() }).ToArray());
+        int own = Native.OwnIntegrity();
+        var ws = all.Where(x => !Config.Allowed(x.Proc) && !x.IsMenu && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase)))
+            .Select(x => new DecideWins.HiddenWin(x.Proc, !x.Foreign, x.Foreign ? -1 : Native.Integrity(x.Pid)));
+        return new JsonArray(DecideWins.GroupHidden(ws, own, max)
+            .Select(g => (JsonNode)new JsonObject { ["process"] = g.Proc, ["windows"] = g.Windows, ["reason"] = g.Reason }).ToArray());
     }
 
     public static string AllowHint(JsonArray hid)
     {
         var names = string.Join(", ", hid.Select(x => "\"" + (string)x["process"] + "\""));
-        return "add " + names + " to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
+        var hint = "add " + names + " to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
                "(only changeable elevated), then restart the agent. The agent runs elevated, so elevated programs " +
                "(installers) can be operated once they are allowed";
+        if (hid.Any(x => (string)x["reason"] == DecideWins.ReasonForeign))
+            hint += ". Note: a process marked other_account_or_higher_integrity runs as another account or at a higher integrity " +
+                    "level than the agent (e.g. SYSTEM); allowing it does not help, kraft cannot operate it (UIPI)";
+        return hint;
     }
 
     public static JsonArray Listing(IEnumerable<Win> ws, int max)

@@ -69,7 +69,16 @@ static partial class Capture
                 rc = Intersect(rc, want);
                 if (Empty(rc)) throw new ToolError("bad_args", "region lies outside the screen");
             }
-            bmp = Screen(rc);
+            // A session that is not Active (disconnected, console display off) may still deliver an old image without an error.
+            int state = Native.SessionConnectState();
+            if (DecideWins.ScreenMayBeStale(state))
+            {
+                res["screen_stale_possible"] = true;
+                res["hint"] = DecideWins.StaleHint(state);
+            }
+            try { bmp = Screen(rc); }
+            catch (ToolError e) when (e.Code == "capture_failed")
+            { throw new ToolError(e.Code, e.Message + StateSuffix(state), e.Extra); }
             used = "screen";
             check = "screen crop";
             res["desktop"] = true;
@@ -99,10 +108,17 @@ static partial class Capture
             if (method == "screen" || (method == "auto" && canScreen))
             {
                 ScreenAvailable();
-                bmp = Screen(frame);
-                used = "screen";
-                check = "screen crop, window unobstructed";
-                if (method == "auto" && Uniform(bmp))
+                try { bmp = Screen(frame); }
+                catch (ToolError e) when (e.Code == "capture_failed")
+                {
+                    // e.g. RDP client minimised / session without a display: the screen cannot be read, the window itself can
+                    var st = StateSuffix(Native.SessionConnectState());
+                    if (method != "auto") throw new ToolError(e.Code, e.Message + st, e.Extra);
+                    res["method_fallback"] = "printwindow";
+                    res["method_fallback_reason"] = e.Message + st;
+                }
+                if (bmp != null) { used = "screen"; check = "screen crop, window unobstructed"; }
+                if (bmp != null && method == "auto" && Uniform(bmp))
                 {
                     // Display off, power saving or a black image: the screen does not show the window. Use PrintWindow.
                     bmp.Dispose(); bmp = null;
@@ -172,7 +188,11 @@ static partial class Capture
         res["format"] = fmt;
         res["bytes"] = data.Length;
         res["ms"] = dl.Ms;
-        if (scale != 1.0) res["hint"] = "Image downscaled: screen point = rect[0..1] + image point / scale (kraft never converts on its own)";
+        if (scale != 1.0)
+        {
+            var dh = "Image downscaled: screen point = rect[0..1] + image point / scale (kraft never converts on its own)";
+            res["hint"] = res["hint"] is JsonNode oh ? (string)oh + ". " + dh : dh;
+        }
         res["_image"] = new JsonObject { ["mimeType"] = "image/" + fmt, ["data"] = Convert.ToBase64String(data) };
         return res;
     }
@@ -254,6 +274,8 @@ static partial class Capture
         if (fg != IntPtr.Zero && Native.ProcName(Native.Pid(fg)).Equals("LockApp.exe", StringComparison.OrdinalIgnoreCase))
             throw new ToolError("screen_unavailable", "Screen is locked");
     }
+
+    static string StateSuffix(int state) => state < 0 ? "" : " (session state: " + DecideWins.ConnectStateName(state) + ")";
 
     static Bitmap Screen(Native.RECT r)
     {

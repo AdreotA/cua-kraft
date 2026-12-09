@@ -19,6 +19,10 @@
 #   Buttons "Start" #1800 (timer 2.5 s, then enables) and "Delayed OK" #1801 (disabled at start; click -> "delayed ok", disables again)
 #   Button "Late window" #1802: second process with -Late, shows "Late child window" after 4 s
 #   Menu "Extras": "Slow dialog..." (modal box "Slow dialog" after 1.5 s)
+# Added for the findings of 30.11. to 04.12.2026:
+#   Button "Copy" #1803: writes "kraft clipboard test" to the clipboard, nothing else changes in the window
+#   Button "Busy" #1804: 3 s after the click the window does not answer for 6 s (Sleep on the UI thread), then "busy done"
+#   Rich edit #1805 (RICHEDIT50W, multi-line): EN_CHANGE -> "rich changed"
 # Nothing is written to disk; closing the window ends the process.
 param([switch]$Child, [switch]$Late)
 $src = @'
@@ -62,6 +66,25 @@ public static class KraftTestWindow
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, ref TCITEM l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern bool EnableWindow(IntPtr h, bool e);
+    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint f, IntPtr d);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint f, UIntPtr n);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string n);
+    static void CopyText(IntPtr h, string t)
+    {
+        if (!OpenClipboard(h)) return;
+        EmptyClipboard();
+        var g = GlobalAlloc(0x2 /* GMEM_MOVEABLE */, (UIntPtr)((t.Length + 1) * 2));
+        var p = GlobalLock(g);
+        Marshal.Copy((t + "\0").ToCharArray(), 0, p, t.Length + 1);
+        GlobalUnlock(g);
+        SetClipboardData(13 /* CF_UNICODETEXT */, g);
+        CloseClipboard();
+    }
     [DllImport("user32.dll")] static extern IntPtr SetTimer(IntPtr h, IntPtr id, uint ms, IntPtr proc);
     [DllImport("user32.dll")] static extern bool KillTimer(IntPtr h, IntPtr id);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
@@ -225,10 +248,14 @@ public static class KraftTestWindow
             }
             else if (id == 1800 && code == 0 /* BN_CLICKED */) { EnableWindow(btnDelayed, false); SetTimer(h, (IntPtr)2, 2500, IntPtr.Zero); }
             else if (id == 1801 && code == 0) { React("delayed ok"); EnableWindow(btnDelayed, false); }
+            else if (id == 1803 && code == 0) CopyText(h, "kraft clipboard test");
+            else if (id == 1804 && code == 0) SetTimer(h, (IntPtr)3, 3000, IntPtr.Zero);
+            else if (id == 1805 && code == 0x0300 /* EN_CHANGE */) React("rich changed");
             else if (id == 1802 && code == 0)
                 Process.Start(Process.GetCurrentProcess().MainModule.FileName, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + "\" -Late");
             return IntPtr.Zero;
         }
+        if (m == 0x0113 /* WM_TIMER */ && (int)w == 3) { KillTimer(h, (IntPtr)3); System.Threading.Thread.Sleep(6000); React("busy done"); return IntPtr.Zero; }
         if (m == 0x0113 /* WM_TIMER */ && (int)w == 2) { KillTimer(h, (IntPtr)2); EnableWindow(btnDelayed, true); return IntPtr.Zero; }
         if (m == 0x004E /* WM_NOTIFY */) return Notify(h, w, l);
         if (m == 0x0002 /* WM_DESTROY */) { PostQuitMessage(0); return IntPtr.Zero; }
@@ -309,6 +336,11 @@ public static class KraftTestWindow
             Ctl("Button", "Start", WS_TABSTOP, 880, 330, 110, 26, 1800);
             btnDelayed = Ctl("Button", "Delayed OK", WS_TABSTOP | 0x08000000 /* WS_DISABLED */, 880, 364, 110, 26, 1801);
             Ctl("Button", "Late window", WS_TABSTOP, 880, 398, 110, 26, 1802);
+            Ctl("Button", "Copy", WS_TABSTOP, 880, 432, 110, 26, 1803);
+            Ctl("Button", "Busy", WS_TABSTOP, 880, 466, 110, 26, 1804);
+            LoadLibraryW("Msftedit.dll");
+            var re = Ctl("RICHEDIT50W", "", WS_BORDER | WS_TABSTOP | 0x4 /* ES_MULTILINE */ | 0x40 /* ES_AUTOVSCROLL */, 880, 500, 110, 50, 1805);
+            SendMessageW(re, 0x0445 /* EM_SETEVENTMASK */, IntPtr.Zero, (IntPtr)1 /* ENM_CHANGE */);
         }
         else Ctl("Static", "Configurator child process", 0, 10, 10, 300, 18, 100);
         MSG msg;

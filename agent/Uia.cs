@@ -312,7 +312,7 @@ static partial class Uia
         foreach (var n in nodes) n.Id = NewRef(n.E, (long)w.H);
         var sb = new StringBuilder();
         bool rects = a.Bool("rects", false);
-        int nativeRows = 0;
+        int nativeRows = 0, rowsTotal = -1;
         void emit(int i)
         {
             var line = Line(nodes[i], rects);
@@ -336,7 +336,27 @@ static partial class Uia
             }
             sb.Append(line).Append('\n');
             foreach (var k in nodes[i].Kids) emit(k);
-            if (Role(n.E) == "List" && !n.Kids.Any(k => Role(nodes[k].E) == "ListItem"))
+            int uiaRows = Role(n.E) == "List" ? n.Kids.Count(k => Role(nodes[k].E) == "ListItem") : 0;
+            if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Native.Class(lh) == "SysListView32"
+                && Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows)
+            {
+                // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
+                // (real case 04.12.2026: 38 of 113 rows, the rows wanted were missing without any notice)
+                int lim = Math.Max(maxKids, 500);
+                var rows = Native.ListViewRows(lh, offset, lim, out int total);
+                var ind = new string(' ', (n.Depth + 1) * 2);
+                if (total > 0)
+                {
+                    rowsTotal = Math.Max(rowsTotal, total);
+                    sb.Append(ind).Append("[UIA shows ").Append(uiaRows).Append(" of ").Append(total).Append(" rows; all rows read natively")
+                      .Append(offset > 0 ? " from offset " + offset : "").Append(", target via {role:ListItem,name}]\n");
+                    for (int r = 0; r < rows.Count; r++)
+                        sb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
+                    if (total > offset + rows.Count) sb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
+                    nativeRows += rows.Count;
+                }
+            }
+            if (Role(n.E) == "List" && uiaRows == 0)
             {
                 var h = NativeHwnd(n.E);
                 if (h != IntPtr.Zero && Native.Class(h) == "SysListView32")
@@ -347,6 +367,7 @@ static partial class Uia
                     if (total > 0)
                     {
                         var ind = new string(' ', (n.Depth + 1) * 2);
+                        rowsTotal = Math.Max(rowsTotal, total);
                         sb.Append(ind).Append("[read natively: UIA exposes no rows, ").Append(total).Append(" rows; target via {role:ListItem,name}]\n");
                         for (int r = 0; r < rows.Count; r++)
                             sb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
@@ -363,6 +384,7 @@ static partial class Uia
             ["tree"] = sb.ToString(),
         };
         if (nativeRows > 0) res["native_rows"] = nativeRows;
+        if (rowsTotal >= 0) res["rows_total"] = rowsTotal;
         if (trunc != null || nodes.Any(n => n.More))
             res["hint"] = "Read was truncated. Target a subtree: read {within:\"<id>\"}; page through long lists with offset; " +
                              "limits: max_elements, max_children, max_depth, timeout_ms" +
@@ -449,6 +471,20 @@ static partial class Uia
         IUIAutomationElement root = s["within"] != null ? Scope(w, s["within"], dl) : Root(w);
         bool rowTarget = s.Str("role") is string rr && RowRoles.Contains(rr);
         if (s["within"] != null && NativeListRows(root, s, dl, need) is { } rowsFound) return rowsFound;
+        if (s["within"] == null && string.Equals(s.Str("role"), "ListItem", StringComparison.OrdinalIgnoreCase))
+        {
+            // Row of a Win32 list view without within: the row texts natively first. The UIA walk through a list with
+            // 113 rows ran out of time with 0 matches although the row existed (real case 04.12.2026).
+            var hits = new List<(IUIAutomationElement e, int depth)>();
+            foreach (var lv in Native.ChildrenOfClass(w.H, "SysListView32").Where(Native.IsWindowVisible).Take(8))
+            {
+                IUIAutomationElement le;
+                try { le = auto.ElementFromHandleBuildCache(lv, cr); } catch { continue; }
+                if (NativeListRows(le, s, dl, need) is { } r) hits.AddRange(r);
+                if (hits.Count >= need) break;
+            }
+            if (hits.Count > 0) return hits;
+        }
         var found = new List<(IUIAutomationElement, int)>();
         var seen = new HashSet<string>();
         Func<IUIAutomationElement, bool> stop = e =>
@@ -561,8 +597,29 @@ static partial class Uia
             }
             catch { }
         }
+        // Win32 tab pages: the field may be on another tab (real case 26.11.2026: after a tab change a field of the
+        // previous tab was searched four times)
+        if (ActiveTabs(w) is JsonArray at) extra["active_tab"] = at;
         throw new ToolError("not_found", (sel is JsonObject s2 && s2["within"] != null ? "Element not found in the within scope" : "Element not found") +
             (trunc != null ? " (search truncated: " + trunc + ")" : ""), extra);
+    }
+
+    /// Names of the selected tabs of the visible Win32 tab controls of a window (null: none). Only tabs of pages that are
+    /// shown; one UIA call per tab control.
+    static JsonArray ActiveTabs(Win w)
+    {
+        try
+        {
+            var l = new JsonArray();
+            foreach (var t in Native.Descendants(w.H).Where(h => Native.Class(h) == "SysTabControl32" && Native.IsWindowVisible(h)).Take(4))
+            {
+                var te = auto.ElementFromHandleBuildCache(t, cr);
+                var sel = te.FindFirstBuildCache(TreeScope.TreeScope_Children, auto.CreatePropertyCondition(P_Selected, true), cr);
+                if (sel != null) l.Add((JsonNode)S(sel, P_Name));
+            }
+            return l.Count > 0 ? l : null;
+        }
+        catch { return null; }
     }
 
     // ------------------------------------------------------------ within: scope of a search
@@ -815,7 +872,7 @@ static partial class Uia
         var w = Wins.Resolve(a["window"]);
         Guard(w);
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 5000), 20000));
-        var sel = a["target"] ?? throw TargetMissing(a);
+        var sel = a["target"] ?? a["query"] ?? throw TargetMissing(a);   // "query": a common guess for the selector
         int max = a.Int("max", 20);
         bool rects = a.Bool("rects", false);
         var found = Search(w, sel, dl, max, out var trunc);

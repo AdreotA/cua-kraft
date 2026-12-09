@@ -532,16 +532,75 @@ static partial class Native
 
     /// No cache: pids get reused, and the allowlist is keyed on the name.
     /// (Process.GetProcessById(...).ProcessName queries all processes every time, ~0.1 s per window.)
-    public static string ProcName(int pid)
+    /// If the process cannot be opened (SYSTEM, other account, higher integrity) the name comes from the process snapshot;
+    /// a pid that is gone gives "?(exited)".
+    public static string ProcName(int pid) => ProcName(pid, out _);
+
+    /// opened = false: OpenProcess failed (the process is foreign to the agent or already gone).
+    public static string ProcName(int pid, out bool opened)
     {
+        opened = false;
         var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
-        if (h == IntPtr.Zero) return "?";
+        if (h != IntPtr.Zero)
+        {
+            try
+            {
+                var sb = new StringBuilder(1024);
+                int n = sb.Capacity;
+                if (QueryFullProcessImageName(h, 0, sb, ref n)) { opened = true; return Path.GetFileName(sb.ToString()); }
+            }
+            finally { CloseHandle(h); }
+        }
+        return DecideWins.FallbackName(SnapshotName(pid));
+    }
+
+    // Snapshot only built when OpenProcess failed; reused for a short time so one Wins.All() pass costs one snapshot.
+    static Dictionary<int, string> snapNames;
+    static long snapTick;
+    static readonly object snapLock = new();
+
+    static Dictionary<int, string> TakeSnapshot()
+    {
+        var d = new Dictionary<int, string>();
+        var s = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
+        if (s == IntPtr.Zero || s == (IntPtr)(-1)) return d;
         try
         {
-            var sb = new StringBuilder(1024);
-            int n = sb.Capacity;
-            return QueryFullProcessImageName(h, 0, sb, ref n) ? Path.GetFileName(sb.ToString()) : "?";
+            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            for (bool ok = Process32FirstW(s, ref e); ok; ok = Process32NextW(s, ref e)) d[(int)e.th32ProcessID] = e.szExeFile;
         }
-        finally { CloseHandle(h); }
+        finally { CloseHandle(s); }
+        return d;
+    }
+
+    /// Executable name from the snapshot (works without opening the process); null = pid not running.
+    /// A cached snapshot (younger than 500 ms) that does not know the pid is refreshed once.
+    static string SnapshotName(int pid)
+    {
+        lock (snapLock)
+        {
+            long now = Environment.TickCount64;
+            bool fresh = snapNames != null && now - snapTick < 500;
+            if (!fresh) { snapNames = TakeSnapshot(); snapTick = now; }
+            if (snapNames.TryGetValue(pid, out var n)) return n;
+            if (!fresh) return null;   // just taken: the pid is gone
+            snapNames = TakeSnapshot(); snapTick = now;
+            return snapNames.TryGetValue(pid, out n) ? n : null;
+        }
+    }
+
+    static int ownIntegrity = int.MinValue;
+    public static int OwnIntegrity() => ownIntegrity != int.MinValue ? ownIntegrity : (ownIntegrity = Integrity(Environment.ProcessId));
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int cls, out IntPtr buf, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
+
+    /// WTS_CONNECTSTATE_CLASS of the agent's own session (0 = Active, 4 = Disconnected, ...); -1 = not readable.
+    public static int SessionConnectState()
+    {
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, -1 /* WTS_CURRENT_SESSION */, 8 /* WTSConnectState */, out var buf, out var n) || buf == IntPtr.Zero) return -1;
+        try { return n >= 4 ? Marshal.ReadInt32(buf) : -1; }
+        finally { WTSFreeMemory(buf); }
     }
 }

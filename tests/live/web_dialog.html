@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- Test page for kraft: a switch and a button that ask first (role alertdialog/dialog), as in Electron apps. -->
+<html lang="en"><head><meta charset="utf-8"><title>kraft web dialog test</title>
+<style>body{font:16px sans-serif;margin:2em} [role=alertdialog],[role=dialog]{border:2px solid #333;padding:1em;margin-top:1em;width:24em}</style></head>
+<body>
+<h1>Web dialog test</h1>
+<label><input type="checkbox" role="switch" id="sw" aria-label="Local environment"> Local environment</label>
+<p><button id="del">Delete item</button></p>
+<p id="state">state: off</p>
+<div id="dlg"></div>
+<script>
+const sw = document.getElementById('sw'), dlg = document.getElementById('dlg'), st = document.getElementById('state');
+function ask(role, title, ok, done) {
+  dlg.innerHTML = '<div role="' + role + '" aria-label="' + title + '"><p>' + title + '</p><button id="c">Cancel</button> <button id="o">' + ok + '</button></div>';
+  document.getElementById('c').onclick = () => { dlg.innerHTML = ''; st.textContent = 'state: cancelled'; };
+  document.getElementById('o').onclick = () => { dlg.innerHTML = ''; done(); };
+}
+sw.addEventListener('click', e => { e.preventDefault(); ask('alertdialog', 'Turn on local environment?', 'Restart and turn on', () => { sw.checked = true; st.textContent = 'state: on'; }); });
+document.getElementById('del').onclick = () => ask('dialog', 'Delete this item?', 'Delete', () => { st.textContent = 'state: deleted'; });
+</script></body></html>

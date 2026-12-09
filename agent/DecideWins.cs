@@ -1,0 +1,45 @@
+namespace Kraft;
+
+/// Platform-free decisions for window/process listing and capture hints (unit-tested in tests/Kraft.Tests).
+static class DecideWins
+{
+    public const string ReasonNotAllowed = "not_in_allowlist";
+    public const string ReasonForeign = "other_account_or_higher_integrity";
+    public const string NameExited = "?(exited)";
+
+    public record HiddenWin(string Proc, bool Opened, int Integrity);
+    public record HiddenGroup(string Proc, int Windows, string Reason);
+
+    /// A process kraft cannot open, or that runs at a higher integrity level than the agent, cannot be operated
+    /// (UIPI blocks messages and UIA to it), whether or not it is allowed.
+    public static bool IsForeign(bool opened, int procIntegrity, int ownIntegrity) =>
+        !opened || (procIntegrity >= 0 && ownIntegrity >= 0 && procIntegrity > ownIntegrity);
+
+    public static string HiddenReason(bool opened, int procIntegrity, int ownIntegrity) =>
+        IsForeign(opened, procIntegrity, ownIntegrity) ? ReasonForeign : ReasonNotAllowed;
+
+    /// Name from the process snapshot; null there = the process is gone.
+    public static string FallbackName(string snapshotName) => string.IsNullOrEmpty(snapshotName) ? NameExited : snapshotName;
+
+    /// Hidden windows per process (name and count, never titles). The foreign reason wins if any window of the process is foreign.
+    public static List<HiddenGroup> GroupHidden(IEnumerable<HiddenWin> ws, int ownIntegrity, int max)
+    {
+        return ws.GroupBy(w => w.Proc, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new HiddenGroup(g.Key, g.Count(),
+                g.Any(w => IsForeign(w.Opened, w.Integrity, ownIntegrity)) ? ReasonForeign : ReasonNotAllowed))
+            .Take(max).ToList();
+    }
+
+    /// WTS_CONNECTSTATE_CLASS
+    public static string ConnectStateName(int s) => s switch
+    {
+        0 => "Active", 1 => "Connected", 2 => "ConnectQuery", 3 => "Shadow", 4 => "Disconnected", 5 => "Idle",
+        6 => "Listen", 7 => "Reset", 8 => "Down", 9 => "Init", _ => s < 0 ? "Unknown" : "State" + s,
+    };
+
+    /// State -1 = could not be queried: no claim either way.
+    public static bool ScreenMayBeStale(int state) => state > 0;
+
+    public static string StaleHint(int state) =>
+        "session " + ConnectStateName(state) + ": the desktop image may be old; use method printwindow on a window";
+}

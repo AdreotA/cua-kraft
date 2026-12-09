@@ -116,6 +116,7 @@ sealed class Upstream : IDisposable
         Ensure();
         var a = args?.DeepClone() as JsonObject ?? new JsonObject();
         foreach (var k in a.Select(kv => kv.Key).Where(k => k.StartsWith('_')).ToList()) a.Remove(k);   // sanitize_reserved_args
+        a.Remove("secret");   // kraft's own marker (client --secret-stdin, used for masking in kraft's log): the driver rejects it as unknown
         var resp = OneShot(new JsonObject { ["method"] = "call", ["name"] = name, ["args"] = a, ["session_id"] = sid },
                            timeoutMs > 0 ? timeoutMs : Config.UpstreamTimeoutMs);
         JsonObject result;

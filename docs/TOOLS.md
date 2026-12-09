@@ -1,0 +1,35 @@
+# Tools and application notes
+
+## MCP tools
+
+| Tool | Purpose |
+|---|---|
+| `windows` | Visible top-level windows of allowed programs (with popup menus, `hung`, DPI). With `process` it also says whether that process has windows outside the allowlist (`hidden_matches`). |
+| `read` | Bounded tree read (elements, children per node, depth, time) with short IDs like `e12`. Win32 combo boxes show their entries natively and complete (`items=`). `native:true` lists the Win32 child windows without UIA (for windows whose UIA hangs); while an earlier `invoke` is still inside the program (its click opened a modal dialog), `read` gives this view by itself (`pending_call`). |
+| `find` | Find elements by selector `{name, name_contains, aid, role, class, index, within}`; `rects:true` adds rectangles, input fields get `label` when the caption left of them differs from the UIA name. |
+| `act` | `invoke`, `toggle`, `set_toggle`, `expand`, `collapse`, `select`, `set_value`, `type`, `focus`, `scroll_into_view`, `nudge`; reports `effect` (`changed`, `window_opened`, `window_closed`, `unchanged`, `already`, `value_set`, `unverifiable`, `clipboard_changed` when only the clipboard changed, `dialog_opened` with `dialog.buttons` when a dialog appeared inside web content), for `set_value`/`type` also `reacted` (did anything outside the field react, e.g. a button got enabled; in Win32 dialogs no reaction means `effect: value_set`) and `foreground_changed` if a program activated itself. `set_value` on a Win32 drop-down list chooses the entry like the keyboard (`CB_SETCURSEL` + `CBN_SELCHANGE`, exact text only), on an editable combo box text equal to an entry chooses it (`in_list`), on a date/time picker it sets the date/time and the program is notified; `select` on a list view row works like an arrow key and returns `list.selected`, on a tab it notifies the dialog, with `within` on a list box it searches all rows natively. A disabled target is retried until `timeout_ms` (max 120000); `invoke` that starts a program waits for its window (`late_window_ms`); `hidden_opened` names processes outside the allowlist whose windows appeared. Win32 and WinForms push buttons are clicked with `WM_COMMAND(BN_CLICKED)` to the parent, which returns at once even if the click opens a modal dialog; if a click stays inside the program anyway (`pending_call`), or UIA to a dialog times out, `invoke` on a dialog push button by `name`/`aid` (control ID) is done without UIA (`native: true`). `within` must be unique (`ambiguous_within`); `not_found` inside `within` names the scope and the list's selection, and `active_tab` when the window has Win32 tabs. A window disabled by a message box or dialog of the program gives `blocked` with `blocking_windows`; a program that does not respond is waited for up to `timeout_ms` (`waited_hung_ms`) before `app_hung`. |
+| `menu` | Whole menu path in one call, menu bar or context menu. Only a menu name lists its entries (`menu_opened`); a command that starts another program reports its window (`window_opened`) or `process_started`; an open message box gives `blocked` with `blocking_windows`. Win32 menu bars open natively by their mnemonic (like Alt+letter); a path ending at a submenu lists its entries; context menus fall back to a right click on the element in the background. |
+| `wait` | Wait on the machine until a window or element appears or disappears. |
+| `close`, `launch`, `kill` | Close windows (a Yes/No box without Cancel gives `close_refused` with its `buttons`); start programs listed in the config (in the program's own folder); kill only processes it started. |
+| `screenshot` | Window or desktop image, fully rendered and DPI-correct (screen copy or `PrintWindow`). |
+
+## Passthrough to Cua Driver
+
+Any other tool name is forwarded unchanged to Cua Driver if it runs in the same session (`passthrough`). A deny list
+blocks risky forwarded tools by default (process start/kill, clipboard, driver config, installers). Forwarded tools are
+**not** limited by the kraft allowlist and their images do not pass kraft's image filters; set `"passthrough": false`
+or deny the tools in `config.json` if that matters for you (see [`CUSTOMIZING.md`](../CUSTOMIZING.md)).
+
+## Notes on applications
+
+- **Web content in Edge/Chrome** (`Chrome_WidgetWin_1`): Chromium builds the UIA tree of a page only after the first
+  UI Automation access and fills it asynchronously. kraft wakes the renderer, waits once per page window (at most 3 s)
+  and searches the page before the browser UI. Web fields: `set_value` (background). `type` and `focus` are not
+  possible in the background there: every focus change activates the browser window (`foreground_changed`).
+- **Win32 dialogs**: `set_value` on edit fields and editable combo boxes sends all but the last character via
+  `WM_SETTEXT` and the last one as `WM_CHAR`, so dialogs react like to typing (e.g. "Map Network Drive" enables
+  "Finish"). `notify:false` restores plain `WM_SETTEXT`. `type` sends every character as `WM_CHAR` to the one field
+  (autocomplete may interfere; the result is verified).
+- **Installers**: the agent runs elevated, so elevated setup wizards work once their process is allowed, e.g. with
+  [`examples/config.d/60-installer.json`](../examples/config.d/60-installer.json).
+- Live tests for these cases: [`tests/live/README.md`](../tests/live/README.md).

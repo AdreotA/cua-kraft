@@ -140,17 +140,89 @@ static partial class Native
         return null;
     }
 
-    /// Passthrough: is it really cua-driver.exe at high integrity level answering on the cua-driver pipe?
-    /// (Otherwise a non-elevated program that takes the pipe before the daemon would receive the elevated agent's calls.)
+    /// Account (SID) a process runs under, null on error
+    public static string ProcessUser(int pid)
+    {
+        var p = OpenProcess(0x1000, false, pid);
+        if (p == IntPtr.Zero) return null;
+        try
+        {
+            if (!OpenProcessToken(p, 0x0008, out var tok)) return null;
+            try
+            {
+                GetTokenInformation(tok, 1 /* TokenUser */, IntPtr.Zero, 0, out int len);
+                if (len <= 0) return null;
+                var buf = Marshal.AllocHGlobal(len);
+                try
+                {
+                    if (!GetTokenInformation(tok, 1, buf, len, out _)) return null;
+                    return new System.Security.Principal.SecurityIdentifier(Marshal.ReadIntPtr(buf)).Value;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            finally { CloseHandle(tok); }
+        }
+        finally { CloseHandle(p); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WINTRUST_FILE_INFO { public int cbStruct; public string pcwszFilePath; public IntPtr hFile, pgKnownSubject; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WINTRUST_DATA
+    {
+        public int cbStruct; public IntPtr pPolicyCallbackData, pSIPClientData;
+        public uint dwUIChoice, fdwRevocationChecks, dwUnionChoice; public IntPtr pFile;
+        public uint dwStateAction; public IntPtr hWVTStateData, pwszURLReference;
+        public uint dwProvFlags, dwUIContext; public IntPtr pSignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", CharSet = CharSet.Unicode)] static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref WINTRUST_DATA data);
+    static readonly Dictionary<string, Decide.Signature> sigCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// Authenticode signature of a file (WinVerifyTrust, no revocation check over the network, cached per file version)
+    public static Decide.Signature FileSignature(string path)
+    {
+        string key;
+        try { var fi = new FileInfo(path); key = path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; }
+        catch (Exception) { return Decide.Signature.Unknown; }
+        lock (sigCache) if (sigCache.TryGetValue(key, out var c)) return c;
+        var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");   // WINTRUST_ACTION_GENERIC_VERIFY_V2
+        var fileInfo = new WINTRUST_FILE_INFO { cbStruct = Marshal.SizeOf<WINTRUST_FILE_INFO>(), pcwszFilePath = path };
+        var pf = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
+        try
+        {
+            Marshal.StructureToPtr(fileInfo, pf, false);
+            var d = new WINTRUST_DATA
+            {
+                cbStruct = Marshal.SizeOf<WINTRUST_DATA>(), dwUIChoice = 2 /* WTD_UI_NONE */, fdwRevocationChecks = 0,
+                dwUnionChoice = 1 /* WTD_CHOICE_FILE */, pFile = pf, dwStateAction = 0,
+                dwProvFlags = 0x10 | 0x1000 /* WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL */,
+            };
+            int r = WinVerifyTrust(new IntPtr(-1) /* INVALID_HANDLE_VALUE: no UI */, ref action, ref d);
+            var sig = r == 0 ? Decide.Signature.Valid
+                : (uint)r == 0x800B0100 /* TRUST_E_NOSIGNATURE */ ? Decide.Signature.Unsigned : Decide.Signature.Invalid;
+            lock (sigCache) sigCache[key] = sig;
+            return sig;
+        }
+        finally { Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pf); Marshal.FreeHGlobal(pf); }
+    }
+
+    /// Passthrough: is the pipe served by the expected cua-driver.exe (full path, config.json upstream_path), elevated,
+    /// under the agent's own account, with a valid signature? (Otherwise another program that takes the pipe before
+    /// the daemon, or a renamed copy elsewhere, would receive the elevated agent's calls including secrets.)
     public static string CheckUpstreamServer(IntPtr pipe)
     {
         if (!GetNamedPipeServerProcessId(pipe, out var pid)) return "Server pid of the cua-driver pipe unknown";
         var path = ProcPath((int)pid);
-        if (path == null || !Path.GetFileName(path).Equals("cua-driver.exe", StringComparison.OrdinalIgnoreCase))
-            return "Pipe server is not cua-driver.exe (pid " + pid + ", " + (path ?? "?") + ")";
-        int il = Integrity((int)pid);
-        if (il < 0x3000) return "cua-driver is not running elevated (integrity 0x" + il.ToString("X") + ")";
-        return null;
+        string expected;
+        try { expected = Path.GetFullPath(Config.UpstreamPathOrDefault); } catch (Exception) { expected = null; }
+        bool samePath = path != null && expected != null && string.Equals(path, expected, StringComparison.OrdinalIgnoreCase);
+        string me;
+        using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) me = id.User?.Value;
+        var bad = Decide.UpstreamServer(path, expected, ProcessUser((int)pid), me, Integrity((int)pid),
+            samePath ? FileSignature(path) : Decide.Signature.Unknown, Config.UpstreamAllowUnsigned);
+        return bad == null ? null : bad + " (pid " + pid + ")";
     }
 
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int val, int size);

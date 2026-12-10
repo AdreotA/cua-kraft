@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.1 (2026-12-10)
+
+Security fixes. 0.7.0 was never released as a package; this release contains its changes as well.
+
+### Fixed
+- Agent log: a secret handed over with `kraft-call.py --secret-stdin <field>` under a field name other than the six
+  known ones (e.g. `pin`, `token`) was written to `logs/agent.log` in plain text. Now every string in arguments marked
+  `"secret": true` is masked whatever its field name (except `tool`/`action`), and the value itself is replaced
+  wherever else it appears in the log line, including exception texts. `kraft-call.py` matches the known field names
+  case-insensitively and masks the stdin value wherever it appears in the logged arguments.
+- Passthrough: the process serving the `cua-driver` pipe was recognised by its file name only. Now its full path must
+  be the expected installation (`upstream_path`, default `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`),
+  it must run elevated under the agent's own account, and the file must carry a valid signature
+  (`upstream_allow_unsigned` accepts unsigned builds; an invalid signature is never accepted).
+- `kill`: the agent kept only the pid of a process started by `launch`. If the start time could not be read at launch,
+  `kill` ended whatever process had that pid by then. Now the process handle from `launch` stays open until `kill` (so
+  Windows cannot reuse the pid) and the kill goes through that handle; without handle and start time it is refused.
+- Installer: failed `icacls` calls were ignored (`install.ps1`, `install-local.ps1`, `deploy.sh`), so an installation
+  could continue with an unsecured program folder. Every call is checked now; the installation stops with the reason.
+
+### Changed
+- The agent task starts `bin\kraft-start.exe` (native starter, NativeAOT) instead of `wscript.exe start-agent.vbs`
+  (VBScript is being removed from Windows). It strips the same runtime variables. Building it needs the C++ build
+  tools on the build machine. `install.ps1` no longer takes `-Starter`/`-StarterSha256`.
+- The build writes `cua-kraft.zip.sha256` itself; `build-remote.sh` checks it against the downloaded zip.
+
 ## 0.7.0 (2026-12-09)
 
 Fixes for findings from real use (30.11. to 09.12.2026).

@@ -22,7 +22,9 @@ static class Server
     static readonly List<Thread> abandoned = new();
     static readonly Dictionary<long, DateTime> poisoned = new();
     // pid -> start time: a pid alone may be reused by another process after the started one ended
-    static readonly Dictionary<int, DateTime> launched = new();
+    // processes started by launch, with their Process object: its open handle keeps Windows from giving the pid to
+    // another process until kill (or the next launch, once the process has ended) closes it
+    static readonly Dictionary<int, (Process P, DateTime Started)> launched = new();
     static long lastActivity = Environment.TickCount64;
     static int active;
 
@@ -197,6 +199,7 @@ static class Server
         string err = null, code = null;
         JsonObject extra = null;
         int budget = Tools.Budget(name, args);
+        var secrets = Log.SecretValues(args);   // exception texts may quote an argument: scrub every log line of this call
         var holder = new long[1];
         if (!toolGate.Wait(Math.Min(budget, 2000)))
         { code = "busy"; err = "another call is still running"; }
@@ -230,9 +233,9 @@ static class Server
                 else if (ex is System.Runtime.InteropServices.COMException ce)
                 {
                     // UIA errors with their meaning (element_gone, uia_timeout) instead of a bare "error"
-                    var te2 = Uia.FromCom(ce, name); code = te2.Code; err = te2.Message; Log.Write("exception in " + name + ": " + ex);
+                    var te2 = Uia.FromCom(ce, name); code = te2.Code; err = te2.Message; Log.Write(Log.Scrub("exception in " + name + ": " + ex, secrets));
                 }
-                else if (ex != null) { code = "error"; err = ex.GetType().Name + ": " + ex.Message; Log.Write("exception in " + name + ": " + ex); }
+                else if (ex != null) { code = "error"; err = ex.GetType().Name + ": " + ex.Message; Log.Write(Log.Scrub("exception in " + name + ": " + ex, secrets)); }
             }
             // Deliberate trade-off: after a timeout the gate is released although the abandoned worker may still run.
             // Holding it would block every later call behind one hung program; instead its window is poisoned for 60 s
@@ -243,7 +246,7 @@ static class Server
         if (res?["_image"] is JsonObject im) { res.Remove("_image"); img = im; }
         var outObj = res ?? new JsonObject { ["code"] = code, ["error"] = err };
         if (res == null && extra != null) foreach (var kv in extra.ToList()) { extra.Remove(kv.Key); outObj[kv.Key] = kv.Value; }
-        Log.Write($"{name} {Log.Redact(args)} -> {(res != null ? "ok " + ((string)res["effect"] ?? (img != null ? (string)res["method"] + " " + res["width"] + "x" + res["height"] + " " + res["bytes"] + "B" : "")) : code)} {sw.ElapsedMilliseconds}ms");
+        Log.Write(Log.Scrub($"{name} {Log.Redact(args)} -> {(res != null ? "ok " + ((string)res["effect"] ?? (img != null ? (string)res["method"] + " " + res["width"] + "x" + res["height"] + " " + res["bytes"] + "B" : "")) : code)} {sw.ElapsedMilliseconds}ms", secrets));
         var content = new JsonArray();
         if (img != null) content.Add(new JsonObject { ["type"] = "image", ["mimeType"] = img["mimeType"]?.DeepClone(), ["data"] = img["data"]?.DeepClone() });
         content.Add(new JsonObject { ["type"] = "text", ["text"] = outObj.ToJsonString(JsonOpt) });
@@ -298,10 +301,16 @@ static class Server
             Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('\\', '/')), Environment.SystemDirectory);
         var psi = new ProcessStartInfo(cmd[0]) { UseShellExecute = false, WorkingDirectory = wd };
         foreach (var x in cmd.Skip(1)) psi.ArgumentList.Add(x);
-        var p = Process.Start(psi);
+        var p = Process.Start(psi) ?? throw new ToolError("error", "launch target '" + key + "' did not start");
         DateTime started;
         try { started = p.StartTime; } catch (Exception) { started = DateTime.MinValue; }
-        lock (launched) launched[p.Id] = started;
+        lock (launched)
+        {
+            // ended processes from earlier launches: release their handles (their pids may then be reused)
+            foreach (var old in launched.Where(kv => Exited(kv.Value.P)).Select(kv => kv.Key).ToList())
+            { launched[old].P.Dispose(); launched.Remove(old); }
+            launched[p.Id] = (p, started);
+        }
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
         while (!dl.Over)
         {
@@ -325,32 +334,36 @@ static class Server
             : "process is running, but no new window seen", ["ms"] = dl.Ms };
     }
 
+    static bool Exited(Process p)
+    {
+        try { return p.HasExited; } catch (InvalidOperationException) { return true; }
+    }
+
     public static JsonObject Kill(JsonObject a)
     {
         int pid = a.Int("pid", 0);
-        DateTime started;
+        (Process P, DateTime Started) e;
         lock (launched)
-            if (!launched.TryGetValue(pid, out started)) throw new ToolError("not_allowed", "only processes started by cua-kraft (launch) may be killed");
-        try
         {
-            using var p = Process.GetProcessById(pid);
-            DateTime now;
-            try { now = p.StartTime; } catch (Exception) { now = DateTime.MinValue; }
-            // start time unreadable at launch: the handle from launch is still open, so the pid cannot have been reused
-            if (started != DateTime.MinValue && now != started)
-            {
-                // the started process has ended and the pid now belongs to another one: never kill that
-                lock (launched) launched.Remove(pid);
-                return new JsonObject { ["pid"] = pid, ["killed"] = false, ["reason"] = "the started process has already exited (pid now used by another process)" };
-            }
-            p.Kill(); p.WaitForExit(5000);
+            if (!launched.TryGetValue(pid, out e)) throw new ToolError("not_allowed", "only processes started by cua-kraft (launch) may be killed");
+            launched.Remove(pid);
         }
-        catch (ArgumentException)
+        using var p = e.P;
+        DateTime now;
+        try { now = p.StartTime; } catch (Exception) { now = DateTime.MinValue; }
+        // kill through the handle kept since launch: it always refers to the started process, never to a reused pid
+        switch (Decide.Kill(handleHeld: true, Exited(p), e.Started, now))
         {
-            lock (launched) launched.Remove(pid);
+            case Decide.KillVerdict.Exited:
+                return new JsonObject { ["pid"] = pid, ["killed"] = false, ["reason"] = "the started process has already exited" };
+            case Decide.KillVerdict.Refuse:
+                return new JsonObject { ["pid"] = pid, ["killed"] = false, ["reason"] = "the started process cannot be identified safely" };
+        }
+        try { p.Kill(); p.WaitForExit(5000); }
+        catch (InvalidOperationException)
+        {
             return new JsonObject { ["pid"] = pid, ["killed"] = false, ["reason"] = "the started process has already exited" };
         }
-        lock (launched) launched.Remove(pid);
         return new JsonObject { ["pid"] = pid, ["killed"] = true };
     }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build on a Windows machine with the .NET 8 SDK (self-contained, win-x64): kraft.exe (bridge, console) and kraftw.exe
-# (agent, no window). Result: dist/cua-kraft-<version>.zip and .sha256 on the controller.
+# (agent, no window), kraft-start.exe (native starter, needs the C++ build tools there). Result:
+# dist/cua-kraft-<version>.zip and .sha256 on the controller (the .sha256 comes from the build and is checked here).
 #   install/build-remote.sh                  everything: upload, build (via SSH), fetch
 #   install/build-remote.sh upload           only upload sources (then build on the build machine:
 #                                            powershell -NoProfile -ExecutionPolicy Bypass -File <folder>\build.ps1)
@@ -27,21 +28,26 @@ V=$(grep -o '<Version>[^<]*' agent/Kraft.csproj | cut -d'>' -f2)
 MODE=${1:-all}
 
 upload() {
-  ssh "${K[@]}" "$H" "powershell -NoProfile -Command \"Remove-Item -Recurse -Force $WR -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $WR\\agent\\w, $WR\\agent\\ext, $WR\\install | Out-Null\""
+  ssh "${K[@]}" "$H" "powershell -NoProfile -Command \"Remove-Item -Recurse -Force $WR -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $WR\\agent\\w, $WR\\agent\\start, $WR\\agent\\ext, $WR\\install | Out-Null\""
   scp -q "${K[@]}" agent/*.cs agent/Kraft.csproj agent/app.manifest "$H:$R/agent/"
   scp -q "${K[@]}" agent/w/KraftW.csproj "$H:$R/agent/w/"
+  scp -q "${K[@]}" agent/start/Start.cs agent/start/KraftStart.csproj "$H:$R/agent/start/"
   # extensions including subfolders (CUSTOMIZING.md allows one subfolder per feature)
   if [ -n "$(find agent/ext -name '*.cs' 2>/dev/null | head -1)" ]; then scp -rq "${K[@]}" agent/ext "$H:$R/agent/"; fi   # non-.cs files there are not compiled
   scp -q "${K[@]}" install/build.ps1 "$H:$R/build.ps1"
-  scp -q "${K[@]}" install/install-local.ps1 install/install.ps1 install/safe-base.ps1 install/start-agent.vbs "$H:$R/install/"
+  scp -q "${K[@]}" install/install-local.ps1 install/install.ps1 install/safe-base.ps1 "$H:$R/install/"
   scp -q "${K[@]}" LICENSE THIRD-PARTY-NOTICES.txt "$H:$R/"
-  echo "uploaded to $WR (version $V), source SHA-256 $( { cat agent/*.cs; find agent/ext -name '*.cs' -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r cat; cat agent/*.csproj agent/w/*.csproj agent/app.manifest; } 2>/dev/null | sha256sum | cut -d' ' -f1)"
+  echo "uploaded to $WR (version $V), source SHA-256 $( { cat agent/*.cs; find agent/ext -name '*.cs' -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r cat; cat agent/*.csproj agent/w/*.csproj agent/start/*.cs agent/start/*.csproj agent/app.manifest; } 2>/dev/null | sha256sum | cut -d' ' -f1)"
 }
 
 fetch() {
   mkdir -p dist
   scp -q "${K[@]}" "$H:$R/cua-kraft.zip" "dist/cua-kraft-$V.zip"
+  local built; built=$(ssh "${K[@]}" "$H" "type $WR\\cua-kraft.zip.sha256" | tr -d '\r' | cut -d' ' -f1 || true)
   sha256sum "dist/cua-kraft-$V.zip" | cut -d' ' -f1 > "dist/cua-kraft-$V.sha256"
+  if [ "$built" != "$(cat dist/cua-kraft-$V.sha256)" ]; then
+    echo "SHA-256 mismatch: build ${built:-missing}, here $(cat dist/cua-kraft-$V.sha256)" >&2; rm -f "dist/cua-kraft-$V.zip" "dist/cua-kraft-$V.sha256"; exit 1
+  fi
   if [ -n "${1:-}" ] && [ "$(tr 'A-F' 'a-f' <<<"$1")" != "$(cat dist/cua-kraft-$V.sha256)" ]; then
     echo "SHA-256 mismatch: build machine $1, here $(cat dist/cua-kraft-$V.sha256)" >&2; rm -f "dist/cua-kraft-$V.zip" "dist/cua-kraft-$V.sha256"; exit 1
   fi

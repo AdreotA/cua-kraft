@@ -31,6 +31,8 @@ exit) after a change. Template: [`examples/config.json`](examples/config.json).
 | `passthrough` | true | Forward unknown tools to Cua Driver. |
 | `passthrough_deny` | see below | Forwarded tools that are blocked. |
 | `upstream_pipe`, `upstream_timeout_ms` | `cua-driver`, 180000 | Pipe and timeout for forwarding. |
+| `upstream_path` | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe` of the agent's account | Full path the process serving the pipe must have; it must also run elevated under the agent's account. |
+| `upstream_allow_unsigned` | false | Accept an unsigned `cua-driver.exe` (self-built); an invalid signature is never accepted. |
 | `uia_connection_ms`, `uia_transaction_ms` | 2000, 3000 | UI Automation timeouts. |
 
 Without `config.json` no program is allowed (`allow` and `launch` are empty), but the defaults above still apply:

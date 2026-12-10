@@ -476,6 +476,21 @@ class Secrets(unittest.TestCase):
         self.assertNotIn("again-secret-123", log)
         self.assertRegex(log, r"tools/call windows \d+\.\d\ds ok")
 
+    def test_05a_client_log_redacts_any_case_and_the_value(self):
+        # field names case-insensitively; the stdin value itself wherever it appears in the arguments
+        stop_all()
+        secret = "Val-%s" % os.urandom(6).hex()
+        args = {"Password": "Case-Hidden-1", "TEXT": "Case-Hidden-2", "within": {"name": "Login " + secret}}
+        rc, out, err = kc("fake", "secret_set", json.dumps(args), "--secret-stdin", "pin", stdin=secret, daemon=False)
+        self.assertEqual(rc, 0, err)
+        log = read(CALLLOG)
+        for hidden in ("Case-Hidden-1", "Case-Hidden-2", secret):
+            self.assertNotIn(hidden.encode(), log)
+        m = load_module()
+        m.SECRETS[:] = ["ab", "Long-Secret"]
+        self.assertEqual(m.redact({"PassWord": "x", "pin": "ab", "note": "a Long-Secret b", "other": "abc"}),
+                         {"PassWord": "<1 chars>", "pin": "<secret>", "note": "a <secret> b", "other": "abc"})
+
     def test_05_empty_stdin_rejected(self):
         rc, out, err = kc("fake", "secret_set", "{}", "--secret-stdin", "text", stdin="\n", daemon=False)
         self.assertEqual(rc, 2)

@@ -26,6 +26,12 @@ static class Config
     public static uint UiaConnectionMs = 2000, UiaTransactionMs = 3000;
     public static string Instance = "cua-kraft";
     public static string UpstreamPipe = "cua-driver";
+    /// Full path the process serving the upstream pipe must have (default: the per-user installation of cua-driver),
+    /// and whether an unsigned cua-driver.exe is accepted (default: no, release builds are signed).
+    public static string UpstreamPath;
+    public static bool UpstreamAllowUnsigned;
+    public static string UpstreamPathOrDefault => UpstreamPath ?? Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
     public static int UpstreamTimeoutMs = 180_000;
     public static bool DesktopCapture = true;
     /// Passthrough to cua-driver: on/off and a list of blocked tool names. Passed-through tools are NOT subject to the
@@ -42,7 +48,7 @@ static class Config
     /// All files read, in order (config.json first, then config.d\*.json), for Sections and the log.
     public static List<(string file, JsonObject json)> Files = new();
     static readonly string[] CoreOnly = { "instance", "upstream_pipe", "upstream_timeout_ms", "desktop_capture", "passthrough",
-                                          "idle_minutes", "uia_connection_ms", "uia_transaction_ms" };
+                                          "upstream_path", "upstream_allow_unsigned", "idle_minutes", "uia_connection_ms", "uia_transaction_ms" };
 
     public static void Load()
     {
@@ -51,6 +57,8 @@ static class Config
         Allow = new(StringComparer.OrdinalIgnoreCase);
         Launch = new(StringComparer.OrdinalIgnoreCase);
         PassDeny = new(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
+        UpstreamPath = null;
+        UpstreamAllowUnsigned = false;
         if (!File.Exists(path)) return;   // without a file nothing is allowed
         var j = JsonNode.Parse(File.ReadAllText(path));
         Files.Add(("config.json", j as JsonObject ?? throw new InvalidDataException("config.json: not a JSON object")));
@@ -76,6 +84,14 @@ static class Config
             if (!NameRe.IsMatch(n)) throw new InvalidDataException("config.json: upstream_pipe '" + n + "' invalid");
             UpstreamPipe = n;
         }
+        if (j?["upstream_path"] is JsonNode upath)
+        {
+            var n = upath.GetValue<string>();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(n, @"^[A-Za-z]:\\[^*?""<>|]+\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                throw new InvalidDataException("config.json: upstream_path '" + n + "' must be the full path of an .exe (e.g. C:\\Tools\\cua-driver.exe)");
+            UpstreamPath = n;
+        }
+        if (j?["upstream_allow_unsigned"] is JsonNode uau) UpstreamAllowUnsigned = uau.GetValue<bool>();
         if (j?["upstream_timeout_ms"] is JsonNode ut) UpstreamTimeoutMs = Math.Clamp(ut.GetValue<int>(), 5000, 600_000);
         if (j?["desktop_capture"] is JsonNode dc) DesktopCapture = dc.GetValue<bool>();
         if (j?["passthrough"] is JsonNode pt) Passthrough = pt.GetValue<bool>();
@@ -141,24 +157,76 @@ static class Log
     }
 
     static readonly HashSet<string> RedactKeys = new(StringComparer.OrdinalIgnoreCase) { "text", "value", "password", "passwort", "kennwort", "secret" };
+    // stay readable in an object marked "secret": true (tool and action names, never the secret itself)
+    static readonly HashSet<string> SecretKeep = new(StringComparer.OrdinalIgnoreCase) { "action", "tool" };
 
-    /// Arguments for the log: texts, values and secret fields only as their length.
+    static bool MarkedSecret(JsonObject o) =>
+        o.TryGetPropertyValue("secret", out var m) && m is JsonValue mv && mv.TryGetValue<bool>(out var b) && b;
+
+    /// Secret values in the arguments: every string directly in an object marked "secret": true (the client's
+    /// --secret-stdin puts the value there under any field name, so the field name cannot be relied on).
+    public static List<string> SecretValues(JsonNode args)
+    {
+        var found = new List<string>();
+        void walk(JsonNode n)
+        {
+            if (n is JsonObject o)
+            {
+                bool mark = MarkedSecret(o);
+                foreach (var kv in o)
+                {
+                    if (mark && !SecretKeep.Contains(kv.Key) && kv.Value is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0)
+                        found.Add(s);
+                    else walk(kv.Value);
+                }
+            }
+            else if (n is JsonArray a) foreach (var x in a) walk(x);
+        }
+        walk(args);
+        return found.Distinct().OrderByDescending(s => s.Length).ToList();
+    }
+
+    /// Replaces every occurrence of a secret value in a log text (the value itself is searched, not a field name).
+    /// Values under 4 characters are replaced only where they make up the whole text (else every "a" would vanish).
+    public static string Scrub(string text, IReadOnlyList<string> secrets)
+    {
+        if (string.IsNullOrEmpty(text) || secrets == null) return text;
+        foreach (var s in secrets)
+        {
+            if (text == s) return "<secret>";
+            if (s.Length >= 4) text = text.Replace(s, "<secret>", StringComparison.Ordinal);
+        }
+        return text;
+    }
+
+    /// Arguments for the log: texts, values and secret fields only as their length; in an object marked
+    /// "secret": true every string except tool/action; every occurrence of such a secret value anywhere else too.
     public static string Redact(JsonNode args)
     {
         if (args == null) return "{}";
+        var secrets = SecretValues(args);
         var c = JsonNode.Parse(args.ToJsonString());
         void walk(JsonNode n)
         {
             if (n is JsonObject o)
+            {
+                bool mark = MarkedSecret(o);
                 foreach (var k in o.Select(kv => kv.Key).ToList())
                 {
-                    if (RedactKeys.Contains(k) && o[k] is JsonValue v && v.TryGetValue<string>(out var s))
-                        o[k] = "<" + s.Length + " chars>";
+                    if (o[k] is JsonValue v && v.TryGetValue<string>(out var s))
+                    {
+                        if (RedactKeys.Contains(k) || (mark && !SecretKeep.Contains(k))) o[k] = "<" + s.Length + " chars>";
+                        else o[k] = Scrub(s, secrets);
+                    }
                     else walk(o[k]);
                 }
-            else if (n is JsonArray a) foreach (var x in a) walk(x);
+            }
+            else if (n is JsonArray a)
+                for (int i = 0; i < a.Count; i++)
+                    if (a[i] is JsonValue v && v.TryGetValue<string>(out var s)) a[i] = Scrub(s, secrets);
+                    else walk(a[i]);
         }
         walk(c);
-        return c.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
+        return Scrub(c.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() }), secrets);
     }
 }

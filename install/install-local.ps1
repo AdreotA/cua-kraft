@@ -2,7 +2,7 @@
 # Run in an elevated PowerShell (Run as administrator), from the extracted package:
 #   powershell -ExecutionPolicy Bypass -File .\install\install-local.ps1 -Zip <path>\cua-kraft-<version>-win-x64.zip -Sha256 <hash from the release notes>
 # Checks/creates the base folder admin-only (safe-base.ps1), copies the package into the admin-only program folder,
-# verifies the copy against -Sha256 and takes install.ps1 and start-agent.vbs from that verified copy (not from the
+# verifies the copy against -Sha256 and takes install.ps1 from that verified copy (not from the
 # extracted folder, which any process of the user can change). Only this script and safe-base.ps1 run from the
 # extracted folder: verify the zip (Get-FileHash) before extracting it. The agent task is registered for the current
 # user (refused if another account owns the desktop). Afterwards it prints the MCP client entry (see README, "Quick start").
@@ -41,13 +41,23 @@ if ($desk.Count -gt 0 -and $desk -notcontains $self) {
 Assert-SafeBase $BaseDir
 $root = Join-Path $BaseDir $Instance
 New-Item -ItemType Directory -Force $root | Out-Null
-& icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /C /Q | Out-Null
-& icacls.exe $root /setowner '*S-1-5-32-544' /C /Q | Out-Null
+# icacls is an external program: check its exit code, never continue with an unsecured program folder
+foreach ($a in @(@($root, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX', '/C', '/Q'),
+                 @($root, '/setowner', '*S-1-5-32-544', '/C', '/Q'))) {
+  $ErrorActionPreference = 'Continue'
+  $o = & icacls.exe @a 2>&1
+  $ErrorActionPreference = 'Stop'
+  if ($LASTEXITCODE -ne 0) {
+    Write-Output ('icacls failed (exit ' + $LASTEXITCODE + '): icacls ' + ($a -join ' ') + ': ' + (($o | Out-String).Trim() -replace '\s+', ' '))
+    Write-Output 'Installation aborted: the program folder could not be secured'
+    exit 1
+  }
+}
 $up = Join-Path $root 'upload'
 if (Test-Path -LiteralPath $up) { cmd /c rmdir /s /q "$up" }
 New-Item -ItemType Directory -Force $up | Out-Null
 
-# the package copy in the admin-only folder is verified; installer and starter come out of that copy
+# the package copy in the admin-only folder is verified; the installer comes out of that copy
 $z = Join-Path $up 'paket.zip'
 Copy-Item -LiteralPath $Zip -Destination $z
 $zh = (Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash
@@ -55,17 +65,15 @@ if ($zh -ne $Sha256.ToUpper()) { Write-Output ('Package hash ' + $zh + ' does no
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $arc = [IO.Compression.ZipFile]::OpenRead($z)
 try {
-  foreach ($n in 'install.ps1', 'start-agent.vbs') {
+  foreach ($n in @('install.ps1')) {
     $e = $arc.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq ('install/' + $n) } | Select-Object -First 1
     if (-not $e) { Write-Output ('Package lacks install/' + $n); exit 1 }
     [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $up $n), $true)
   }
 } finally { $arc.Dispose() }
 $i = Join-Path $up 'install.ps1'
-$s = Join-Path $up 'start-agent.vbs'
-$sh = (Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash
 
-$out = & $i -Zip $z -Sha256 $zh -Starter $s -StarterSha256 $sh -Instance $Instance -BaseDir $BaseDir
+$out = & $i -Zip $z -Sha256 $zh -Instance $Instance -BaseDir $BaseDir
 $out | Write-Output
 cmd /c rmdir /s /q "$up"
 # success only with the installer's own success line for exactly this package (like deploy.sh)

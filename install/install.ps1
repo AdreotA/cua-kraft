@@ -4,8 +4,8 @@
 # task <Instance>-agent;
 # default cua-kraft. Two instances do not interfere (own folder, own pipe, own task, own log).
 # The hash comes as an argument from the controller (Linux): a package swapped in the user profile is rejected.
-param([Parameter(Mandatory = $true)][string]$Zip, [Parameter(Mandatory = $true)][string]$Sha256,
-      [Parameter(Mandatory = $true)][string]$Starter, [Parameter(Mandatory = $true)][string]$StarterSha256, [switch]$NoTask,
+# The task starts bin\kraft-start.exe from the verified package (it replaces start-agent.vbs).
+param([Parameter(Mandatory = $true)][string]$Zip, [Parameter(Mandatory = $true)][string]$Sha256, [switch]$NoTask,
       [string]$Instance = 'cua-kraft', [string]$BaseDir = 'C:\Tools')
 $ErrorActionPreference = 'Stop'
 if ($Instance -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$') { Write-Output 'Instance name invalid'; exit 1 }
@@ -18,6 +18,17 @@ New-Item -ItemType Directory -Force $root | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $root 'logs') | Out-Null
 $log = Join-Path $root 'logs\install.log'
 function L($m) { Add-Content -Path $log -Value ((Get-Date -Format s) + ' ' + $m); Write-Output $m }
+# icacls is an external program: $ErrorActionPreference does not stop on its errors. A failed ACL change must stop
+# the installation (otherwise it continues with open rights).
+function Invoke-Icacls {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 would turn icacls' stderr into a bare exception
+  $o = & icacls.exe @args 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    L ('icacls failed (exit ' + $LASTEXITCODE + '): icacls ' + ($args -join ' ') + ': ' + (($o | Out-String).Trim() -replace '\s+', ' '))
+    L 'Installation aborted: the program folder could not be secured'
+    exit 1
+  }
+}
 
 # Copy the package into a folder writable only by admins, verify and extract it THERE
 $stage = Join-Path $root 'stage'
@@ -27,21 +38,20 @@ $z = Join-Path $stage 'paket.zip'
 Copy-Item $Zip $z
 $h = (Get-FileHash $z -Algorithm SHA256).Hash
 if ($h -ne $Sha256.ToUpper()) { L ('Hash mismatch: ' + $h); Remove-Item -Recurse -Force $stage; exit 1 }
-if ((Get-FileHash $Starter -Algorithm SHA256).Hash -ne $StarterSha256.ToUpper()) { L 'Starter hash mismatch'; Remove-Item -Recurse -Force $stage; exit 1 }
 
 # Secure the program folder BEFORE anything executable goes in: admins/SYSTEM full, users read, owner admins
-& icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /C /Q | Out-Null
-& icacls.exe $root /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
-& icacls.exe (Join-Path $root '*') /reset /T /C /Q | Out-Null
+Invoke-Icacls $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /C /Q
+Invoke-Icacls $root /setowner '*S-1-5-32-544' /T /C /Q
+Invoke-Icacls (Join-Path $root '*') /reset /T /C /Q
 
 $neu = Join-Path $root 'bin-neu'
 if (Test-Path $neu) { Remove-Item -Recurse -Force $neu }
 Expand-Archive -Path $z -DestinationPath $neu
-if (-not (Test-Path (Join-Path $neu 'kraftw.exe'))) { L 'Package without kraftw.exe'; exit 1 }
+foreach ($f in 'kraftw.exe', 'kraft-start.exe') { if (-not (Test-Path (Join-Path $neu $f))) { L ('Package without ' + $f); exit 1 } }
 
 # stop the running agent (files are locked otherwise)
 if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue }
-Get-Process kraft, kraftw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ($bin + '\*') } | Stop-Process -Force
+Get-Process kraft, kraftw, kraft-start -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ($bin + '\*') } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 if (Test-Path $bin) {
   Get-ChildItem $root -Directory -Filter 'bin-alt-*' | Sort-Object Name -Descending | Select-Object -Skip 1 | Remove-Item -Recurse -Force
@@ -58,7 +68,6 @@ if (Test-Path $bin) {
     Remove-Item -Recurse -Force $neu, $stage; exit 1
   }
 }
-Copy-Item $Starter (Join-Path $neu 'start-agent.vbs')
 try { Move-Item $neu $bin }
 catch {
   # swap failed: put the old version back so the task and bridge keep working
@@ -67,7 +76,7 @@ catch {
   L ('Swap failed, old version stays: ' + $_.Exception.Message); exit 1
 }
 Remove-Item -Recurse -Force $stage
-& icacls.exe (Join-Path $root '*') /reset /T /C /Q | Out-Null
+Invoke-Icacls (Join-Path $root '*') /reset /T /C /Q
 L ('installed, package ' + $h + ', kraft.dll ' + (Get-FileHash (Join-Path $bin 'kraft.dll')).Hash)
 
 # configuration (only created if missing; an administrator maintains the allowlist and profiles in config.d, elevated)
@@ -90,7 +99,7 @@ if (-not (Test-Path $cfg)) {
 # (the /reset below), so it is changeable only elevated, like config.json
 $cd = Join-Path $root 'config.d'
 if (-not (Test-Path $cd)) { New-Item -ItemType Directory $cd | Out-Null; L ('Profile folder created: ' + $cd) }
-& icacls.exe (Join-Path $root '*') /reset /T /C /Q | Out-Null
+Invoke-Icacls (Join-Path $root '*') /reset /T /C /Q
 # the config must match the instance, otherwise the agent would talk to another instance's pipe/task
 $ci = 'cua-kraft'
 $cm = Select-String -Path $cfg -Pattern '"instance"\s*:\s*"([a-z0-9-]+)"'
@@ -100,11 +109,17 @@ $acl = Get-Acl $root
 L ('ACL: ' + (($acl.Access | ForEach-Object { $_.IdentityReference.Value + '=' + $_.FileSystemRights }) -join '; ') + ' owner ' + $acl.Owner)
 
 if (-not $NoTask) {
-  # starter from the admin folder (removes CORECLR_/DOTNET_ variables), working directory = bin (not the user profile)
-  $act = New-ScheduledTaskAction -Execute 'C:\Windows\System32\wscript.exe' -Argument ('//B //NoLogo "' + (Join-Path $bin 'start-agent.vbs') + '"') -WorkingDirectory 'C:\Windows\System32'
+  # native starter from the admin folder (removes CORECLR_/DOTNET_ variables), working directory System32 (not the user profile)
+  $act = New-ScheduledTaskAction -Execute (Join-Path $bin 'kraft-start.exe') -WorkingDirectory 'C:\Windows\System32'
   $pr = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
   $set = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Days 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   Register-ScheduledTask -TaskName $task -Action $act -Principal $pr -Settings $set -Force `
     -Description ('cua-kraft Agent (UIA, Pipe ' + $Instance + '). Started only on demand by kraft.exe bridge, exits after idle time.') | Out-Null
-  L ('Task ' + $task + ' registered for ' + $env:USERDOMAIN + '\' + $env:USERNAME + ' (start-agent.vbs from bin, no trigger; the agent runs on this account''s desktop only)')
+  L ('Task ' + $task + ' registered for ' + $env:USERDOMAIN + '\' + $env:USERNAME + ' (kraft-start.exe from bin, no trigger; the agent runs on this account''s desktop only)')
+} else {
+  # until 0.7.0 the task ran bin\start-agent.vbs, which a new package no longer contains
+  $t = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+  if ($t -and ($t.Actions | Where-Object { $_.Execute -notlike '*\kraft-start.exe' })) {
+    L ('Warning: task ' + $task + ' still uses the old starter (start-agent.vbs); run the installation once without -NoTask')
+  }
 }

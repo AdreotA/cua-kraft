@@ -208,6 +208,34 @@ static partial class Native
         finally { Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pf); Marshal.FreeHGlobal(pf); }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [StructLayout(LayoutKind.Sequential)]
+    struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint Attributes; public long Created, Accessed, Written;
+        public uint VolumeSerial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(IntPtr h, out BY_HANDLE_FILE_INFORMATION info);
+
+    /// Volume serial and file index of a file (links and junctions on the way resolved), null on error
+    static (uint, uint, uint)? FileId(string path)
+    {
+        // FILE_READ_ATTRIBUTES, share read/write/delete, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+        var h = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (h == new IntPtr(-1)) return null;
+        try { return GetFileInformationByHandle(h, out var i) ? (i.VolumeSerial, i.IndexHigh, i.IndexLow) : null; }
+        finally { CloseHandle(h); }
+    }
+
+    /// Are both paths the same file? (the cua-driver installer links bin to a versioned folder: text comparison fails)
+    public static bool SameFile(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        var x = FileId(a);
+        return x != null && x.Equals(FileId(b));
+    }
+
     /// Passthrough: is the pipe served by the expected cua-driver.exe (full path, config.json upstream_path), elevated,
     /// under the agent's own account, with a valid signature? (Otherwise another program that takes the pipe before
     /// the daemon, or a renamed copy elsewhere, would receive the elevated agent's calls including secrets.)
@@ -217,11 +245,11 @@ static partial class Native
         var path = ProcPath((int)pid);
         string expected;
         try { expected = Path.GetFullPath(Config.UpstreamPathOrDefault); } catch (Exception) { expected = null; }
-        bool samePath = path != null && expected != null && string.Equals(path, expected, StringComparison.OrdinalIgnoreCase);
+        bool same = path != null && expected != null && SameFile(path, expected);
         string me;
         using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) me = id.User?.Value;
-        var bad = Decide.UpstreamServer(path, expected, ProcessUser((int)pid), me, Integrity((int)pid),
-            samePath ? FileSignature(path) : Decide.Signature.Unknown, Config.UpstreamAllowUnsigned);
+        var bad = Decide.UpstreamServer(path, expected, same, ProcessUser((int)pid), me, Integrity((int)pid),
+            same ? FileSignature(path) : Decide.Signature.Unknown, Config.UpstreamAllowUnsigned);
         return bad == null ? null : bad + " (pid " + pid + ")";
     }
 

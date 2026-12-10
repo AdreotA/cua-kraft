@@ -18,7 +18,8 @@ class UpstreamError : Exception
 /// a separate connection per call with exactly one line each way, the tool list via "list".
 /// One instance per kraft client, created on the first passed-through call: as before, every caller has its own
 /// cua session. kraft does not start any program from the user profile for this; before every connection it checks that
-/// cua-driver.exe with high integrity level is answering there.
+/// the expected cua-driver.exe (same file as upstream_path), elevated, of the agent's account, validly signed, is answering
+/// there (Native.CheckUpstreamServer).
 sealed class Upstream : IDisposable
 {
     static readonly JsonSerializerOptions JsonOpt = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };

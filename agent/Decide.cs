@@ -262,13 +262,14 @@ static class Decide
     public enum Signature { Valid, Unsigned, Invalid, Unknown }
 
     /// Passthrough: may the process serving the cua-driver pipe receive the elevated agent's calls? null = yes,
-    /// else the reason. The file name alone proves nothing (any program can be called cua-driver.exe): the full path
-    /// must be the expected installation, the process must run elevated under the agent's own account, and the file
-    /// must carry a valid signature (unsigned only with config.json "upstream_allow_unsigned": true).
-    public static string UpstreamServer(string path, string expectedPath, string ownerSid, string agentSid, int integrity,
-                                        Signature sig, bool allowUnsigned)
+    /// else the reason. The file name alone proves nothing (any program can be called cua-driver.exe): the process image
+    /// must be the same file as the expected installation (sameFile: compared by file identity, because the installer
+    /// links bin to a versioned folder and the process reports the resolved path), the process must run elevated under
+    /// the agent's own account, and the file must carry a valid signature (unsigned only with "upstream_allow_unsigned").
+    public static string UpstreamServer(string path, string expectedPath, bool sameFile, string ownerSid, string agentSid,
+                                        int integrity, Signature sig, bool allowUnsigned)
     {
-        if (path == null || expectedPath == null || !string.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase))
+        if (path == null || expectedPath == null || !sameFile)
             return "Pipe server is not the expected cua-driver.exe (" + (path ?? "?") + ", expected " + (expectedPath ?? "?") +
                    "; config.json upstream_path)";
         if (integrity < 0x3000) return "cua-driver is not running elevated (integrity 0x" + integrity.ToString("X") + ")";

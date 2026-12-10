@@ -258,4 +258,45 @@ static class Decide
     /// act on an unresponsive program: keep waiting while the call's time allows (real case 30.11.2026: "Exit" right
     /// after a long save reported app_hung; 15 s later the same call worked).
     public static bool KeepWaitingHung(long waitedMs, int timeoutMs) => waitedMs + 500 < timeoutMs;
+
+    public enum Signature { Valid, Unsigned, Invalid, Unknown }
+
+    /// Passthrough: may the process serving the cua-driver pipe receive the elevated agent's calls? null = yes,
+    /// else the reason. The file name alone proves nothing (any program can be called cua-driver.exe): the full path
+    /// must be the expected installation, the process must run elevated under the agent's own account, and the file
+    /// must carry a valid signature (unsigned only with config.json "upstream_allow_unsigned": true).
+    public static string UpstreamServer(string path, string expectedPath, string ownerSid, string agentSid, int integrity,
+                                        Signature sig, bool allowUnsigned)
+    {
+        if (path == null || expectedPath == null || !string.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase))
+            return "Pipe server is not the expected cua-driver.exe (" + (path ?? "?") + ", expected " + (expectedPath ?? "?") +
+                   "; config.json upstream_path)";
+        if (integrity < 0x3000) return "cua-driver is not running elevated (integrity 0x" + integrity.ToString("X") + ")";
+        if (ownerSid == null || agentSid == null || !string.Equals(ownerSid, agentSid, StringComparison.OrdinalIgnoreCase))
+            return "cua-driver runs under another account (" + (ownerSid ?? "?") + ") than the agent (" + (agentSid ?? "?") + ")";
+        if (sig == Signature.Unsigned)
+            return allowUnsigned ? null : "cua-driver.exe is not signed (config.json upstream_allow_unsigned: true accepts unsigned builds)";
+        if (sig != Signature.Valid) return "cua-driver.exe has no valid signature (" + sig + ")";
+        return null;
+    }
+
+    /// Starter (kraft-start.exe): environment variables a non-elevated process could set via HKCU\Environment to load
+    /// code into a .NET runtime (profilers, startup hooks, diagnostic ports, runtime settings). Removed before the
+    /// elevated agent starts.
+    public static bool StripRuntimeVar(string name) =>
+        name != null && new[] { "CORECLR_", "COR_", "COMPLUS_", "DOTNET_" }.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    public enum KillVerdict { Kill, Exited, Refuse }
+
+    /// kill: may the process started by launch be killed? A pid alone is not enough: after the process has ended,
+    /// Windows can give the pid to another process. Safe is either the process handle from launch, still open (then
+    /// the pid cannot be reused and the kill goes through that handle), or a start time equal to the one at launch.
+    /// Start time unknown and no handle: refused (the old code killed whatever had the pid now).
+    public static KillVerdict Kill(bool handleHeld, bool exited, DateTime startedAtLaunch, DateTime startedNow)
+    {
+        if (exited) return KillVerdict.Exited;
+        bool known = startedAtLaunch != DateTime.MinValue && startedNow != DateTime.MinValue;
+        if (known && startedNow != startedAtLaunch) return KillVerdict.Exited;
+        return known || handleHeld ? KillVerdict.Kill : KillVerdict.Refuse;
+    }
 }

@@ -104,4 +104,23 @@ public class ConfigTests : IDisposable
         Assert.True(Config.Allowed("msiexec.exe"));
         Assert.Empty(Config.Launch);
     }
+
+    [Fact]
+    public void UpstreamPathMustBeAFullExePathAndOnlyInConfigJson()
+    {
+        Main("{\"upstream_path\": \"C:\\\\Tools\\\\cua\\\\cua-driver.exe\", \"upstream_allow_unsigned\": true}");
+        Config.Load();
+        Assert.Equal(@"C:\Tools\cua\cua-driver.exe", Config.UpstreamPath);
+        Assert.True(Config.UpstreamAllowUnsigned);
+        Main("{\"upstream_path\": \"cua-driver.exe\"}");
+        Assert.Throws<InvalidDataException>(() => Config.Load());
+        Main("{}");
+        Profile("p.json", "{\"upstream_allow_unsigned\": true}");
+        Assert.Throws<InvalidDataException>(() => Config.Load());
+        File.Delete(Path.Combine(dir, "config.d", "p.json"));
+        Config.Load();
+        Assert.Null(Config.UpstreamPath);
+        Assert.False(Config.UpstreamAllowUnsigned);
+        Assert.EndsWith("cua-driver.exe", Config.UpstreamPathOrDefault);
+    }
 }

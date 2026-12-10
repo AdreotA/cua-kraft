@@ -20,7 +20,7 @@ W="$BD\\$I"; F="${W//\\//}"
 K=(-o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR "$@")
 [ -n "${KRAFT_SSH_KEY:-}" ] && K=(-i "$KRAFT_SSH_KEY" -o IdentitiesOnly=yes "${K[@]}")
 V=$(grep -o '<Version>[^<]*' agent/Kraft.csproj | cut -d'>' -f2)
-Z=dist/cua-kraft-$V.zip; S=$(cat dist/cua-kraft-$V.sha256); VS=$(sha256sum install/start-agent.vbs | cut -d' ' -f1)
+Z=dist/cua-kraft-$V.zip; S=$(cat dist/cua-kraft-$V.sha256)
 enc() { python3 -c 'import base64,sys; print(base64.b64encode(sys.stdin.read().encode("utf-16-le")).decode())'; }
 # Next steps for "Base folder unsafe: <path>: <account> <rights>; ...": nothing is changed automatically.
 # Same ACL as install/safe-base.ps1 and CUSTOMIZING.md: owner Administrators, Administrators + SYSTEM full control,
@@ -48,7 +48,9 @@ unsafe_help() {
 PREP="$(grep -v '^ *#' install/safe-base.ps1)"$'\n''Assert-SafeBase "'"$BD"'"
 $r = "'"$W"'"; New-Item -ItemType Directory -Force $r | Out-Null
 & icacls.exe $r /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /C /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw ("icacls failed (exit " + $LASTEXITCODE + ") on " + $r) }
 & icacls.exe $r /setowner "*S-1-5-32-544" /C /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw ("icacls setowner failed (exit " + $LASTEXITCODE + ") on " + $r) }
 $u = Join-Path $r "upload"; if (Test-Path $u) { cmd /c rmdir /s /q $u }; New-Item -ItemType Directory -Force $u | Out-Null'
 if ! PO=$(ssh "${K[@]}" "$T" "powershell -NoProfile -EncodedCommand $(printf '%s' "$PREP" | enc)" 2>&1); then
   if UNSAFE=$(printf '%s\n' "$PO" | tr -d '\r' | grep -o 'Base folder unsafe.*' | head -1) && [ -n "$UNSAFE" ]; then
@@ -60,16 +62,15 @@ if ! PO=$(ssh "${K[@]}" "$T" "powershell -NoProfile -EncodedCommand $(printf '%s
   echo "deploy: ERROR while preparing $W (see above; securing the base folder: CUSTOMIZING.md)" >&2; exit 1
 fi
 scp -q "${K[@]}" "$Z" "$T:$F/upload/paket.zip"
-scp -q "${K[@]}" install/start-agent.vbs "$T:$F/upload/start-agent.vbs"
 # install.ps1 as a file instead of inline: with cmd as the default SSH shell the command line would be > 8191 characters
 IS=$(sha256sum install/install.ps1 | cut -d' ' -f1)
 scp -q "${K[@]}" install/install.ps1 "$T:$F/upload/install.ps1"
 CMD="\$ProgressPreference = 'SilentlyContinue'
 \$p = '$W\\upload\\install.ps1'
 if ((Get-FileHash \$p -Algorithm SHA256).Hash -ne '${IS^^}') { Write-Output 'Installer hash mismatch'; exit 1 }
-& \$p -Zip '$W\\upload\\paket.zip' -Sha256 '$S' -Starter '$W\\upload\\start-agent.vbs' -StarterSha256 '$VS' -Instance '$I' -BaseDir '$BD'"
+& \$p -Zip '$W\\upload\\paket.zip' -Sha256 '$S' -Instance '$I' -BaseDir '$BD'"
 OUT=$(ssh "${K[@]}" "$T" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(printf '%s' "$CMD" | enc)" 2>&1 | grep -v CLIXML | sed 's/<[^>]*>//g' || true)
-printf "%s\n" "$OUT" > "${TMPDIR:-/tmp}/kraft-deploy-last.txt"; printf "%s\n" "$OUT" | grep -oE "(installed, package [0-9A-F]+|Installer hash mismatch|Swap failed.*|Hash mismatch.*|Starter hash mismatch|Instance name invalid|Config instance.*|BaseDir invalid.*|Task $I-agent registered[^)]*\))" || true
+printf "%s\n" "$OUT" > "${TMPDIR:-/tmp}/kraft-deploy-last.txt"; printf "%s\n" "$OUT" | grep -oE "(installed, package [0-9A-F]+|Installer hash mismatch|Swap failed.*|Hash mismatch.*|icacls failed.*|Installation aborted.*|Package without.*|Warning: task.*|Instance name invalid|Config instance.*|BaseDir invalid.*|Task $I-agent registered[^)]*\))" || true
 if ! printf '%s' "$OUT" | grep -q "installed, package ${S^^}"; then echo "deploy: ERROR, no success line for package $S" >&2; exit 1; fi
 ssh "${K[@]}" "$T" "cmd /c rmdir /s /q $W\\upload" >/dev/null || true
 echo "Bridge command for hosts.json: cmd /c $W\\bin\\kraft.exe bridge"

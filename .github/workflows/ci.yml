@@ -53,9 +53,13 @@ jobs:
           # the package must carry the local installer (install-local.ps1 and what it needs)
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $names = [IO.Compression.ZipFile]::OpenRead((Resolve-Path cua-kraft.zip)).Entries.FullName -replace '\\', '/'
-          foreach ($f in 'kraftw.exe', 'kraft.exe', 'install/install-local.ps1', 'install/install.ps1', 'install/safe-base.ps1', 'install/start-agent.vbs') {
+          foreach ($f in 'kraftw.exe', 'kraft.exe', 'kraft-start.exe', 'install/install-local.ps1', 'install/install.ps1', 'install/safe-base.ps1') {
             if ($names -notcontains $f) { throw "package lacks $f" }
           }
+          if ($names -contains 'install/start-agent.vbs') { throw 'package still carries start-agent.vbs' }
+          # the build writes the checksum itself (release asset, deploy.sh)
+          $sum = (Get-Content cua-kraft.zip.sha256 -Raw).Split(' ')[0]
+          if ($sum -ne (Get-FileHash cua-kraft.zip -Algorithm SHA256).Hash.ToLowerInvariant()) { throw "cua-kraft.zip.sha256 does not match the zip" }
           # the packaged program reports the version of both project files
           $want = @('agent/Kraft.csproj', 'agent/w/KraftW.csproj' | ForEach-Object { ([xml](Get-Content $_)).Project.PropertyGroup.Version } | Where-Object { $_ } | Sort-Object -Unique)
           if ($want.Count -ne 1) { throw "project files disagree on the version: $($want -join ', ')" }
@@ -63,6 +67,10 @@ jobs:
           $got = & ./pkgcheck/kraft.exe version
           if ($got -ne "cua-kraft $($want[0])") { throw "kraft.exe version says '$got', project files say $($want[0])" }
           Remove-Item -Recurse -Force pkgcheck
+      # Windows PowerShell 5.1 like on the target machines; the runner is elevated
+      - name: installer test
+        shell: powershell
+        run: ./tests/install/test_install.ps1 -Zip cua-kraft.zip
       # artifact names may not contain "/": a branch like fix/x would fail the upload
       - name: artifact name
         if: github.event_name == 'push'
@@ -74,7 +82,9 @@ jobs:
         if: github.event_name == 'push'
         with:
           name: ${{ env.ARTIFACT }}
-          path: cua-kraft.zip
+          path: |
+            cua-kraft.zip
+            cua-kraft.zip.sha256
           retention-days: 2
           if-no-files-found: error
 

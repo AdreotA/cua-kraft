@@ -121,10 +121,15 @@ def scrub(s):
 
 
 def redact(o):
+    """Arguments for the client log: known field names (any case) only as their length, and the --secret-stdin
+    value itself wherever it appears (whole value or, from 4 characters on, inside a longer text)."""
     if isinstance(o, dict):
-        return {k: ("<%d chars>" % len(v) if k in REDACT_KEYS and isinstance(v, str) else redact(v)) for k, v in o.items()}
+        return {k: ("<%d chars>" % len(v) if str(k).lower() in REDACT_KEYS and isinstance(v, str) else redact(v))
+                for k, v in o.items()}
     if isinstance(o, list):
         return [redact(x) for x in o]
+    if isinstance(o, str):
+        return "<secret>" if o in SECRETS else scrub(o)
     return o
 
 

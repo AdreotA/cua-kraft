@@ -15,9 +15,17 @@
 - **Immutable configuration over MCP:** `config.json` and `config.d\*.json` live in the admin-only program folder and
   cannot be modified through MCP.
 - **Secrets:** Password field values never leave the agent; secrets are passed via stdin only (`--secret-stdin`) and
-  kept out of results and logs.
-- **Runtime hardening:** The scheduled task starts the agent through `start-agent.vbs`, which strips `.NET` runtime
-  variables (`CORECLR_`, `COR_`, `COMPLUS_`, `DOTNET_`) that a non-elevated process could plant.
+  kept out of results and logs. The agent log masks every string in arguments marked `"secret": true` (whatever the
+  field is called) and every occurrence of such a value elsewhere in the log line.
+- **Runtime hardening:** The scheduled task starts the agent through `kraft-start.exe` (native, compiled ahead of time,
+  so no .NET runtime is loaded in the starter), which strips `.NET` runtime variables (`CORECLR_`, `COR_`, `COMPLUS_`,
+  `DOTNET_`) that a non-elevated process could plant. It replaces `start-agent.vbs` (VBScript is being removed from
+  Windows).
+- **Forwarding to Cua Driver:** Before each forwarded call the agent checks the process serving the `cua-driver` pipe:
+  full path (`upstream_path`), elevated, same account as the agent, valid Authenticode signature. A program with the
+  same file name elsewhere or under another account receives nothing.
+- **Installer:** Every `icacls` call is checked; if the program folder cannot be secured, the installation stops with
+  the reason instead of continuing with open rights.
 - **Local quick-start SSH key:** The local quick start reaches the agent with a passphrase-less SSH key restricted to
   `kraft.exe bridge`. Any program running under your Windows account can use it and operate the allowlisted programs
   **elevated** (with MMC snap-ins such as Services that amounts to administrator access in practice). Use the local

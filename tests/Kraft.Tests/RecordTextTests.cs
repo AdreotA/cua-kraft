@@ -57,6 +57,17 @@ public class RecordTextTests
     }
 
     [Fact]
+    public void VerifyCaptionCountsConditions()
+    {
+        var res = O("{\"ok\":false,\"failed\":1,\"checks\":[{\"index\":0,\"ok\":true},{\"index\":1,\"ok\":false}]}");
+        Assert.Equal("Check: 1 of 2 conditions met", RecordText.Caption("verify", O("{}"), res, "en", true));
+        Assert.Equal("Prüfung: 1 von 2 Bedingungen erfüllt", RecordText.Caption("verify", O("{}"), res, "de", true));
+        Assert.Equal("error", RecordText.Severity(true, "verify_failed"));
+        Assert.True(RecordText.Records("verify"));
+        Assert.False(RecordText.Records("read"));
+    }
+
+    [Fact]
     public void OnlyChangingPassthroughToolsAreRecorded()
     {
         Assert.True(RecordText.RecordPass("click"));

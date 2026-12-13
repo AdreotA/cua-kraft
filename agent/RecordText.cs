@@ -12,6 +12,9 @@ static class RecordText
 {
     /// kraft tools that change something: recorded with images before and after.
     public static readonly HashSet<string> Mutating = new() { "act", "menu", "close", "launch", "kill" };
+    /// Checks: recorded with an image after (the state that was checked), no image before.
+    public static readonly HashSet<string> Checks = new() { "verify" };
+    public static bool Records(string tool) => Mutating.Contains(tool) || Checks.Contains(tool);
 
     /// Passed-through cua-driver tools that only read: not recorded. Every other passed-through tool is recorded as a
     /// text-only step (kraft cannot attribute a window to it reliably, so no images).
@@ -39,11 +42,12 @@ static class RecordText
         ["unverifiable"] = ("not verifiable", "nicht prüfbar"), ["clipboard_changed"] = ("copied to clipboard", "in Zwischenablage kopiert"),
         ["dialog_opened"] = ("dialog opened", "Dialog geöffnet"), ["menu_opened"] = ("menu opened", "Menü geöffnet"),
         ["process_started"] = ("program started", "Programm gestartet"), ["closed"] = ("closed", "geschlossen"),
+        ["verified"] = ("all conditions met", "alle Bedingungen erfüllt"), ["verify_failed"] = ("conditions not met", "Bedingungen nicht erfüllt"),
     };
 
     /// "ok" (green), "warn" (no visible effect, not verifiable) or "error" (red) for the badge colour.
     public static string Severity(bool ok, string effect) =>
-        !ok ? "error" : effect is "unchanged" or "unverifiable" ? "warn" : "ok";
+        !ok || effect == "verify_failed" ? "error" : effect is "unchanged" or "unverifiable" ? "warn" : "ok";
 
     public static string EffectLabel(string effect, string code, string lang)
     {
@@ -127,6 +131,12 @@ static class RecordText
                 return de ? "Fenster " + Q(title, lang) + " geschlossen" : "Close window " + Q(title, lang);
             case "launch":
                 return de ? "Programm " + Q(Short((string)args?["name"]), lang) + " gestartet" : "Start program " + Q(Short((string)args?["name"]), lang);
+            case "verify":
+                int total = (result?["checks"] as JsonArray)?.Count ?? (args?["checks"] as JsonArray)?.Count ?? 0;
+                int failed = (int?)result?["failed"] ?? 0;
+                if (result == null) return de ? "Prüfung von " + total + " Bedingungen" : "Check of " + total + " conditions";
+                return de ? "Prüfung: " + (total - failed) + " von " + total + " Bedingungen erfüllt"
+                          : "Check: " + (total - failed) + " of " + total + " conditions met";
             case "kill":
                 return de ? "Gestartetes Programm beendet (pid " + args?["pid"] + ")" : "Terminate started program (pid " + args?["pid"] + ")";
             default:
@@ -188,7 +198,7 @@ static class RecordText
     {
         lang = NormLang(lang);
         bool de = lang == "de";
-        int errors = steps.Count(s => !s.Ok), warns = steps.Count(s => s.Ok && Severity(true, s.Effect) == "warn");
+        int errors = steps.Count(s => Severity(s.Ok, s.Effect) == "error"), warns = steps.Count(s => s.Ok && Severity(true, s.Effect) == "warn");
         var sb = new StringBuilder();
         sb.Append("<!doctype html>\n<html lang=\"").Append(lang).Append("\">\n<head>\n<meta charset=\"utf-8\">\n")
           .Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")

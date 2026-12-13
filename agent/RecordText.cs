@@ -49,9 +49,24 @@ static class RecordText
     public static string Severity(bool ok, string effect) =>
         !ok || effect == "verify_failed" ? "error" : effect is "unchanged" or "unverifiable" ? "warn" : "ok";
 
+    static readonly Dictionary<string, string> CodesDe = new()
+    {
+        ["not_found"] = "nicht gefunden", ["ambiguous_target"] = "nicht eindeutig", ["blocked"] = "blockiert (Dialog offen)",
+        ["timeout"] = "Zeitüberschreitung", ["wait_timeout"] = "Wartezeit überschritten", ["bad_args"] = "ungültige Angaben",
+        ["not_allowed"] = "nicht erlaubt", ["window_not_found"] = "Fenster nicht gefunden", ["disabled"] = "deaktiviert",
+        ["menu_not_opened"] = "Menü nicht geöffnet", ["no_pattern"] = "Aktion nicht unterstützt", ["stale_ref"] = "Verweis veraltet",
+        ["occluded"] = "verdeckt", ["minimized"] = "minimiert", ["hung"] = "Programm reagiert nicht",
+        ["capture_failed"] = "Bild fehlgeschlagen", ["upstream_error"] = "cua-driver-Fehler", ["error"] = "unerwarteter Fehler",
+    };
+
     public static string EffectLabel(string effect, string code, string lang)
     {
-        if (effect == null) return code != null ? (lang == "de" ? "Fehler: " : "error: ") + code : "";
+        if (effect == null)
+        {
+            if (code == null) return lang == "de" ? "erledigt" : "done";
+            if (lang == "de" && CodesDe.TryGetValue(code, out var cd)) return "Fehler: " + cd;
+            return (lang == "de" ? "Fehler: " : "error: ") + code;
+        }
         return Effects.TryGetValue(effect, out var t) ? (lang == "de" ? t.de : t.en) : effect;
     }
 
@@ -80,7 +95,7 @@ static class RecordText
     }
 
     /// Human caption of a step, e.g. Invoke Button "OK" / Klick auf Schaltfläche „OK“.
-    public static string Caption(string tool, JsonObject args, JsonObject result, string lang, bool showText)
+    public static string Caption(string tool, JsonObject args, JsonObject result, string lang, bool showText, string windowTitle = null)
     {
         lang = NormLang(lang);
         bool de = lang == "de";
@@ -89,7 +104,7 @@ static class RecordText
         string trole = Role((string)t?["role"] ?? (string)(args?["target"] as JsonObject)?["role"], lang);
         string el = tname != "" ? trole + " " + Q(tname, lang) : trole;
         string text = (string)args?["text"];
-        bool secret = !TextShown(args, result, true);
+        bool secret = args?["secret"] is JsonValue sf && sf.TryGetValue<bool>(out var sb0) && sb0;
         bool shown = TextShown(args, result, showText);
         switch (tool)
         {
@@ -109,11 +124,11 @@ static class RecordText
                     case "scroll_into_view": return de ? el + " in Sicht gescrollt" : "Scroll " + el + " into view";
                     case "set_value":
                         if (secret) return de ? "Geheimen Wert in " + el + " eingetragen" : "Enter a secret value into " + el;
-                        if (!shown) return de ? el + " gesetzt" : "Set " + el;
+                        if (!shown) return de ? "Wert in " + el + " eingetragen (nicht angezeigt)" : "Enter a value into " + el + " (not shown)";
                         return de ? el + " auf " + Q(Short(text ?? ""), lang) + " gesetzt" : "Set " + el + " to " + Q(Short(text ?? ""), lang);
                     case "type":
                         if (secret) return de ? "Geheimen Text in " + el + " getippt" : "Type secret text into " + el;
-                        if (!shown) return de ? "Text in " + el + " getippt" : "Type text into " + el;
+                        if (!shown) return de ? "Text in " + el + " getippt (nicht angezeigt)" : "Type text into " + el + " (not shown)";
                         return de ? Q(Short(text ?? ""), lang) + " in " + el + " getippt" : "Type " + Q(Short(text ?? ""), lang) + " into " + el;
                     default: return (de ? "Aktion " : "Action ") + action + " " + el;
                 }
@@ -127,7 +142,7 @@ static class RecordText
                 }
                 return (de ? "Menü: " : "Menu: ") + path;
             case "close":
-                var title = Short((string)result?["window"]?["title"] ?? WindowName(args?["window"]));
+                var title = Short((string)result?["window"]?["title"] ?? windowTitle ?? WindowName(args?["window"]));
                 return de ? "Fenster " + Q(title, lang) + " geschlossen" : "Close window " + Q(title, lang);
             case "launch":
                 return de ? "Programm " + Q(Short((string)args?["name"]), lang) + " gestartet" : "Start program " + Q(Short((string)args?["name"]), lang);

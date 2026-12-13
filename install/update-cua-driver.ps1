@@ -45,6 +45,7 @@ function Say($m) { Write-Output ('update-cua-driver: ' + $m) }
 $work = $null
 function Quit($code) { if ($work -and (Test-Path -LiteralPath $work)) { cmd /c rmdir /s /q "$work" | Out-Null }; exit $code }
 function Fail($m) { Write-Output ('update-cua-driver: ERROR ' + $m); Quit 1 }
+trap { Write-Output ('update-cua-driver: ERROR ' + $_); Quit 1 }   # terminating errors (download, paths) clean up too
 
 if ($User -notmatch '^[A-Za-z0-9._-]{1,64}$') { Fail "invalid user name '$User'" }
 $profileDir = (Get-CimInstance Win32_UserProfile | Where-Object { (Split-Path $_.LocalPath -Leaf) -ieq $User } | Select-Object -First 1).LocalPath
@@ -61,7 +62,9 @@ if (-not (Test-Path $current)) { Fail "no Cua Driver package installation found 
 # executables run only as a signature-checked copy in an admin-only folder.
 function IsLink($p) { (Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) }
 function AssertPlain($p) { if (IsLink $p) { Fail "$p is a junction or symbolic link: refusing to work through it" } }
-foreach ($d in @((Join-Path $profileDir '.cua-driver'), $pkg, $releases)) { AssertPlain $d }
+# checked at the start and again right before every write (the user could swap a folder during the download)
+function AssertTree { foreach ($d in @((Join-Path $profileDir '.cua-driver'), $pkg, $releases)) { AssertPlain $d } }
+AssertTree
 function Target($p) { $i = Get-Item -LiteralPath $p -Force; if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return ($i.Target | Select-Object -First 1) } return $null }
 function RemoveTree($p) { if (Test-Path -LiteralPath $p) { AssertPlain $p; cmd /c rmdir /s /q "$p" | Out-Null } }   # rmdir /s does not follow junctions inside
 
@@ -97,6 +100,7 @@ $installedDir = Target $current
 Say ("installed: " + (ExeVersion $current) + " (" + $installedDir + ")")
 
 function SwitchTo($dir) {
+    AssertTree
     $old = Target $current
     # remove only the junction itself, never its target
     cmd /c rmdir "$current" | Out-Null
@@ -127,7 +131,7 @@ function Disable-Telemetry {
     $cfgDir = Join-Path $profileDir '.cua-driver'
     $cfg = Join-Path $cfgDir 'config.json'
     $obj = @{}
-    AssertPlain $cfgDir; AssertPlain $cfg
+    AssertTree; AssertPlain $cfg
     if (Test-Path $cfg) {
         try { $j = Get-Content $cfg -Raw | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $obj[$p.Name] = $p.Value } } catch { Say "config.json unreadable, rewriting it with telemetry off only" }
     }
@@ -143,7 +147,7 @@ if ($Rollback) {
     AssertPlain $prevFile
     $prev = (Get-Content -LiteralPath $prevFile -Raw).Trim()
     $relRoot = (Resolve-Path -LiteralPath $releases).Path.TrimEnd('\') + '\'
-    if (-not $prev.StartsWith($relRoot, [StringComparison]::OrdinalIgnoreCase) -or $prev.Substring($relRoot.Length) -notmatch '^[0-9A-Za-z._-]+$') { Fail "current.previous does not name a release folder under $releases" }
+    if (-not $prev.StartsWith($relRoot, [StringComparison]::OrdinalIgnoreCase) -or $prev.Substring($relRoot.Length) -notmatch '^\d+\.\d+\.\d+-[A-Za-z0-9_-]+$') { Fail "current.previous does not name a release folder under $releases" }
     AssertPlain $prev
     if (-not (Test-Path (Join-Path $prev 'cua-driver.exe'))) { Fail "previous release $prev is missing" }
     SwitchTo $prev
@@ -188,6 +192,7 @@ try {
     $v = ExeVersion $exe.Directory.FullName
     if ($v -notmatch [regex]::Escape($Version)) { Fail "unpacked binary reports '$v'" }
     if ($Check) { Say "check only: $v verified, nothing changed"; Quit 0 }
+    AssertTree
     RemoveTree $dest
     # copy, not move: the release folder takes the rights of the user's folder (a move would keep the admin-only ACL)
     Copy-Item -LiteralPath $exe.Directory.FullName -Destination $dest -Recurse

@@ -194,6 +194,12 @@ static class Recorder
         catch (Exception e) { err = e; }
         sw.Stop();
         var target = Uia.LastTargetRect;
+        // remember secret input at once, before any further capture (also by a parallel call on the same window).
+        // A failed call without secret:true counts only if the field was found (something may have been typed).
+        bool typed = (string)args["action"] is "set_value" or "type";
+        bool flagged = args["secret"] is JsonValue fv && fv.TryGetValue<bool>(out var fb) && fb;
+        bool secret = typed && !RecordText.TextShown(args, res, true);
+        if (secret && (res != null || flagged || target != null)) RememberSecret(s, w, target, notes);
         Bitmap after = null;
         try
         {
@@ -208,8 +214,6 @@ static class Recorder
                     after = Grab(afterH, out afterRc, notes, s.Lang, "after");
                 }
             }
-            bool secret = !RecordText.TextShown(args, res, true) && (string)args["action"] is "set_value" or "type";
-            if (secret) RememberSecret(s, w, target, notes);
             if (after != null && !ScrubSecrets(after, afterRc, s))
             {
                 after.Dispose(); after = null;
@@ -269,7 +273,8 @@ static class Recorder
         var secrets = Log.SecretValues(args);
         JsonObject shownArgs;
         try { shownArgs = JsonNode.Parse(Log.Redact(args)) as JsonObject ?? new JsonObject(); } catch { shownArgs = new JsonObject(); }
-        if (RecordText.TextShown(args, res, s.ShowText) && args["text"] is JsonValue tv && tv.TryGetValue<string>(out var txt))
+        // only kraft's own act knows password fields; passed-through calls keep the redacted text
+        if (tool == "act" && RecordText.TextShown(args, res, s.ShowText) && args["text"] is JsonValue tv && tv.TryGetValue<string>(out var txt))
             shownArgs["text"] = txt.Length > 500 ? txt[..500] + "…" : txt;
         var o = new JsonObject
         {

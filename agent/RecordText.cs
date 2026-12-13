@@ -90,6 +90,8 @@ static class RecordText
     {
         if (!showText || args == null) return false;
         if (args["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s) return false;
+        // a failed set_value/type has no result telling whether the field was a password field: do not show the text
+        if (result == null && (string)args["action"] is "set_value" or "type") return false;
         if (result?["target"]?["value"] is JsonValue tv && tv.TryGetValue<string>(out var v) && v == "***") return false;
         return true;
     }
@@ -269,19 +271,22 @@ static class RecordText
     }
 
     /// Markdown summary (for protocols and notes): one heading per step with its after image.
+    /// Text from other programs (window and element names) as Markdown text: no raw HTML for viewers that render it.
+    static string Md(string s) => (s ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+
     public static string Markdown(string label, string lang, string started, IReadOnlyList<Step> steps)
     {
         bool de = NormLang(lang) == "de";
         var sb = new StringBuilder();
-        sb.Append("# ").Append(label != "" ? label : de ? "Aufzeichnung" : "Recording").Append("\n\n")
+        sb.Append("# ").Append(Md(label != "" ? label : de ? "Aufzeichnung" : "Recording")).Append("\n\n")
           .Append(de ? "Beginn: " : "Started: ").Append(started).Append(", ").Append(steps.Count).Append(de ? " Schritte\n\n" : " steps\n\n");
         foreach (var s in steps)
         {
-            sb.Append("## ").Append(s.N).Append(". ").Append(s.Caption).Append("\n\n")
+            sb.Append("## ").Append(s.N).Append(". ").Append(Md(s.Caption)).Append("\n\n")
               .Append(s.Time).Append(", ").Append(EffectLabel(s.Effect, s.Ok ? null : s.Code ?? "error", de ? "de" : "en")).Append("\n\n");
-            if (!s.Ok && !string.IsNullOrEmpty(s.Error)) sb.Append("> ").Append(s.Error.Replace("\n", " ")).Append("\n\n");
+            if (!s.Ok && !string.IsNullOrEmpty(s.Error)) sb.Append("> ").Append(Md(s.Error.Replace("\n", " "))).Append("\n\n");
             var img = s.After ?? s.Before;
-            if (img != null) sb.Append("![").Append(s.N).Append(". ").Append(s.Caption.Replace("]", ")")).Append("](").Append(img).Append(")\n\n");
+            if (img != null) sb.Append("![").Append(s.N).Append(". ").Append(Md(s.Caption).Replace("]", ")")).Append("](").Append(img).Append(")\n\n");
         }
         return sb.ToString();
     }

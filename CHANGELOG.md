@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- `read` returns a `snapshot` ID; `read` with `since` (a snapshot ID or `latest`) returns only the changes (`+` new, `~` changed,
+  `-` removed, or `no change since sN`). Unchanged and changed elements keep their IDs. See `docs/TOOLS.md`.
+- Tool `verify`: checks a list of conditions (`exists`, `value`, `value_contains`, `name`, `enabled`, `toggle`, `selected`,
+  `focused`, `window_open`, `window_closed`) in one call, optionally waiting up to `wait_ms`; values of password fields are
+  never compared. `kraft-call.py batch` stops at a `verify` with `ok:false` and a single call exits with 1.
 - Action recorder, tool `record` (`start`, `stop`, `status`, `list`): every `act`, `menu`, `close`, `launch` and `kill`
   becomes a step with an image of the window before (target element framed and numbered) and after, a caption in English
   or German, effect, timing and errors; changing Cua Driver calls are listed as text-only steps. The report

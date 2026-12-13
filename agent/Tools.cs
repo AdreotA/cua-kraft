@@ -16,7 +16,7 @@ static partial class Tools
         "unchanged; the kraft allowlist does NOT apply to them. Exception: desktop x/y without capture_id are always treated " +
         "as real screen pixels (even after a downscaled get_desktop_state; coordinates from such an image only with capture_id).";
 
-    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "close", "launch", "kill", "screenshot", "probe", "record" };
+    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "verify", "close", "launch", "kill", "screenshot", "probe", "record" };
     /// Core tools and tools from agent/ext (IKraftTool)
     public static bool Own(string name) => CoreNames.Contains(name) || Extensions.Tools.ContainsKey(name);
 
@@ -68,12 +68,14 @@ static partial class Tools
     {
         Tool("windows", "Visible top-level windows of allowed programs (without helper windows, with popup menus, hung, dpi). Fast, no UIA.",
             Obj(("process", T("string", "only this process, e.g. mmc.exe")), ("title_contains", T("string", "Filter")))),
-        Tool("read", "Read window content in one pass, bounded (elements, children per node, depth, time). Returns an indented list with IDs, roles, names, state and patterns.",
+        Tool("read", "Read window content in one pass, bounded (elements, children per node, depth, time). Returns an indented list with IDs, roles, names, state and patterns, and a snapshot ID (see since).",
             Obj(("window", Any(WinDesc)), ("within", Any("only the subtree from this target (" + SelDesc + ")")),
                 ("max_elements", T("integer", "default 400")), ("max_children", T("integer", "children per node, default 40")),
                 ("max_depth", T("integer", "default 30")), ("offset", T("integer", "skip the first n children of the root (page through lists)")),
                 ("timeout_ms", T("integer", "default 4000, max 20000")), ("rects", T("boolean", "append screen rectangles (physical pixels)")),
                 ("format", T("string", "text (default) or json")),
+                ("since", T("string", "snapshot ID from an earlier read of this window (\"s12\") or \"latest\": only the changes (+ new, ~ changed, - removed); " +
+                    "unchanged and changed elements keep their IDs, new ones get new IDs, removed IDs expire. Needs the same within/offset/view/max_*/rects as that read")),
                 ("native", T("boolean", "Win32 child windows only, without UIA (class, control ID, text, combo entries): for windows whose UIA hangs (uia_timeout); automatic while a pending_call blocks the program"))), "window"),
         Tool("find", "Find elements by selector (bounded). Returns IDs for act/menu. Input fields whose UIA name differs from the caption left of " +
             "them carry label (that caption).",
@@ -119,6 +121,13 @@ static partial class Tools
         Tool("wait", "Wait on the machine (polling every 250 ms) until a window or element appears or disappears.",
             Obj(("window", Any(WinDesc)), ("element", Any(SelDesc)), ("gone", T("boolean", "wait for disappearance")),
                 ("timeout_ms", T("integer", "default 10000, max 60000"))), "window"),
+        Tool("verify", "Check conditions in ONE call without operating anything; ok:false is a normal result (failed = number of unmet checks). " +
+            "checks: list of objects with exactly one condition each: {element: <target as in act>, exists|enabled|selected|focused: bool}, " +
+            "{element, value|value_contains|name: text}, {element, toggle: on|off|mixed}, {window_open|window_closed: {title|title_contains|process}} (top-level windows of allowed programs). " +
+            "Each check returns index, ok, actual, expected, reason. Values of password fields are never compared or returned (reason secret_field). " +
+            "wait_ms (default 0, max 30000): check again every 250 ms until all hold.",
+            Obj(("window", Any(WinDesc)), ("checks", T("array", "conditions, see description (at most 50)")),
+                ("wait_ms", T("integer", "default 0, max 30000"))), "checks"),
         Tool("close", "Close a window politely (WindowPattern.Close or WM_CLOSE) and verify. A dialog without a Cancel button (Yes/No box) gives close_refused with its buttons: answer it with act invoke.",
             Obj(("window", Any(WinDesc)), ("verify_ms", T("integer", "default 3000"))), "window"),
         Tool("launch", "Start an allowed program (names from config.json 'launch'); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
@@ -159,6 +168,7 @@ static partial class Tools
             // menu: second attempt after 1.5 s, window of a started program up to 12 s
             "menu" => t("timeout_ms", 10000, 30000) * 2 + t("verify_ms", 2500, 15000) + 16000,
             "wait" => t("timeout_ms", 10000, 60000) + 3000,
+            "verify" => t("wait_ms", 0, 30000) + 15000,
             "launch" => t("timeout_ms", 30000, 60000) + 2000,
             "screenshot" => 15000,
             _ when Extensions.Tools.TryGetValue(name, out var x) => x.Budget(a),
@@ -174,6 +184,7 @@ static partial class Tools
         "act" => Uia.Act(a),
         "menu" => Uia.Menu(a),
         "wait" => Uia.Wait(a),
+        "verify" => Uia.Verify(a),
         "close" => Uia.Close(a),
         "launch" => Server.Launch(a),
         "kill" => Server.Kill(a),

@@ -159,7 +159,7 @@ static class Log
         }
     }
 
-    static readonly HashSet<string> RedactKeys = new(StringComparer.OrdinalIgnoreCase) { "text", "value", "password", "passwort", "kennwort", "secret" };
+    static readonly HashSet<string> RedactKeys = new(StringComparer.OrdinalIgnoreCase) { "text", "value", "value_contains", "password", "passwort", "kennwort", "secret" };
     // stay readable in an object marked "secret": true (tool and action names, never the secret itself)
     static readonly HashSet<string> SecretKeep = new(StringComparer.OrdinalIgnoreCase) { "action", "tool" };
 

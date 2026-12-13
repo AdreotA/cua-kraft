@@ -9,6 +9,7 @@ Tools (name: behavior):
   peek              {"n","pid","calls","secret_sha256","secret_len"}       (readOnlyHint)
   ro_probe          text JSON                                              (readOnlyHint, not a kraft read tool)
   windows, read, find, wait   text JSON echoing the arguments              (kraft read tools)
+  verify            {"ok": args.ok (default true), "failed", "checks"}     (kraft read tool; ok:false is a normal result)
   act               text JSON echoing the arguments                        (not idempotent)
   screenshot        image (PNG) + text JSON
   get_window_state  text + image + text, plus structuredContent
@@ -38,7 +39,7 @@ TOOLS = [
     ("counter", "counter (session state)", False), ("mkid", "create ID", False), ("useid", "use ID", False),
     ("peek", "read state", True), ("ro_probe", "read tool with hint", True),
     ("windows", "windows", False), ("read", "read", False), ("find", "find", False), ("wait", "wait", False),
-    ("act", "act", False), ("screenshot", "image", False), ("get_window_state", "window state", False),
+    ("verify", "verify", False), ("act", "act", False), ("screenshot", "image", False), ("get_window_state", "window state", False),
     ("multi", "two images", False), ("iserr", "tool error", False), ("rpcerr", "protocol error", False),
     ("secret_set", "set secret", False), ("arm", "prepare crash", False),
 ]
@@ -76,6 +77,9 @@ def call(name, a):
                                   "secret_sha256": sec[0] if sec else None, "secret_len": sec[1] if sec else None})]}
     if name in ("ro_probe", "windows", "read", "find", "wait", "act"):
         return {"content": [text({"tool": name, "pid": pid, "calls": S.calls, "args": a})]}
+    if name == "verify":
+        ok = a.get("ok", True)
+        return {"content": [text({"ok": ok, "failed": 0 if ok else 1, "checks": [{"index": 0, "ok": ok}]})]}
     if name == "screenshot":
         fmt = a.get("format") or "jpeg"       # like the real agent: JPEG unless png is requested
         img = ({"type": "image", "mimeType": "image/png", "data": b64(png())} if fmt == "png" else

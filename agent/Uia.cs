@@ -308,12 +308,13 @@ static partial class Uia
         if (whole) root = Root(w);
         else root = Cached(One(w, a["within"], dl, out _));
         var nodes = Walk(root, maxEl, maxDepth, maxKids, offset, dl, out var trunc, tw: a.Str("view") == "raw" ? rawWalker : walker);
-        if (whole) DropRefs((long)w.H);
-        foreach (var n in nodes) n.Id = NewRef(n.E, (long)w.H);
-        var sb = new StringBuilder();
+        // IDs are assigned after the blocks are built: the block of a node (without its ID) is what snapshots compare
+        long hw = (long)w.H;
+        foreach (var n in nodes) n.Id = Decide.IdMark.ToString();
         bool rects = a.Bool("rects", false);
         int nativeRows = 0, rowsTotal = -1;
-        void emit(int i)
+        // Output block of a node: the head (its line, with the ID mark) and the tail (native list rows under it)
+        (string head, string tail) parts(int i)
         {
             var line = Line(nodes[i], rects);
             var ni = nodes[i];
@@ -334,8 +335,7 @@ static partial class Uia
                     line += " items=" + cn + "\n" + new string(' ', (n.Depth + 1) * 2) + "[entries natively, complete" + (cn > 300 ? " up to 300" : "") + ": " + string.Join(" | ", ents) + "]";
                 }
             }
-            sb.Append(line).Append('\n');
-            foreach (var k in nodes[i].Kids) emit(k);
+            var tb = new StringBuilder();
             int uiaRows = Role(n.E) == "List" ? n.Kids.Count(k => Role(nodes[k].E) == "ListItem") : 0;
             if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Native.Class(lh) == "SysListView32"
                 && Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows)
@@ -348,11 +348,11 @@ static partial class Uia
                 if (total > 0)
                 {
                     rowsTotal = Math.Max(rowsTotal, total);
-                    sb.Append(ind).Append("[UIA shows ").Append(uiaRows).Append(" of ").Append(total).Append(" rows; all rows read natively")
+                    tb.Append(ind).Append("[UIA shows ").Append(uiaRows).Append(" of ").Append(total).Append(" rows; all rows read natively")
                       .Append(offset > 0 ? " from offset " + offset : "").Append(", target via {role:ListItem,name}]\n");
                     for (int r = 0; r < rows.Count; r++)
-                        sb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
-                    if (total > offset + rows.Count) sb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
+                        tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
+                    if (total > offset + rows.Count) tb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
                     nativeRows += rows.Count;
                 }
             }
@@ -363,43 +363,108 @@ static partial class Uia
                 {
                     var rows = Native.ListViewRows(h, offset, Math.Max(maxKids, 500), out int total);   // all rows, not only max_children
                     if (total < 0)
-                        sb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
+                        tb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
                     if (total > 0)
                     {
                         var ind = new string(' ', (n.Depth + 1) * 2);
                         rowsTotal = Math.Max(rowsTotal, total);
-                        sb.Append(ind).Append("[read natively: UIA exposes no rows, ").Append(total).Append(" rows; target via {role:ListItem,name}]\n");
+                        tb.Append(ind).Append("[read natively: UIA exposes no rows, ").Append(total).Append(" rows; target via {role:ListItem,name}]\n");
                         for (int r = 0; r < rows.Count; r++)
-                            sb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
-                        if (total > offset + rows.Count) sb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
+                            tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
+                        if (total > offset + rows.Count) tb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
                         nativeRows += rows.Count;
                     }
                 }
             }
+            return (line + "\n", tb.ToString());
         }
-        emit(0);
+        var heads = new string[nodes.Count];
+        var tails = new string[nodes.Count];
+        for (int i = 0; i < nodes.Count; i++) (heads[i], tails[i]) = parts(i);
+        var contents = new string[nodes.Count];
+        for (int i = 0; i < nodes.Count; i++) contents[i] = heads[i] + tails[i];
+        var keys = Decide.NodeKeys(nodes.Select(n => (n.Parent, RidKey(n.E), Role(n.E), S(n.E, P_Name))).ToList());
+
+        string sig = SnapSig(a), sinceReq = a.Str("since");
+        SnapShot old = null;
+        string sinceWhy = null;
+        if (sinceReq != null) old = SnapFind(hw, sig, sinceReq, out sinceWhy);
+        Decide.DiffResult diff = null;
+        if (old != null)
+        {
+            // Same and changed nodes keep their ID (now pointing at the new element), new ones get new IDs, removed ones expire
+            diff = Decide.DiffNodes(old.Nodes, keys.Select((k, i) => (k, contents[i])).ToList());
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var en = diff.Entries[i];
+                if (en.Kind == Decide.DiffKind.Added) nodes[i].Id = NewRef(nodes[i].E, hw);
+                else { nodes[i].Id = en.OldId; SetRef(en.OldId, nodes[i].E, hw); }
+            }
+            foreach (var r in diff.Removed) DropRef(r.Id);
+            if (whole) KeepRefs(hw, nodes.Select(n => n.Id).ToHashSet());   // like a full read: no other ID of the window stays valid
+        }
+        else
+        {
+            if (whole) DropRefs(hw);
+            foreach (var n in nodes) n.Id = NewRef(n.E, hw);
+        }
+        var snap = SnapStore(hw, sig, nodes.Select((n, i) => (keys[i], n.Id, contents[i])).ToList());
+        var sb = new StringBuilder();
+        void emit(int i)
+        {
+            sb.Append(Decide.WithId(heads[i], nodes[i].Id));
+            foreach (var k in nodes[i].Kids) emit(k);
+            sb.Append(tails[i]);
+        }
         var res = new JsonObject
         {
-            ["window"] = w.ToJson(), ["elements"] = nodes.Count, ["truncated"] = trunc, ["ms"] = dl.Ms,
-            ["tree"] = sb.ToString(),
+            ["window"] = w.ToJson(), ["elements"] = nodes.Count, ["truncated"] = trunc, ["ms"] = dl.Ms, ["snapshot"] = snap.Id,
         };
+        if (diff == null) { emit(0); res["tree"] = sb.ToString(); }
+        else
+        {
+            int added = 0, changed = 0;
+            void walkDiff(int i)
+            {
+                var k = diff.Entries[i].Kind;
+                if (k != Decide.DiffKind.Same)
+                {
+                    sb.Append(k == Decide.DiffKind.Added ? "+ " : "~ ").Append(Decide.WithId(contents[i], nodes[i].Id));
+                    if (k == Decide.DiffKind.Added) added++; else changed++;
+                }
+                foreach (var c in nodes[i].Kids) walkDiff(c);
+            }
+            walkDiff(0);
+            foreach (var r in diff.Removed) sb.Append("- ").Append(Decide.WithId(r.Content, r.Id));
+            res["since"] = old.Id;
+            res["changes"] = new JsonObject { ["added"] = added, ["changed"] = changed, ["removed"] = diff.Removed.Count };
+            res["diff"] = added + changed + diff.Removed.Count == 0 ? "no change since " + old.Id : sb.ToString();
+        }
         if (nativeRows > 0) res["native_rows"] = nativeRows;
         if (rowsTotal >= 0) res["rows_total"] = rowsTotal;
+        var hints = new List<string>();
         if (trunc != null || nodes.Any(n => n.More))
-            res["hint"] = "Read was truncated. Target a subtree: read {within:\"<id>\"}; page through long lists with offset; " +
+            hints.Add("Read was truncated. Target a subtree: read {within:\"<id>\"}; page through long lists with offset; " +
                              "limits: max_elements, max_children, max_depth, timeout_ms" +
-                             (web ? "; browser window: the page alone with read {within:{role:\"Document\",index:0}}" : "");
+                             (web ? "; browser window: the page alone with read {within:{role:\"Document\",index:0}}" : "") +
+                             (diff != null ? "; a truncated read can show elements as added/removed that were only cut off" : ""));
+        if (sinceWhy != null) hints.Add("since ignored, full read: " + sinceWhy);
+        if (hints.Count > 0) res["hint"] = string.Join(". ", hints);
         if (a.Str("format") == "json")
         {
             var arr = new JsonArray();
-            foreach (var n in nodes)
+            for (int i = 0; i < nodes.Count; i++)
             {
+                if (diff != null && diff.Entries[i].Kind == Decide.DiffKind.Same) continue;
+                var n = nodes[i];
                 var d = Describe(n.E, n.Id);
                 d["depth"] = n.Depth;
+                if (diff != null) d["change"] = diff.Entries[i].Kind == Decide.DiffKind.Added ? "added" : "changed";
                 if (Get(n.E, P_Rect) is double[] r && r.Length == 4) d["rect"] = new JsonArray((int)r[0], (int)r[1], (int)r[2], (int)r[3]);
                 arr.Add(d);
             }
             res["list"] = arr;
+            if (diff != null) res["removed"] = new JsonArray(diff.Removed.Select(r => (JsonNode)r.Id).ToArray());
         }
         return res;
     }

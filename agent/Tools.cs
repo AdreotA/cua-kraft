@@ -184,7 +184,7 @@ static partial class Tools
         "act" => Uia.Act(a),
         "menu" => Uia.Menu(a),
         "wait" => Uia.Wait(a),
-        "verify" => Uia.Verify(a),
+        "verify" => Uia.VerifyChecks(a),
         "close" => Uia.Close(a),
         "launch" => Server.Launch(a),
         "kill" => Server.Kill(a),

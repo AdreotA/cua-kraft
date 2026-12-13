@@ -115,7 +115,7 @@ static partial class Uia
         return s;
     }
 
-    public static JsonObject Verify(JsonObject a)
+    public static JsonObject VerifyChecks(JsonObject a)
     {
         var checks = ParseChecks(a);
         int waitMs = Math.Clamp(a.Int("wait_ms", 0), 0, 30000);

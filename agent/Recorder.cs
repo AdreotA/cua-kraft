@@ -46,7 +46,7 @@ static class Recorder
     public static bool Active { get { Resume(); lock (gate) return cur != null; } }
 
     /// Extra time budget for a recorded call (two captures, PrintWindow may need several tries).
-    public static int ExtraBudget(string tool) => RecordText.Mutating.Contains(tool) && Active ? 10000 : 0;
+    public static int ExtraBudget(string tool) => RecordText.Records(tool) && Active ? 10000 : 0;
 
     // ------------------------------------------------------------ Tool
 
@@ -150,7 +150,7 @@ static class Recorder
         {
             if (!resumed) ResumeLocked();
             s = cur;
-            record = s != null && RecordText.Mutating.Contains(name);
+            record = s != null && RecordText.Records(name);
             n = record ? ++s.Steps : 0;
             if (record && n > s.MaxSteps)
             {
@@ -166,7 +166,8 @@ static class Recorder
         IntPtr owner = w?.Owner ?? IntPtr.Zero;
         Bitmap before = null;
         Native.RECT beforeRc = default;
-        if (s.Images == "both" && w != null) before = Grab(w.H, out beforeRc, notes, s.Lang, "before");
+        bool check = RecordText.Checks.Contains(name);
+        if (s.Images == "both" && w != null && !check) before = Grab(w.H, out beforeRc, notes, s.Lang, "before");
         Uia.LastTargetRect = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         JsonObject res = null;
@@ -200,7 +201,7 @@ static class Recorder
                                              : "after image omitted: secret input, field position unknown");
                 }
             }
-            if (target != null)
+            if (target != null && !check)
             {
                 if (before != null) Frame(before, beforeRc, target, n);
                 else if (after != null && !secret) Frame(after, afterRc, target, n);
@@ -262,6 +263,13 @@ static class Recorder
             ["ok"] = err == null, ["ms"] = ms, ["arguments"] = shownArgs,
         };
         if (res?["effect"] is JsonNode ef) o["effect"] = ef.DeepClone();
+        if (RecordText.Checks.Contains(tool) && res != null)
+        {
+            o["effect"] = (bool?)res["ok"] == true ? "verified" : "verify_failed";
+            if ((bool?)res["ok"] != true && res["checks"] is JsonArray ca)
+                o["note"] = string.Join("; ", ca.OfType<JsonObject>().Where(c => (bool?)c["ok"] != true)
+                    .Select(c => "#" + c["index"] + " " + ((string)c["reason"] ?? "not met")).Take(5));
+        }
         if (res?["target"] is JsonObject t)
         {
             var to = new JsonObject();
@@ -273,7 +281,7 @@ static class Recorder
         else if (err != null) { o["code"] = "error"; o["error"] = Log.Scrub(err.GetType().Name + ": " + err.Message, secrets); }
         if (w != null) o["window"] = new JsonObject { ["title"] = w.Title, ["process"] = w.Proc };
         o["images"] = new JsonObject { ["before"] = before, ["after"] = after };
-        if (notes.Count > 0) o["note"] = string.Join("; ", notes);
+        if (notes.Count > 0) o["note"] = o["note"] is JsonNode prev ? (string)prev + "; " + string.Join("; ", notes) : string.Join("; ", notes);
         return o;
     }
 

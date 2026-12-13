@@ -356,7 +356,7 @@ static class Decide
         for (int i = 0; i < now.Count; i++)
         {
             if (byKey.TryGetValue(now[i].key, out var o) && used.Add(o))
-                entries[i] = new DiffEntry(now[i].key, old[o].content == now[i].content ? DiffKind.Same : DiffKind.Changed, old[o].id);
+                entries[i] = new DiffEntry(now[i].key, Comparable(old[o].content) == Comparable(now[i].content) ? DiffKind.Same : DiffKind.Changed, old[o].id);
             else entries[i] = new DiffEntry(now[i].key, DiffKind.Added, null);
         }
         var removed = new List<DiffRemoved>();
@@ -364,6 +364,12 @@ static class Decide
             if (!used.Contains(i)) removed.Add(new DiffRemoved(old[i].key, old[i].id, old[i].content));
         return new DiffResult(entries, removed);
     }
+
+    /// Block content for the same/changed decision: without the read-progress marks "[+more children]" and "[not read]".
+    /// They say how far this read got (time, depth), not what the element shows; with them, a node read one level
+    /// deeper than last time counted as changed.
+    public static string Comparable(string content) =>
+        content.Replace(" [+more children]", "").Replace(" [not read]", "");
 
     /// The block of a node with its ID put in (the first mark).
     public static string WithId(string content, string id)

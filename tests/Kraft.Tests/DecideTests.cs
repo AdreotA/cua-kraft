@@ -322,6 +322,17 @@ public class DecideTests
         Assert.All(r.Entries, e => Assert.Equal(Decide.DiffKind.Same, e.Kind));
     }
 
+    // How far a read got is no change of the element (measured noise: 22 "changed" after expanding a tree item).
+    [Fact]
+    public void DiffIgnoresReadProgressMarks()
+    {
+        var r = Decide.DiffNodes(Old(("a", "e1", "TreeItem \"Personal\" [+more children]"), ("b", "e2", "Pane [not read]")),
+                                 Now(("a", "TreeItem \"Personal\""), ("b", "Pane")));
+        Assert.All(r.Entries, e => Assert.Equal(Decide.DiffKind.Same, e.Kind));
+        var c = Decide.DiffNodes(Old(("a", "e1", "Edit =\"1\" [not read]")), Now(("a", "Edit =\"2\"")));
+        Assert.Equal(Decide.DiffKind.Changed, c.Entries[0].Kind);
+    }
+
     [Fact]
     public void DiffRepeatedKeyIsMatchedOnce()
     {

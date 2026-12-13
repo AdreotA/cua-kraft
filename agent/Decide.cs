@@ -300,4 +300,134 @@ static class Decide
         if (known && startedNow != startedAtLaunch) return KillVerdict.Exited;
         return known || handleHeld ? KillVerdict.Kill : KillVerdict.Refuse;
     }
+
+    // ------------------------------------------------------------ diff reads (read since)
+
+    /// Marks the place of the ID in the text block of a node, so that the block can be compared without it.
+    public const char IdMark = '\u0001';
+
+    /// Identity keys of the nodes of one read (parents come before their children). A node with a UIA RuntimeId is
+    /// identified by it ("r<rid>"); without one by its path: key of the parent + role + name + index among the earlier
+    /// siblings with the same role and name. Keys are unique within the read (a repeated key gets "#2", "#3", ...).
+    public static string[] NodeKeys(IReadOnlyList<(int parent, string rid, string role, string name)> nodes)
+    {
+        var keys = new string[nodes.Count];
+        var seen = new HashSet<string>();
+        var sibling = new Dictionary<string, int>();
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            string k;
+            if (!string.IsNullOrEmpty(n.rid)) k = "r" + n.rid;
+            else
+            {
+                var b = (n.parent >= 0 && n.parent < i ? keys[n.parent] : "") + "/" + n.role + ":" + n.name;
+                sibling.TryGetValue(b, out var c);
+                sibling[b] = c + 1;
+                k = b + "[" + c + "]";
+            }
+            if (!seen.Add(k))
+            {
+                int d = 2;
+                while (!seen.Add(k + "#" + d)) d++;
+                k += "#" + d;
+            }
+            keys[i] = k;
+        }
+        return keys;
+    }
+
+    public enum DiffKind { Same, Changed, Added }
+    /// One node of the new read: kind, and for Same/Changed the ID it keeps from the old snapshot.
+    public record DiffEntry(string Key, DiffKind Kind, string OldId);
+    /// A node of the old snapshot that is gone, with its old ID and block.
+    public record DiffRemoved(string Key, string Id, string Content);
+    public record DiffResult(DiffEntry[] Entries, List<DiffRemoved> Removed);
+
+    /// Compares the new read with an old snapshot. old: nodes of the old snapshot in order (key, ID, block without ID);
+    /// now: nodes of the new read in order (key, block without ID). Entries are in the order of now. A key that occurs
+    /// more than once is matched once (the later ones count as new). Removed are in the order of the old snapshot.
+    public static DiffResult DiffNodes(IReadOnlyList<(string key, string id, string content)> old, IReadOnlyList<(string key, string content)> now)
+    {
+        var byKey = new Dictionary<string, int>();
+        for (int i = 0; i < old.Count; i++) byKey.TryAdd(old[i].key, i);
+        var used = new HashSet<int>();
+        var entries = new DiffEntry[now.Count];
+        for (int i = 0; i < now.Count; i++)
+        {
+            if (byKey.TryGetValue(now[i].key, out var o) && used.Add(o))
+                entries[i] = new DiffEntry(now[i].key, old[o].content == now[i].content ? DiffKind.Same : DiffKind.Changed, old[o].id);
+            else entries[i] = new DiffEntry(now[i].key, DiffKind.Added, null);
+        }
+        var removed = new List<DiffRemoved>();
+        for (int i = 0; i < old.Count; i++)
+            if (!used.Contains(i)) removed.Add(new DiffRemoved(old[i].key, old[i].id, old[i].content));
+        return new DiffResult(entries, removed);
+    }
+
+    /// The block of a node with its ID put in (the first mark).
+    public static string WithId(string content, string id)
+    {
+        int i = content.IndexOf(IdMark);
+        return i < 0 ? content : content.Remove(i, 1).Insert(i, id ?? "");
+    }
+
+    // ------------------------------------------------------------ verify
+
+    /// What was read from the element a check is about (Value null: no value pattern; Secret: password field or a field
+    /// a secret was written into; null flags: the element has no such state).
+    public record CheckActual(bool Exists, bool Secret, string Name, string Value, bool? Enabled, string Toggle, bool? Selected, bool? Focused);
+    public record CheckOutcome(bool Ok, string Actual, string Expected, string Reason);
+
+    public static readonly string[] CheckKinds =
+        { "exists", "value", "value_contains", "name", "enabled", "toggle", "selected", "focused", "window_open", "window_closed" };
+
+    /// Longest value shown in "actual".
+    public const int ActualMax = 200;
+
+    static string Cut(string s) => s == null ? null : s.Length > ActualMax ? s[..ActualMax] + "…" : s;
+    static string Yn(bool b) => b ? "true" : "false";
+
+    /// Judges one condition of verify against what was read. kind is one of CheckKinds except the window kinds;
+    /// expected is the wanted text ("true"/"false" for flags). Value comparisons on a secret field are refused with
+    /// reason "secret_field" and say nothing about the value (no actual, no match result): otherwise a password could be
+    /// guessed with repeated checks.
+    public static CheckOutcome EvalCheck(string kind, string expected, CheckActual a)
+    {
+        if (kind == "exists")
+        {
+            bool want = expected == "true";
+            return new(a.Exists == want, Yn(a.Exists), expected, a.Exists == want ? null : want ? "not_found" : "still_present");
+        }
+        if (!a.Exists) return new(false, null, expected, "not_found");
+        switch (kind)
+        {
+            case "value":
+            case "value_contains":
+                if (a.Secret) return new(false, null, null, "secret_field");
+                if (a.Value == null) return new(false, null, expected, "no_value");
+                bool hit = kind == "value" ? a.Value == expected : a.Value.Contains(expected ?? "", StringComparison.Ordinal);
+                return new(hit, Cut(a.Value), expected, hit ? null : "mismatch");
+            case "name":
+                bool nm = Norm(a.Name) == Norm(expected);
+                return new(nm, Cut(a.Name), expected, nm ? null : "mismatch");
+            case "enabled": return Flag(a.Enabled, expected, "no_state");
+            case "selected": return Flag(a.Selected, expected, "no_selection_pattern");
+            case "focused": return Flag(a.Focused, expected, "no_state");
+            case "toggle":
+                if (a.Toggle == null) return new(false, null, expected, "no_toggle_pattern");
+                bool tg = string.Equals(a.Toggle, expected, StringComparison.OrdinalIgnoreCase);
+                return new(tg, a.Toggle, expected, tg ? null : "mismatch");
+            default: return new(false, null, expected, "bad_check");
+        }
+    }
+
+    static CheckOutcome Flag(bool? actual, string expected, string missing) =>
+        actual == null ? new(false, null, expected, missing)
+                       : new(Yn(actual.Value) == expected, Yn(actual.Value), expected, Yn(actual.Value) == expected ? null : "mismatch");
+
+    /// Window condition: matches = number of allowed top-level windows that fit the filter.
+    public static CheckOutcome EvalWindowCheck(bool wantOpen, int matches) =>
+        new(wantOpen ? matches > 0 : matches == 0, matches.ToString(), wantOpen ? "open" : "closed",
+            wantOpen ? (matches > 0 ? null : "no_window") : (matches == 0 ? null : "still_open"));
 }

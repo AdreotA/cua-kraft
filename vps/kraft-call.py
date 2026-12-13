@@ -3,7 +3,7 @@
 
   kraft-call.py <host> list                              tools (kraft and passed-through cua-driver tools)
   kraft-call.py <host> <tool> '<json>' [--out <path>]    one call
-  kraft-call.py <host> batch '[{"tool":..,"args":{..},"out":"<path>"}, ...]'   several steps, stops at the first error
+  kraft-call.py <host> batch '[{"tool":..,"args":{..},"out":"<path>"}, ...]'   several steps, stops at the first error or failed verify
   kraft-call.py serve <host>                             session daemon (normally starts by itself)
   kraft-call.py status|stop <host>                       check daemon (exit code 3 = stopped) / stop it
   kraft-call.py mcp <host>                               stdio MCP bridge (for MCP clients, see kraft-remote.sh)
@@ -18,11 +18,13 @@
 
 Hosts: from hosts.json (first existing file): $KRAFT_HOSTS, <folder of this script>/hosts.json,
        ~/.config/cua-kraft/hosts.json. Format and example: examples/hosts.json, CUSTOMIZING.md.
-Output: the agent's JSON (per step), exit code 0 ok, 1 isError/runtime error, 2 usage error.
+Output: the agent's JSON (per step), exit code 0 ok, 1 isError/runtime error/verify with ok:false, 2 usage error.
+        verify is a normal result when a condition is not met ({"ok":false,...}); the client treats it like an error:
+        a batch stops there, the step carries "verify_failed":true, exit code 1.
         Agent errors (JSON-RPC error) go unchanged to stderr: "kraft-call: error: {...}".
 Log: <log_dir>/kraft-call.jsonl (without texts/values), field "via" = daemon | direct. log_dir from hosts.json,
      default ~/.local/state/cua-kraft.
-Tools: windows, read, find, act, menu, wait, close, launch, kill, screenshot (descriptions: kraft-call.py <host> list).
+Tools: windows, read, find, act, menu, wait, verify, close, launch, kill, screenshot (descriptions: kraft-call.py <host> list).
 screenshot: desktop image only with desktop:true; without window and without desktop:true the result is bad_args.
 
 Passthrough: names kraft does not know go unchanged to cua-driver (arguments as there), e.g.
@@ -52,7 +54,7 @@ Session and IDs: an MCP session belongs to ONE connection. IDs like e12 are only
     (fallback <run_dir>, default <log_dir>/run; folder 700, socket 600), log <log_dir>/kraft-daemon-<host>.log
     (only method, tool name, duration). Clients are served one after another.
   - If the connection drops, the daemon re-establishes it. Idempotent calls (tools/list, windows, read, find,
-    wait, screenshot and tools with annotations.readOnlyHint) are retried once. Anything else that was already
+    wait, verify, screenshot and tools with annotations.readOnlyHint) are retried once. Anything else that was already
     sent reports "result unknown" (exit code 1) and is NOT retried: check the state first. In a batch, a
     reconnect aborts the remaining steps because their IDs would be invalid.
   - If the daemon is unusable before the request was sent, the call takes the direct path (own session per
@@ -107,7 +109,7 @@ RUNDIR = (os.environ.get("KRAFT_CALL_RUNDIR")
 LOST = -32099      # daemon: connection lost during the call, result unknown
 UNAVAIL = -32098   # daemon: connection cannot be restored, daemon exits
 RESET = -32097     # daemon: session was re-established, the client's IDs are invalid
-IDEMPOTENT_TOOLS = ("windows", "read", "find", "wait", "screenshot")
+IDEMPOTENT_TOOLS = ("windows", "read", "find", "wait", "verify", "screenshot")
 REDACT_KEYS = ("text", "value", "password", "passwort", "kennwort", "secret")
 SECRETS = []       # secrets of this process, only for scrub()
 
@@ -719,6 +721,11 @@ def execute(conn, host, tool, args, out, secret, secret_field, results):
         results.append(res)
         if res["isError"]:
             status, rc = "isError:" + st["tool"], 1
+            break
+        if st["tool"] == "verify" and isinstance(res["result"], dict) and res["result"].get("ok") is False:
+            # a verify that does not hold is a normal agent result, but for a script it ends the run like an error
+            res["verify_failed"] = True
+            status, rc = "verify_failed", 1
             break
     return rc, status, None
 

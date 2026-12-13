@@ -172,6 +172,30 @@ class Direct(unittest.TestCase):
         self.assertEqual(j(out)["result"]["code"], "unknown_id")
         self.assertEqual(kc("fake", "batch", '{"tool":"x"}', daemon=False)[0], 2)
 
+    def test_06_verify_false_stops_batch_like_an_error(self):
+        steps = [{"tool": "counter"}, {"tool": "verify", "args": {"ok": True}}, {"tool": "counter"}]
+        rc, out, err = kc("fake", "batch", json.dumps(steps), daemon=False)
+        self.assertEqual(rc, 0, err)
+        r = j(out)
+        self.assertEqual(len(r), 3)
+        self.assertNotIn("verify_failed", r[1])
+        steps = [{"tool": "counter"}, {"tool": "verify", "args": {"ok": False}}, {"tool": "counter"}]
+        rc, out, err = kc("fake", "batch", json.dumps(steps), daemon=False)
+        self.assertEqual(rc, 1)
+        r = j(out)
+        self.assertEqual([x["tool"] for x in r], ["counter", "verify"])      # third step not run
+        self.assertTrue(r[1]["verify_failed"])
+        self.assertFalse(r[1]["isError"])
+        self.assertFalse(r[1]["result"]["ok"])
+        self.assertEqual(log_entries()[-1]["status"], "verify_failed")
+        # single call: exit code 1 as well, ok:true stays 0
+        rc, out, err = kc("fake", "verify", '{"ok":false}', daemon=False)
+        self.assertEqual(rc, 1)
+        self.assertTrue(j(out)["verify_failed"])
+        rc, out, err = kc("fake", "verify", '{}', daemon=False)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("verify_failed", j(out))
+
 
 class RecordFetch(unittest.TestCase):
     def test_scp_argv_uses_root_and_ssh_options(self):

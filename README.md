@@ -19,6 +19,7 @@
 |---|---|
 | `windows`, `read`, `find` | List allowed windows, read bounded UI trees (with short IDs like `e12`), or query controls by selector. |
 | `act`, `menu` | Invoke buttons, toggle checkboxes, select rows/tabs, set text/dates, or run full menu/context-menu paths in one call. |
+| `verify` | Check several conditions (element state, value, window open/closed) in one call; `read` with `since` returns only changes. |
 | `wait`, `close`, `launch`, `kill` | Wait for windows/elements, close politely, start configured programs, and stop only processes started by kraft. |
 | `screenshot` | DPI-correct window or desktop capture (screen crop or `PrintWindow`), with optional redaction filters. |
 

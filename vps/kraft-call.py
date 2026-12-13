@@ -791,6 +791,8 @@ def record_fetch(host, argv):
                            capture_output=True, text=True)
         try:
             listing = json.loads(r.stdout)
+            if isinstance(listing.get("result"), dict):
+                listing = listing["result"]
             sessions = listing.get("sessions") or []
             session = (listing.get("recording") if argv[0] == "current" else None) or (sessions[0]["session"] if sessions else None)
         except (ValueError, KeyError, IndexError, AttributeError):

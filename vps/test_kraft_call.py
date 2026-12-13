@@ -227,6 +227,25 @@ class RecordFetch(unittest.TestCase):
         self.assertIn("root", err)
 
 
+    def test_latest_reads_wrapped_listing(self):
+        # kraft-call prints {"tool":..,"result":{"sessions":[..]}}; record-fetch must look inside "result".
+        from unittest import mock
+        m = load_module()
+        calls = []
+        listing = json.dumps({"tool": "record", "isError": False, "result": {
+            "sessions": [{"session": "20261213-104200-export", "steps": 3}], "recording": None}})
+
+        def run(argv, **kw):
+            calls.append(argv)
+            if argv[0] == "scp":
+                return subprocess.CompletedProcess(argv, 1, "", "denied")
+            return subprocess.CompletedProcess(argv, 0, listing, "")
+        with mock.patch.object(m.subprocess, "run", side_effect=run):
+            rc = m.record_fetch("pc2", ["latest", os.path.join(TMP, "rf-latest")])
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls[-1][0], "scp")
+        self.assertTrue(calls[-1][-2].endswith("/recordings/20261213-104200-export"))
+
 class Images(unittest.TestCase):
     def setUp(self):
         self.d = os.path.join(TMP, "img-" + self._testMethodName)

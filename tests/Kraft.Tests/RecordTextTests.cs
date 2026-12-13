@@ -45,6 +45,22 @@ public class RecordTextTests
         var res = O("{\"target\":{\"role\":\"Edit\",\"name\":\"PIN\",\"value\":\"***\"}}");
         Assert.False(RecordText.TextShown(a, res, true));
         Assert.DoesNotContain("Hunter2", RecordText.Caption("act", a, res, "en", true));
+        // Masked by the field, not flagged secret by the caller: say the text is hidden, do not call it a secret.
+        var sv = O("{\"action\":\"set_value\",\"target\":\"e9\",\"text\":\"Microsoft\"}");
+        Assert.Equal("Wert in Feld „PIN“ eingetragen (nicht angezeigt)", RecordText.Caption("act", sv, res, "de", true));
+    }
+
+    // close reports no title of its own; the recorder passes the title it looked up before the window closed.
+    [Fact]
+    public void CloseCaptionUsesWindowTitle()
+    {
+        var a = O("{\"window\":1704666}");
+        Assert.Equal("Fenster „Find Certificates“ geschlossen", RecordText.Caption("close", a, O("{\"effect\":\"window_closed\"}"), "de", true, "Find Certificates"));
+        Assert.Equal("Close window \"1704666\"", RecordText.Caption("close", a, null, "en", true));
+        Assert.Equal("erledigt", RecordText.EffectLabel(null, null, "de"));
+        Assert.Equal("Fehler: nicht gefunden", RecordText.EffectLabel(null, "not_found", "de"));
+        Assert.Equal("error: not_found", RecordText.EffectLabel(null, "not_found", "en"));
+        Assert.Equal("Fehler: odd_code", RecordText.EffectLabel(null, "odd_code", "de"));
     }
 
     [Fact]

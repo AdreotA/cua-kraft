@@ -14,7 +14,7 @@
   (`index.html`, light and dark, step navigation), `steps.md` and `steps.json` are rewritten after every step in
   `<root>\recordings\<session>` (readable only by the agent's account, SYSTEM and Administrators) and a running
   recording continues after an agent restart. Secret input is never written as text and its field is blacked out in the
-  after image. Config switch `recording` (default true).
+  after image and every later image while its window exists. Config switch `recording` (default true).
 - `kraft-call.py <host> record-fetch <session|latest> [<dir>]` copies a recording to the controller via scp.
 
 ### Documentation

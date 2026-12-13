@@ -196,7 +196,7 @@ static class Recorder
         var target = Uia.LastTargetRect;
         // remember secret input at once, before any further capture (also by a parallel call on the same window).
         // A failed call without secret:true counts only if the field was found (something may have been typed).
-        bool typed = (string)args["action"] is "set_value" or "type";
+        bool typed = args["action"] is JsonValue av && av.TryGetValue<string>(out var act) && act is "set_value" or "type";
         bool flagged = args["secret"] is JsonValue fv && fv.TryGetValue<bool>(out var fb) && fb;
         bool secret = typed && !RecordText.TextShown(args, res, true);
         if (secret && (res != null || flagged || target != null)) RememberSecret(s, w, target, notes);

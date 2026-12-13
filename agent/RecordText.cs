@@ -91,7 +91,7 @@ static class RecordText
         if (!showText || args == null) return false;
         if (args["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s) return false;
         // a failed set_value/type has no result telling whether the field was a password field: do not show the text
-        if (result == null && (string)args["action"] is "set_value" or "type") return false;
+        if (result == null && args["action"] is JsonValue av && av.TryGetValue<string>(out var act) && act is "set_value" or "type") return false;
         if (result?["target"]?["value"] is JsonValue tv && tv.TryGetValue<string>(out var v) && v == "***") return false;
         return true;
     }

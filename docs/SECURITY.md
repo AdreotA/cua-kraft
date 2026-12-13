@@ -35,8 +35,9 @@
 - **Recordings:** The action recorder (`record`) stores window images of allowlisted programs only (they go through the
   same capture path and capture filters as `screenshot`) in `<root>\recordings`, a folder readable only by the agent's
   account, SYSTEM and Administrators (no inherited Users access). Secret input (`"secret": true`, password fields) is
-  never written as text, and the field is blacked out in the after image; if its position is unknown, the after image
-  is left out. Forwarded Cua Driver calls appear as text-only steps. Switch the recorder off with `"recording": false`.
+  never written as text, and the field is blacked out in the after image and in every later image while its window
+  exists (the field keeps showing the text); if its position is unknown, no image overlapping that window is kept.
+  The field is tracked relative to its window: if the dialog re-lays out its controls, check the report before sharing. Forwarded Cua Driver calls appear as text-only steps. Switch the recorder off with `"recording": false`.
   Delete recordings you no longer need: they may show anything those windows showed.
 - **Deadlines:** Every call runs on its own worker thread with a deadline; hung UI providers lead to `timeout`, not a
   stuck agent.

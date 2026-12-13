@@ -16,7 +16,8 @@ namespace Kraft;
 ///
 /// Privacy: images go through Capture.Run (allowlist, capture filters from extensions); windows of processes outside the
 /// allowlist are never captured. Secret input (secret:true, password fields) is never shown as text, and the field is
-/// blacked out in the after image (no after image if its position is unknown). The folder <root>\recordings is readable
+/// blacked out in this and every later image while its window exists (images overlapping that window are dropped if
+/// the field position is unknown). The folder <root>\recordings is readable
 /// only by the agent's account, SYSTEM and Administrators (not by other users like the program folder).
 /// The state survives an agent restart (idle exit): recordings\active.json.
 static class Recorder
@@ -32,6 +33,16 @@ static class Recorder
         public bool ShowText = true;
         public int MaxSteps = 300, Steps;
         public List<JsonObject> Entries = new();
+        public List<SecretField> Secrets = new();
+    }
+
+    /// A field that received secret input: blacked out in every later image while its window exists, because the
+    /// field keeps showing the text (only password fields mask it). Rel: field rectangle relative to the window
+    /// [dx, dy, w, h]; null when the position is unknown, then no image that overlaps the window is kept.
+    sealed class SecretField
+    {
+        public long Hwnd;
+        public double[] Rel;
     }
 
     static readonly JsonSerializerOptions JsonOpt = new()
@@ -168,6 +179,13 @@ static class Recorder
         Native.RECT beforeRc = default;
         bool check = RecordText.Checks.Contains(name);
         if (s.Images == "both" && w != null && !check) before = Grab(w.H, out beforeRc, notes, s.Lang, "before");
+        // scrub right away: the action may close the window, and with it the record of where its secret field is
+        if (before != null && !ScrubSecrets(before, beforeRc, s))
+        {
+            before.Dispose(); before = null;
+            notes.Add(s.Lang == "de" ? "Vorher-Bild weggelassen: enthält eine geheime Eingabe an unbekannter Stelle"
+                                     : "before image omitted: contains secret input at an unknown position");
+        }
         Uia.LastTargetRect = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         JsonObject res = null;
@@ -191,15 +209,12 @@ static class Recorder
                 }
             }
             bool secret = !RecordText.TextShown(args, res, true) && (string)args["action"] is "set_value" or "type";
-            if (secret && after != null)
+            if (secret) RememberSecret(s, w, target, notes);
+            if (after != null && !ScrubSecrets(after, afterRc, s))
             {
-                if (target != null && Redact(after, afterRc, target)) { }
-                else
-                {
-                    after.Dispose(); after = null;
-                    notes.Add(s.Lang == "de" ? "Nachher-Bild weggelassen: geheime Eingabe, Feldposition unbekannt"
-                                             : "after image omitted: secret input, field position unknown");
-                }
+                after.Dispose(); after = null;
+                notes.Add(s.Lang == "de" ? "Nachher-Bild weggelassen: enthält eine geheime Eingabe an unbekannter Stelle"
+                                         : "after image omitted: contains secret input at an unknown position");
             }
             if (target != null && !check)
             {
@@ -259,7 +274,7 @@ static class Recorder
         var o = new JsonObject
         {
             ["step"] = n, ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["timestamp"] = DateTime.Now.ToString("o"),
-            ["tool"] = tool, ["caption"] = RecordText.Caption(tool, args, res, s.Lang, s.ShowText),
+            ["tool"] = tool, ["caption"] = RecordText.Caption(tool, args, res, s.Lang, s.ShowText, w?.Title),
             ["ok"] = err == null, ["ms"] = ms, ["arguments"] = shownArgs,
         };
         if (res?["effect"] is JsonNode ef) o["effect"] = ef.DeepClone();
@@ -331,6 +346,45 @@ static class Recorder
                                    (int)Math.Ceiling(t[0] + t[2]) - rc.Left + inflate, (int)Math.Ceiling(t[1] + t[3]) - rc.Top + inflate);
         r.Intersect(new Rectangle(0, 0, b.Width, b.Height));
         return r.Width > 0 && r.Height > 0 ? r : null;
+    }
+
+    /// Remembers where secret input went (window-relative), so later images of that window black it out as well.
+    static void RememberSecret(Session s, Win w, double[] target, List<string> notes)
+    {
+        if (w == null) return;
+        double[] rel = null;
+        if (target is { Length: 4 } && Native.GetWindowRect(w.H, out var wr))
+            rel = new[] { target[0] - wr.Left, target[1] - wr.Top, target[2], target[3] };
+        lock (gate)
+        {
+            if (cur != s) return;
+            s.Secrets.RemoveAll(f => f.Hwnd == (long)w.H && f.Rel != null && rel != null && f.Rel.SequenceEqual(rel));
+            s.Secrets.Add(new SecretField { Hwnd = (long)w.H, Rel = rel });
+            SaveActive();
+        }
+    }
+
+    /// Blacks out every remembered secret field that lies in the image (screen coordinates). False: the image overlaps
+    /// a window with secret input at an unknown position and must not be kept. Fields of closed windows are forgotten.
+    static bool ScrubSecrets(Bitmap b, Native.RECT rc, Session s)
+    {
+        lock (gate)
+        {
+            int before = s.Secrets.Count;
+            s.Secrets.RemoveAll(f => !Native.IsWindow((IntPtr)f.Hwnd));
+            if (s.Secrets.Count != before && cur == s) SaveActive();
+            foreach (var f in s.Secrets)
+            {
+                if (!Native.GetWindowRect((IntPtr)f.Hwnd, out var wr)) return false;
+                if (f.Rel == null)
+                {
+                    if (wr.Left < rc.Right && rc.Left < wr.Right && wr.Top < rc.Bottom && rc.Top < wr.Bottom) return false;
+                    continue;
+                }
+                Redact(b, rc, new[] { wr.Left + f.Rel[0], wr.Top + f.Rel[1], f.Rel[2], f.Rel[3] });
+            }
+            return true;
+        }
     }
 
     static bool Redact(Bitmap b, Native.RECT rc, double[] t)
@@ -432,6 +486,11 @@ static class Recorder
         {
             ["session"] = cur.Id, ["label"] = cur.Label, ["lang"] = cur.Lang, ["images"] = cur.Images, ["show_text"] = cur.ShowText,
             ["max_steps"] = cur.MaxSteps, ["steps"] = cur.Steps, ["started"] = cur.Started,
+            // positions only, never values
+            ["secret_fields"] = new JsonArray(cur.Secrets.Select(f => (JsonNode)new JsonObject
+            {
+                ["hwnd"] = f.Hwnd, ["rel"] = f.Rel == null ? null : new JsonArray(f.Rel.Select(x => (JsonNode)x).ToArray()),
+            }).ToArray()),
         };
         try { File.WriteAllText(ActiveFile, o.ToJsonString(JsonOpt)); }
         catch (Exception e) { Log.Write("record: active.json not written: " + e.Message); }
@@ -464,6 +523,12 @@ static class Recorder
             }
             catch { }
             s.Steps = Math.Max(s.Steps, s.Entries.Count == 0 ? 0 : (int?)s.Entries[^1]["step"] ?? 0);
+            if (o["secret_fields"] is JsonArray sf)
+                foreach (var f in sf.OfType<JsonObject>())
+                {
+                    var rel = f["rel"] is JsonArray ra && ra.Count == 4 ? ra.Select(x => (double)x).ToArray() : null;
+                    if (f["hwnd"] != null) s.Secrets.Add(new SecretField { Hwnd = (long)f["hwnd"], Rel = rel });
+                }
             cur = s;
             Log.Write("record resumed " + id + " steps=" + s.Steps);
         }

@@ -8,7 +8,7 @@
   kraft-call.py status|stop <host>                       check daemon (exit code 3 = stopped) / stop it
   kraft-call.py mcp <host>                               stdio MCP bridge (for MCP clients, see kraft-remote.sh)
   kraft-call.py hosts                                    configured hosts and path of hosts.json
-  kraft-call.py <host> record-fetch <session|latest> [<dir>]   copy a recording (record tool: index.html, steps.md,
+  kraft-call.py <host> record-fetch <session|latest|current> [<dir>]   copy a recording (record tool: index.html, steps.md,
                          steps.json, images) via scp to <dir> (default ./kraft-recordings/<session>)
   --secret-stdin <field>  read the value for args[<field>] (or every step with "secret_field") from stdin, e.g.
                          pass show testaccount | kraft-call.py pc1 act '{..."action":"set_value","secret":true}' --secret-stdin text
@@ -778,9 +778,9 @@ def scp_argv(host, session, dest):
 
 
 def record_fetch(host, argv):
-    """kraft-call.py <host> record-fetch <session|latest> [<dir>]"""
+    """kraft-call.py <host> record-fetch <session|latest|current> [<dir>]"""
     if not argv:
-        print("kraft-call: record-fetch <session|latest> [<dir>]", file=sys.stderr)
+        print("kraft-call: record-fetch <session|latest|current> [<dir>]", file=sys.stderr)
         return 2
     session = argv[0]
     if host not in ROOTS:

@@ -15,7 +15,7 @@
   `<root>\recordings\<session>` (readable only by the agent's account, SYSTEM and Administrators) and a running
   recording continues after an agent restart. Secret input is never written as text and its field is blacked out in the
   after image and every later image while its window exists. Config switch `recording` (default true).
-- `kraft-call.py <host> record-fetch <session|latest> [<dir>]` copies a recording to the controller via scp.
+- `kraft-call.py <host> record-fetch <session|latest|current> [<dir>]` copies a recording to the controller via scp.
 
 ### Documentation
 - Background typing and scrolling in Chromium: use Cua Driver's `type_text`/`scroll` (0.75.4 / 0.74.2 and later) through

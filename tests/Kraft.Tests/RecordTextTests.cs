@@ -50,6 +50,25 @@ public class RecordTextTests
         Assert.Equal("Wert in Feld „PIN“ eingetragen (nicht angezeigt)", RecordText.Caption("act", sv, res, "de", true));
     }
 
+    // A failed set_value has no result: it might have been a password field, so the text stays hidden.
+    [Fact]
+    public void FailedSetValueHidesText()
+    {
+        var a = O("{\"action\":\"set_value\",\"target\":{\"role\":\"Edit\",\"name\":\"PIN\"},\"text\":\"Hunter2!x\"}");
+        Assert.False(RecordText.TextShown(a, null, true));
+        Assert.DoesNotContain("Hunter2", RecordText.Caption("act", a, null, "en", true));
+        Assert.True(RecordText.TextShown(a, O("{\"target\":{\"role\":\"Edit\",\"value\":\"x\"}}"), true));
+    }
+
+    [Fact]
+    public void MarkdownEscapesForeignHtml()
+    {
+        var st = RecordText.StepFrom(O("{\"step\":1,\"time\":\"10:00:00\",\"tool\":\"close\",\"caption\":\"Close window \\\"<img src=x onerror=alert(1)>\\\"\",\"ok\":true}"));
+        var md = RecordText.Markdown("t", "en", "x", new[] { st });
+        Assert.DoesNotContain("<img", md);
+        Assert.Contains("&lt;img", md);
+    }
+
     // close reports no title of its own; the recorder passes the title it looked up before the window closed.
     [Fact]
     public void CloseCaptionUsesWindowTitle()

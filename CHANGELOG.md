@@ -10,12 +10,15 @@
   never compared. `kraft-call.py batch` stops at a `verify` with `ok:false` and a single call exits with 1.
 - Action recorder, tool `record` (`start`, `stop`, `status`, `list`): every `act`, `menu`, `close`, `launch` and `kill`
   becomes a step with an image of the window before (target element framed and numbered) and after, a caption in English
-  or German, effect, timing and errors; changing Cua Driver calls are listed as text-only steps. The report
+  or German, effect, timing and errors; every `verify` becomes a step with the after image and its checks; changing Cua Driver calls are listed as text-only steps. The report
   (`index.html`, light and dark, step navigation), `steps.md` and `steps.json` are rewritten after every step in
   `<root>\recordings\<session>` (readable only by the agent's account, SYSTEM and Administrators) and a running
   recording continues after an agent restart. Secret input is never written as text and its field is blacked out in the
   after image and every later image while its window exists. Config switch `recording` (default true).
 - `kraft-call.py <host> record-fetch <session|latest|current> [<dir>]` copies a recording to the controller via scp.
+- `install/update-cua-driver.ps1 -User <account> [-Version latest|x.y.z] [-Check] [-Rollback]` (elevated): updates the
+  Cua Driver installation kraft forwards to; checks SHA256SUMS and the Authenticode signature, switches the `current`
+  junction, turns telemetry off and restarts the account's driver task; `-Rollback` returns to the previous release.
 
 ### Documentation
 - Background typing and scrolling in Chromium: use Cua Driver's `type_text`/`scroll` (0.75.4 / 0.74.2 and later) through

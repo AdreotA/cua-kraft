@@ -173,6 +173,36 @@ class Direct(unittest.TestCase):
         self.assertEqual(kc("fake", "batch", '{"tool":"x"}', daemon=False)[0], 2)
 
 
+class RecordFetch(unittest.TestCase):
+    def test_scp_argv_uses_root_and_ssh_options(self):
+        m = load_module()
+        argv = m.scp_argv("pc2", "20261213-104200-export", "/tmp/x")
+        self.assertEqual(argv[:3], ["scp", "-r", "-q"])
+        self.assertEqual(argv[-2], "admin@127.0.0.1:D:/Kraft/kraft-test/recordings/20261213-104200-export")
+        self.assertEqual(argv[-1], "/tmp/x")
+        self.assertIn("Port=2222", argv)
+        self.assertIn(os.path.expanduser("~/.ssh/test_key"), argv)
+        self.assertEqual(m.scp_argv("pc1", "20261213-104200", "d")[-2], "admin@192.0.2.10:C:/Tools/cua-kraft/recordings/20261213-104200")
+
+    def test_session_names(self):
+        m = load_module()
+        for ok in ("20261213-104200", "20261213-104200-zertifikat-export"):
+            self.assertTrue(m.SESSION_RE.match(ok), ok)
+        for bad in ("../x", "20261213-104200-../../a", "x", "20261213-104200-A B", "20261213-104200;rm"):
+            self.assertFalse(m.SESSION_RE.match(bad), bad)
+
+    def test_usage_errors(self):
+        self.assertEqual(kc("pc1", "record-fetch", "../evil", TMP)[0], 2)
+        self.assertEqual(kc("pc1", "record-fetch")[0], 2)
+        os.makedirs(os.path.join(TMP, "rf", "20261213-104200"), exist_ok=True)
+        rc, out, err = kc("pc1", "record-fetch", "20261213-104200", os.path.join(TMP, "rf"))
+        self.assertEqual(rc, 2)
+        self.assertIn("already exists", err)
+        rc, out, err = kc("fake", "record-fetch", "latest", daemon=False)
+        self.assertEqual(rc, 2)
+        self.assertIn("root", err)
+
+
 class Images(unittest.TestCase):
     def setUp(self):
         self.d = os.path.join(TMP, "img-" + self._testMethodName)

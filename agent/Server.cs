@@ -211,7 +211,7 @@ static class Server
                 var th = new Thread(() =>
                 {
                     Wins.Holder = holder;
-                    try { res = Tools.Run(name, args); }
+                    try { res = Recorder.Wrap(name, args, () => Tools.Run(name, args)); }
                     catch (Exception e) { ex = e; }
                 }) { IsBackground = true };
                 th.SetApartmentState(ApartmentState.MTA);
@@ -280,6 +280,7 @@ static class Server
             if (result["content"] is JsonArray ca) ca.Add(new JsonObject { ["type"] = "text", ["text"] = "cua-kraft: " + note });
         }
         bool isErr = (bool?)result["isError"] == true;
+        try { Recorder.Pass(name, args, isErr, sw.ElapsedMilliseconds); } catch (Exception e) { Log.Write("record pass: " + e.Message); }
         Log.Write($"pass {name} {Log.Redact(args)} -> {(isErr ? "isError" : "ok")}{(note != null ? " px" : "")} {sw.ElapsedMilliseconds}ms");
         return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
     }

@@ -34,6 +34,8 @@ static class Config
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
     public static int UpstreamTimeoutMs = 180_000;
     public static bool DesktopCapture = true;
+    /// Action recorder (tool record): allowed on this machine (default yes). Recordings contain window images.
+    public static bool Recording = true;
     /// Passthrough to cua-driver: on/off and a list of blocked tool names. Passed-through tools are NOT subject to the
     /// kraft allowlist (cua-driver operates on all windows), which is why it can be switched off on the machine.
     public static bool Passthrough = true;
@@ -47,7 +49,7 @@ static class Config
 
     /// All files read, in order (config.json first, then config.d\*.json), for Sections and the log.
     public static List<(string file, JsonObject json)> Files = new();
-    static readonly string[] CoreOnly = { "instance", "upstream_pipe", "upstream_timeout_ms", "desktop_capture", "passthrough",
+    static readonly string[] CoreOnly = { "instance", "upstream_pipe", "upstream_timeout_ms", "desktop_capture", "recording", "passthrough",
                                           "upstream_path", "upstream_allow_unsigned", "idle_minutes", "uia_connection_ms", "uia_transaction_ms" };
 
     public static void Load()
@@ -94,6 +96,7 @@ static class Config
         if (j?["upstream_allow_unsigned"] is JsonNode uau) UpstreamAllowUnsigned = uau.GetValue<bool>();
         if (j?["upstream_timeout_ms"] is JsonNode ut) UpstreamTimeoutMs = Math.Clamp(ut.GetValue<int>(), 5000, 600_000);
         if (j?["desktop_capture"] is JsonNode dc) DesktopCapture = dc.GetValue<bool>();
+        if (j?["recording"] is JsonNode rec) Recording = rec.GetValue<bool>();
         if (j?["passthrough"] is JsonNode pt) Passthrough = pt.GetValue<bool>();
         PassDeny = new(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
         if (j?["passthrough_deny"] is JsonArray pd)

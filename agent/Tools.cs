@@ -16,7 +16,7 @@ static partial class Tools
         "unchanged; the kraft allowlist does NOT apply to them. Exception: desktop x/y without capture_id are always treated " +
         "as real screen pixels (even after a downscaled get_desktop_state; coordinates from such an image only with capture_id).";
 
-    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "close", "launch", "kill", "screenshot", "probe" };
+    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "close", "launch", "kill", "screenshot", "probe", "record" };
     /// Core tools and tools from agent/ext (IKraftTool)
     public static bool Own(string name) => CoreNames.Contains(name) || Extensions.Tools.ContainsKey(name);
 
@@ -124,6 +124,16 @@ static partial class Tools
         Tool("launch", "Start an allowed program (names from config.json 'launch'); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
             Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("timeout_ms", T("integer", "default 30000, max 60000"))), "name"),
         Tool("kill", "Terminate a self-started process (only pids from launch).", Obj(("pid", T("integer", "pid"))), "pid"),
+        Tool("record", "Action recorder. start: from now on every act, menu, close, launch and kill becomes a step with an image of the window " +
+            "before (target element framed and numbered) and after, a caption, effect and timing; passed-through cua-driver calls that change something " +
+            "are listed without images. stop: ends it; result has the folder with index.html (report), steps.md (Markdown) and steps.json. " +
+            "status, list: running / recent recordings. Secret input is never shown and its field is blacked out in the after image. " +
+            "The report is rewritten after every step; a recording survives an agent restart.",
+            Obj(("action", T("string", "start | stop | status | list")), ("label", T("string", "start: title of the recording, also part of the folder name")),
+                ("lang", T("string", "start: en (default) or de, language of captions and report")),
+                ("images", T("string", "start: both (default) | after | none")),
+                ("show_text", T("boolean", "start: show typed/set text in captions (default true; never for secret input or password fields)")),
+                ("max_steps", T("integer", "start: default 300, max 1000"))), "action"),
         Tool("screenshot", "Image of a window (allowlist) or the desktop, fully rendered and DPI-correct. auto: screen crop " +
             "if the window is unobstructed, otherwise PrintWindow(PW_RENDERFULLCONTENT) with a stability check. Result: image plus rect " +
             "(physical screen pixels), scale, method, complete. Screen point = rect[0..1] + image point / scale; never converted implicitly. " +
@@ -139,8 +149,9 @@ static partial class Tools
     public static int Budget(string name, JsonObject a)
     {
         int t(string k, int d, int max) => Math.Min(a.Int(k, d), max);
-        return name switch
+        return Recorder.ExtraBudget(name) + name switch
         {
+            "record" => 15000,
             "read" => t("timeout_ms", 4000, 20000) + 3000,
             "find" => t("timeout_ms", 5000, 20000) + 2000,
             // act: wait for a late window (late_window_ms) and the click after a selection without reaction
@@ -168,6 +179,7 @@ static partial class Tools
         "kill" => Server.Kill(a),
         "probe" => Uia.Probe(a),
         "screenshot" => Capture.Run(a),
+        "record" => Recorder.Tool(a),
         _ when Extensions.Tools.TryGetValue(name, out var x) => x.Run(a),
         _ => throw new ToolError("unknown_tool", "Unknown tool: " + name),
     };

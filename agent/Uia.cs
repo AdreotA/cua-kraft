@@ -563,6 +563,8 @@ static partial class Uia
 
     /// The last One() took a single match from a search that was cut off: a second match may exist behind the limit.
     [ThreadStatic] static bool LastOneUnconfirmed;
+    /// Screen rectangle [x, y, w, h] of the element the last One() returned (the action recorder frames it).
+    [ThreadStatic] internal static double[] LastTargetRect;
 
     static IUIAutomationElement One(Win w, JsonNode sel, Deadline dl, out string id)
     {
@@ -571,9 +573,9 @@ static partial class Uia
         LastOneUnconfirmed = index < 0 && found.Count == 1 && trunc != null;
         if (index >= 0)
         {
-            if (found.Count > index) { id = NewRef(found[index].e, (long)w.H); return found[index].e; }
+            if (found.Count > index) { id = NewRef(found[index].e, (long)w.H); LastTargetRect = Get(found[index].e, P_Rect) as double[]; return found[index].e; }
         }
-        else if (found.Count == 1) { id = NewRef(found[0].e, (long)w.H); return found[0].e; }
+        else if (found.Count == 1) { id = NewRef(found[0].e, (long)w.H); LastTargetRect = Get(found[0].e, P_Rect) as double[]; return found[0].e; }
         else if (found.Count > 1)
         {
             var c = new JsonArray();

@@ -11,6 +11,7 @@
 | `menu` | Whole menu path in one call, menu bar or context menu. Only a menu name lists its entries (`menu_opened`); a command that starts another program reports its window (`window_opened`) or `process_started`; an open message box gives `blocked` with `blocking_windows`. Win32 menu bars open natively by their mnemonic (like Alt+letter); a path ending at a submenu lists its entries; context menus fall back to a right click on the element in the background. |
 | `wait` | Wait on the machine until a window or element appears or disappears. |
 | `close`, `launch`, `kill` | Close windows (a Yes/No box without Cancel gives `close_refused` with its `buttons`); start programs listed in the config (in the program's own folder); kill only processes it started. |
+| `record` | Action recorder. `start` (`label`, `lang` en/de, `images` both/after/none, `show_text`, `max_steps`): from then on every `act`, `menu`, `close`, `launch` and `kill` becomes a step with an image of the window before (target element framed and numbered) and after, a caption ("Invoke Button \"Next >\""), effect, timing and errors; changing Cua Driver calls are listed without images. `stop` returns the folder with `index.html` (report), `steps.md` (Markdown with the after images) and `steps.json`. `status`, `list`. The report is rewritten after every step and a recording continues after an agent restart. Fetch it to the controller with `kraft-call.py <host> record-fetch <session\|latest> [<dir>]`. |
 | `screenshot` | Window or desktop image, fully rendered and DPI-correct (screen copy or `PrintWindow`). |
 
 ## Passthrough to Cua Driver
@@ -26,6 +27,9 @@ or deny the tools in `config.json` if that matters for you (see [`CUSTOMIZING.md
   UI Automation access and fills it asynchronously. kraft wakes the renderer, waits once per page window (at most 3 s)
   and searches the page before the browser UI. Web fields: `set_value` (background). `type` and `focus` are not
   possible in the background there: every focus change activates the browser window (`foreground_changed`).
+  Cua Driver 0.75.4 and later types into a background Chrome as real key codes and 0.74.2 and later scrolls Chromium and
+  Electron windows in the background: use its `type_text` and `scroll` through passthrough for those cases instead of
+  kraft `type`/`focus` (check the installed version with `cua-driver --version`).
 - **Win32 dialogs**: `set_value` on edit fields and editable combo boxes sends all but the last character via
   `WM_SETTEXT` and the last one as `WM_CHAR`, so dialogs react like to typing (e.g. "Map Network Drive" enables
   "Finish"). `notify:false` restores plain `WM_SETTEXT`. `type` sends every character as `WM_CHAR` to the one field

@@ -28,6 +28,7 @@ exit) after a change. Template: [`examples/config.json`](examples/config.json).
 | `launch` | `{}` | Name → command line array for the `launch` tool. Nothing else can be started. |
 | `idle_minutes` | 15 | Agent exits after this idle time; the bridge restarts it on demand. |
 | `desktop_capture` | true | Allow `screenshot` with `desktop:true`. |
+| `recording` | true | Allow the action recorder (`record`). Recordings contain window images; they are kept in `<root>\recordings`. |
 | `passthrough` | true | Forward unknown tools to Cua Driver. |
 | `passthrough_deny` | see below | Forwarded tools that are blocked. |
 | `upstream_pipe`, `upstream_timeout_ms` | `cua-driver`, 180000 | Pipe and timeout for forwarding. |
@@ -47,7 +48,7 @@ Rules (enforced at start-up; a violation stops the agent with a message in `logs
 - `allow` entries are added to the allowlist.
 - `launch` entries are added; a name that is already taken is an error.
 - `passthrough_deny` entries are **added** to the deny list. A profile can only tighten it, never loosen it.
-- Core switches (`instance`, `upstream_*`, `passthrough`, `desktop_capture`, `idle_minutes`, `uia_*`) are only valid
+- Core switches (`instance`, `upstream_*`, `passthrough`, `desktop_capture`, `recording`, `idle_minutes`, `uia_*`) are only valid
   in `config.json`.
 - Any other top-level key is a section for an extension (see below).
 

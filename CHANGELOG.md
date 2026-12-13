@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Action recorder, tool `record` (`start`, `stop`, `status`, `list`): every `act`, `menu`, `close`, `launch` and `kill`
+  becomes a step with an image of the window before (target element framed and numbered) and after, a caption in English
+  or German, effect, timing and errors; changing Cua Driver calls are listed as text-only steps. The report
+  (`index.html`, light and dark, step navigation), `steps.md` and `steps.json` are rewritten after every step in
+  `<root>\recordings\<session>` (readable only by the agent's account, SYSTEM and Administrators) and a running
+  recording continues after an agent restart. Secret input is never written as text and its field is blacked out in the
+  after image. Config switch `recording` (default true).
+- `kraft-call.py <host> record-fetch <session|latest> [<dir>]` copies a recording to the controller via scp.
+
+### Documentation
+- Background typing and scrolling in Chromium: use Cua Driver's `type_text`/`scroll` (0.75.4 / 0.74.2 and later) through
+  passthrough.
+
 ## 0.7.1 (2026-12-10)
 
 Security fixes. 0.7.0 was never released as a package; this release contains its changes as well.

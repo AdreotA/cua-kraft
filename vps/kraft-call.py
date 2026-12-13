@@ -8,6 +8,8 @@
   kraft-call.py status|stop <host>                       check daemon (exit code 3 = stopped) / stop it
   kraft-call.py mcp <host>                               stdio MCP bridge (for MCP clients, see kraft-remote.sh)
   kraft-call.py hosts                                    configured hosts and path of hosts.json
+  kraft-call.py <host> record-fetch <session|latest> [<dir>]   copy a recording (record tool: index.html, steps.md,
+                         steps.json, images) via scp to <dir> (default ./kraft-recordings/<session>)
   --secret-stdin <field>  read the value for args[<field>] (or every step with "secret_field") from stdin, e.g.
                          pass show testaccount | kraft-call.py pc1 act '{..."action":"set_value","secret":true}' --secret-stdin text
                          The value never appears in argv, in the log (client and daemon) or in the output (occurrences
@@ -68,6 +70,9 @@ HOST_FILES = [os.environ.get("KRAFT_HOSTS"), os.path.join(os.path.dirname(os.pat
 DEFAULT_ROOT = r"C:\Tools\cua-kraft"
 
 
+ROOTS = {}   # host -> program folder on the machine (only hosts configured with "root", for record-fetch)
+
+
 def load_hosts():
     """Read hosts.json: {"ssh_key": .., "log_dir": .., "run_dir": .., "hosts": {name: {user, address, root|bridge,
     ssh_options}}}. Returns (path, settings, {name: (user, address, bridge command, ssh options)})."""
@@ -80,6 +85,8 @@ def load_hosts():
                 if not (isinstance(name, str) and name.replace("-", "").replace("_", "").isalnum()):
                     raise SystemExit("kraft-call: %s: invalid host name %r" % (f, name))
                 bridge = h.get("bridge") or "cmd /c %s\\bin\\kraft.exe bridge" % h.get("root", DEFAULT_ROOT)
+                if not h.get("bridge"):
+                    ROOTS[name] = h.get("root", DEFAULT_ROOT)
                 hosts[name] = (h["user"], h["address"], bridge, [os.path.expanduser(o) for o in h.get("ssh_options", [])])
             return f, cfg, hosts
     return None, {}, {}
@@ -751,6 +758,64 @@ def no_host(h):
     return 2
 
 
+SESSION_RE = __import__("re").compile(r"^\d{8}-\d{6}(-[a-z0-9-]{1,40})?$")
+
+
+def scp_argv(host, session, dest):
+    """scp command that copies <root>\\recordings\\<session> of the host into dest (same ssh options as the bridge)."""
+    usr, ip, _, extra = HOSTS[host]
+    root = ROOTS[host].replace("\\", "/").rstrip("/")
+    key = ["-i", SSH_KEY, "-o", "IdentitiesOnly=yes"] if SSH_KEY else []
+    return (["scp", "-r", "-q"] + key + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "LogLevel=ERROR"] + extra
+            + ["%s@%s:%s/recordings/%s" % (usr, ip, root, session), dest])
+
+
+def record_fetch(host, argv):
+    """kraft-call.py <host> record-fetch <session|latest> [<dir>]"""
+    if not argv:
+        print("kraft-call: record-fetch <session|latest> [<dir>]", file=sys.stderr)
+        return 2
+    session = argv[0]
+    if host not in ROOTS:
+        print("kraft-call: record-fetch needs a host with \"root\" in hosts.json (not a custom bridge)", file=sys.stderr)
+        return 2
+    if session in ("latest", "current"):
+        r = subprocess.run([sys.executable, os.path.realpath(__file__), host, "record", '{"action":"list"}'],
+                           capture_output=True, text=True)
+        try:
+            listing = json.loads(r.stdout)
+            sessions = listing.get("sessions") or []
+            session = (listing.get("recording") if argv[0] == "current" else None) or (sessions[0]["session"] if sessions else None)
+        except (ValueError, KeyError, IndexError, AttributeError):
+            session = None
+        if not session:
+            print("kraft-call: no recording found on %s%s" % (host, (": " + r.stderr.strip()) if r.stderr.strip() else ""), file=sys.stderr)
+            return 1
+    if not SESSION_RE.match(session):
+        print("kraft-call: invalid session name %r (expected e.g. 20261213-104200-label)" % session, file=sys.stderr)
+        return 2
+    base = argv[1] if len(argv) > 1 else os.path.join(os.getcwd(), "kraft-recordings")
+    dest = os.path.join(base, session)
+    if os.path.exists(dest):
+        print("kraft-call: %s already exists" % dest, file=sys.stderr)
+        return 2
+    os.makedirs(base, exist_ok=True)
+    r = subprocess.run(scp_argv(host, session, dest), capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.isfile(os.path.join(dest, "index.html")):
+        print("kraft-call: scp failed (%d): %s" % (r.returncode, r.stderr.strip()), file=sys.stderr)
+        return 1
+    steps = 0
+    try:
+        with open(os.path.join(dest, "steps.json"), encoding="utf-8") as f:
+            steps = len(json.load(f).get("steps") or [])
+    except (OSError, ValueError):
+        pass
+    images = len([x for x in os.listdir(dest) if x.endswith(".jpg")])
+    print(json.dumps({"session": session, "dir": dest, "report": os.path.join(dest, "index.html"),
+                      "markdown": os.path.join(dest, "steps.md"), "steps": steps, "images": images}, indent=1, ensure_ascii=False))
+    return 0
+
+
 def mcp(host):
     """stdio MCP bridge: ssh -> kraft.exe bridge, stdin/stdout passed through, stderr to the log."""
     os.makedirs(LOGDIR, exist_ok=True)
@@ -786,6 +851,8 @@ def main(argv):
     host, tool = argv[0], argv[1]
     if not known_host(host):
         return no_host(host)
+    if tool == "record-fetch":
+        return record_fetch(host, argv[2:])
     try:
         args = json.loads(argv[2]) if len(argv) > 2 else {}
     except ValueError as e:

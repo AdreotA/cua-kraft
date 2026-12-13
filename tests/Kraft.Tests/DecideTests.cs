@@ -343,10 +343,10 @@ public class DecideTests
             (3, (string)null, "Text", "x"),
         });
         Assert.Equal("r42.1", keys[0]);
-        Assert.Equal("/Button:OK[0]", keys[1]);
-        Assert.Equal("/Button:OK[1]", keys[2]);
-        Assert.Equal("/Button:Cancel[0]", keys[3]);
-        Assert.Equal("/Button:Cancel[0]/Text:x[0]", keys[4]);
+        Assert.Equal("r42.1/Button:OK[0]", keys[1]);
+        Assert.Equal("r42.1/Button:OK[1]", keys[2]);
+        Assert.Equal("r42.1/Button:Cancel[0]", keys[3]);
+        Assert.Equal("r42.1/Button:Cancel[0]/Text:x[0]", keys[4]);
     }
 
     [Fact]

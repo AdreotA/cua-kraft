@@ -35,6 +35,9 @@ static class Server
 
     public static int Run()
     {
+        Config.StemCheck = PathGuard.CheckStem;
+        Config.FileCheck = PathGuard.Check;
+        Config.ImagePath = Native.ProcImage;
         try { Config.Load(); }
         catch (Exception e) { Log.Init(); Log.Write("config.json unreadable: " + e.Message + ", exiting"); return 1; }
         using var mutex = new Mutex(true, "Local\\" + Config.TaskName, out bool created);
@@ -54,7 +57,7 @@ static class Server
         var risky = Environment.GetEnvironmentVariables().Keys.Cast<string>()
             .Where(k => new[] { "CORECLR_", "COR_", "COMPLUS_", "DOTNET_" }.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(k => k).ToList();
-        Log.Write($"start pid={Environment.ProcessId} v{Version} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={elevated} allow={string.Join(",", Config.Allow)} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
+        Log.Write($"start pid={Environment.ProcessId} v{Version} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={elevated} allow={string.Join(",", Config.Allow)} allow_paths={Config.AllowPaths.Count}{(Config.AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", Config.AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "")} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
 
         new Thread(() =>
         {
@@ -157,6 +160,8 @@ static class Server
                 }
                 case "tools/call":
                 {
+                    // profiles changed on disk count from this call on (no agent restart)
+                    var cfgWarn = Config.ReloadIfChanged();
                     var p = req["params"] as JsonObject;
                     var name = (string)p?["name"];
                     if (p?["arguments"] is JsonNode an && an is not JsonObject)
@@ -177,6 +182,8 @@ static class Server
                         return Pass(id, p, up);
                     }
                     result = Call(p);
+                    if (cfgWarn != null && result is JsonObject ro && ro["content"] is JsonArray rc)
+                        rc.Add(new JsonObject { ["type"] = "text", ["text"] = "cua-kraft: " + cfgWarn });
                     break;
                 }
                 default:
@@ -289,10 +296,30 @@ static class Server
 
     public static JsonObject Launch(JsonObject a)
     {
-        var key = a.Str("name") ?? throw new ToolError("bad_args", "name missing");
-        if (!Config.Launch.TryGetValue(key, out var cmd))
-            throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch", new JsonObject
-            { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
+        string[] cmd;
+        string key;
+        if (a.Str("path") is string lp)
+        {
+            // a program by path: only files matching an allow_paths rule with "launch": true, protection checked now
+            if (a.Str("name") != null) throw new ToolError("bad_args", "give either name or path");
+            if (!Path.IsPathFullyQualified(lp) || lp.StartsWith(@"\\")) throw new ToolError("bad_args", "path must be a full local path (X:\\...\\file.exe)");
+            key = Path.GetFullPath(lp);
+            if (!File.Exists(key)) throw new ToolError("not_found", "file does not exist: " + key);
+            if (Config.PathRuleFor(key, true, out var why) == null)
+                throw new ToolError("not_allowed", "path not startable: " + why, new JsonObject
+                {
+                    ["launch_rules"] = new JsonArray(Config.AllowPaths.Where(r => r.Launch).Select(r => (JsonNode)r.Pattern).ToArray()),
+                    ["ignored_rules"] = IgnoredRules(),
+                });
+            cmd = new[] { key };
+        }
+        else
+        {
+            key = a.Str("name") ?? throw new ToolError("bad_args", "name or path missing");
+            if (!Config.Launch.TryGetValue(key, out cmd))
+                throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch", new JsonObject
+                { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
+        }
         var before = Wins.All().Select(x => x.H).ToHashSet();
         // Working folder: the program's own folder (older programs write next to their EXE: an MFC program said
         // "no write access to path %s" when started in System32, 26.11.2026); never kraft's folder (the program would
@@ -320,7 +347,7 @@ static class Server
             bool exited;
             try { exited = p.HasExited; } catch (InvalidOperationException) { exited = true; }
             int i = Decide.LaunchPick(fresh.Select(x => new Decide.LaunchCand(x.Pid, x.Owner != IntPtr.Zero, x.Title != "",
-                Config.Allowed(x.Proc))).ToList(), p.Id, exited, dl.Ms);
+                x.Allowed)).ToList(), p.Id, exited, dl.Ms);
             if (i < 0) continue;
             var w = fresh[i];
             var r = new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
@@ -334,6 +361,10 @@ static class Server
             ? "the started process has exited without a window of its own, and no single new window of an allowed process appeared: check windows (its process may be missing from allow)"
             : "process is running, but no new window seen", ["ms"] = dl.Ms };
     }
+
+    /// Refused allow_paths rules with their reason (for error messages and windows).
+    public static JsonArray IgnoredRules() => new(Config.AllowPathsIgnored
+        .Select(x => (JsonNode)new JsonObject { ["rule"] = x.Rule, ["reason"] = x.Reason }).ToArray());
 
     static bool Exited(Process p)
     {
@@ -389,6 +420,15 @@ static class Bridge
             if (!started)
             {
                 started = true;
+                // the task runs the agent on this account's desktop: without a logged-on desktop session it never starts
+                var sess = Native.UserSessions(Environment.UserDomainName, Environment.UserName);
+                if (sess != null && sess.Count == 0)
+                {
+                    Console.Error.WriteLine("kraft bridge: no_interactive_session: " + Environment.UserDomainName + "\\" + Environment.UserName +
+                        " has no desktop session on this machine (after a reboot nobody is logged on). Log on at the console or via RDP " +
+                        "(a disconnected session is enough), then call again");
+                    return 4;
+                }
                 try
                 {
                     var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn " + Config.TaskName)

@@ -147,7 +147,7 @@ static class RecordText
                 var title = Short((string)result?["window"]?["title"] ?? windowTitle ?? WindowName(args?["window"]));
                 return de ? "Fenster " + Q(title, lang) + " geschlossen" : "Close window " + Q(title, lang);
             case "launch":
-                return de ? "Programm " + Q(Short((string)args?["name"]), lang) + " gestartet" : "Start program " + Q(Short((string)args?["name"]), lang);
+                return de ? "Programm " + Q(Short((string)args?["name"] ?? Path.GetFileName((string)args?["path"] ?? "")), lang) + " gestartet" : "Start program " + Q(Short((string)args?["name"] ?? Path.GetFileName((string)args?["path"] ?? "")), lang);
             case "verify":
                 int total = (result?["checks"] as JsonArray)?.Count ?? (args?["checks"] as JsonArray)?.Count ?? 0;
                 int failed = (int?)result?["failed"] ?? 0;

@@ -102,7 +102,7 @@ static partial class Uia
     static int CountWindows(JsonObject f)
     {
         var title = f.Str("title"); var tc = f.Str("title_contains"); var proc = f.Str("process");
-        return Wins.All().Count(x => Config.Allowed(x.Proc) && !x.IsMenu
+        return Wins.All().Count(x => x.Allowed && !x.IsMenu
             && (title == null || Wins.Norm(x.Title) == Wins.Norm(title))
             && (tc == null || x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase))
             && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase)));

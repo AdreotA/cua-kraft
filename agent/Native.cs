@@ -638,21 +638,29 @@ static partial class Native
     public static string ProcName(int pid) => ProcName(pid, out _);
 
     /// opened = false: OpenProcess failed (the process is foreign to the agent or already gone).
-    public static string ProcName(int pid, out bool opened)
+    public static string ProcName(int pid, out bool opened) => ProcName(pid, out opened, out _);
+
+    /// image = full path of the executable (null if the process cannot be opened): for path rules (allow_paths).
+    public static string ProcName(int pid, out bool opened, out string image)
     {
         opened = false;
-        var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
-        if (h != IntPtr.Zero)
-        {
-            try
-            {
-                var sb = new StringBuilder(1024);
-                int n = sb.Capacity;
-                if (QueryFullProcessImageName(h, 0, sb, ref n)) { opened = true; return Path.GetFileName(sb.ToString()); }
-            }
-            finally { CloseHandle(h); }
-        }
+        image = ProcImage(pid);
+        if (image != null) { opened = true; return Path.GetFileName(image); }
         return DecideWins.FallbackName(SnapshotName(pid));
+    }
+
+    /// Full path of a process's executable, null if it cannot be opened.
+    public static string ProcImage(int pid)
+    {
+        var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(1024);
+            int n = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null;
+        }
+        finally { CloseHandle(h); }
     }
 
     // Snapshot only built when OpenProcess failed; reused for a short time so one Wins.All() pass costs one snapshot.
@@ -703,5 +711,39 @@ static partial class Native
         if (!WTSQuerySessionInformationW(IntPtr.Zero, -1 /* WTS_CURRENT_SESSION */, 8 /* WTSConnectState */, out var buf, out var n) || buf == IntPtr.Zero) return -1;
         try { return n >= 4 ? Marshal.ReadInt32(buf) : -1; }
         finally { WTSFreeMemory(buf); }
+    }
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WTS_SESSION_INFO { public int SessionId; public IntPtr WinStationName; public int State; }
+
+    static string SessionString(int session, int cls)
+    {
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, session, cls, out var buf, out _) || buf == IntPtr.Zero) return null;
+        try { return Marshal.PtrToStringUni(buf); }
+        finally { WTSFreeMemory(buf); }
+    }
+
+    /// Desktop sessions (id, WTS state) of the given account on this machine, without session 0; null = not readable.
+    public static List<(int Id, int State)> UserSessions(string domain, string user)
+    {
+        if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out var info, out var count)) return null;
+        var l = new List<(int, int)>();
+        try
+        {
+            int size = Marshal.SizeOf<WTS_SESSION_INFO>();
+            for (int i = 0; i < count; i++)
+            {
+                var si = Marshal.PtrToStructure<WTS_SESSION_INFO>(info + i * size);
+                if (si.SessionId == 0) continue;
+                if (string.Equals(SessionString(si.SessionId, 5 /* WTSUserName */), user, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(SessionString(si.SessionId, 7 /* WTSDomainName */), domain, StringComparison.OrdinalIgnoreCase))
+                    l.Add((si.SessionId, si.State));
+            }
+        }
+        finally { WTSFreeMemory(info); }
+        return l;
     }
 }

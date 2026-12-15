@@ -436,4 +436,107 @@ static class Decide
     public static CheckOutcome EvalWindowCheck(bool wantOpen, int matches) =>
         new(wantOpen ? matches > 0 : matches == 0, matches.ToString(), wantOpen ? "open" : "closed",
             wantOpen ? (matches > 0 ? null : "no_window") : (matches == 0 ? null : "still_open"));
+
+    // ------------------------------------------------------------ allow by path (allow_paths)
+
+    /// A path rule from allow_paths: fixed folder (Stem), optionally any depth below it (Deep, "**"), a file name
+    /// pattern with * and ? (only in the file name), and whether launch {"path"} may start matching files.
+    public record PathRule(string Pattern, string Stem, bool Deep, string FilePattern, bool Launch);
+
+    /// Parses a rule; error = why it is refused (then null). Rules: absolute local path "X:\...", no UNC, no "." or
+    /// "..", wildcards only in the file name (which must end in .exe), in the folder part only a single "**" as the
+    /// last folder, below a fixed stem of at least one folder (never "C:\**\x.exe").
+    public static PathRule ParsePathRule(string pattern, bool launch, out string error)
+    {
+        error = null;
+        var p = (pattern ?? "").Replace('/', '\\').Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(p, @"^[A-Za-z]:\\"))
+        { error = "must be an absolute local path (X:\\...), no UNC or relative path"; return null; }
+        var parts = p.Split('\\');
+        if (parts.Skip(1).Any(x => x.Length == 0 || x == "." || x == ".."))
+        { error = "empty, '.' or '..' path segment"; return null; }
+        if (p.IndexOfAny(new[] { '"', '<', '>', '|', ':' }, 2) >= 0) { error = "invalid character"; return null; }
+        var file = parts[^1];
+        var folders = parts[1..^1];
+        if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || file.Length < 5)
+        { error = "the file name must end in .exe"; return null; }
+        if (file.Contains("**")) { error = "'**' is only allowed as a folder"; return null; }
+        bool deep = folders.Length > 0 && folders[^1] == "**";
+        var fixedFolders = deep ? folders[..^1] : folders;
+        if (fixedFolders.Any(x => x.IndexOfAny(new[] { '*', '?' }) >= 0))
+        { error = "wildcards in the folder part are not allowed (only a single '**' as the last folder)"; return null; }
+        if (fixedFolders.Length == 0) { error = "needs a fixed folder below the drive root"; return null; }
+        var stem = parts[0].ToUpperInvariant() + "\\" + string.Join("\\", fixedFolders);
+        return new PathRule(p, stem, deep, file, launch);
+    }
+
+    /// Full executable path matches the rule (case-insensitive, file name pattern with * and ?).
+    public static bool PathMatch(PathRule r, string fullPath)
+    {
+        if (r == null || string.IsNullOrEmpty(fullPath) || fullPath.StartsWith(@"\\")) return false;
+        var f = fullPath.Replace('/', '\\');
+        int cut = f.LastIndexOf('\\');
+        if (cut < 3) return false;
+        var dir = f[..cut];
+        var name = f[(cut + 1)..];
+        if (dir.Split('\\').Any(x => x == "." || x == "..")) return false;
+        bool dirOk = string.Equals(dir, r.Stem, StringComparison.OrdinalIgnoreCase)
+            || (r.Deep && dir.StartsWith(r.Stem + "\\", StringComparison.OrdinalIgnoreCase));
+        return dirOk && Glob(r.FilePattern, name);
+    }
+
+    /// * = any characters, ? = one character, case-insensitive, whole name.
+    public static bool Glob(string pattern, string name)
+    {
+        var re = "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
+        return System.Text.RegularExpressions.Regex.IsMatch(name, re, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    /// The folders whose ACL decides whether a path is protected: the file itself, every folder from its folder up to
+    /// and including the stem ("chain", no write of any kind for normal users), then the stem's ancestors up to but
+    /// excluding the drive root ("ancestor", no delete/rename/ACL change: they could otherwise swap the stem).
+    public static List<(string Path, bool Chain)> GuardTargets(string fullPath, string stem)
+    {
+        var l = new List<(string, bool)> { (fullPath, true) };
+        var dir = fullPath[..fullPath.LastIndexOf('\\')];
+        while (dir.Length > stem.Length) { l.Add((dir, true)); dir = dir[..dir.LastIndexOf('\\')]; }
+        l.Add((stem, true));
+        dir = stem;
+        while (true)
+        {
+            int c = dir.LastIndexOf('\\');
+            if (c <= 2) break;   // "X:" left: the root is not checked
+            dir = dir[..c];
+            l.Add((dir, false));
+        }
+        return l;
+    }
+
+    /// Accounts that may write to protected folders: SYSTEM, Administrators, TrustedInstaller. CREATOR OWNER only stands
+    /// for the owner (checked separately). Every other account (Users, Authenticated Users, Everyone, a named user, ...)
+    /// counts as a normal user.
+    public static bool TrustedSid(string sid) => sid is "S-1-5-18" or "S-1-5-32-544" or "S-1-3-0"
+        or "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+    /// Access mask bits a normal user must not hold. chain (file and folders up to the stem): write data/add file,
+    /// append/add subfolder, delete child, delete, change ACL/owner, generic write/all. ancestor: only delete child,
+    /// delete, change ACL/owner, generic all (C:\ lets every user create new folders, that does not touch existing ones).
+    public static bool UnsafeMask(uint mask, bool chain)
+    {
+        const uint WriteData = 0x2, Append = 0x4, DeleteChild = 0x40, Delete = 0x10000, WriteDac = 0x40000, WriteOwner = 0x80000,
+            GenericAll = 0x10000000, GenericWrite = 0x40000000;
+        uint bad = DeleteChild | Delete | WriteDac | WriteOwner | GenericAll | (chain ? WriteData | Append | GenericWrite : 0);
+        return (mask & bad) != 0;
+    }
+
+    /// Verdict for one file or folder: null = protected, else the reason. aces: allow entries that apply to the object
+    /// itself (inherit-only entries left out); deny entries are ignored (stricter).
+    public static string GuardVerdict(string ownerSid, IEnumerable<(string Sid, uint Mask)> aces, bool chain, bool reparse)
+    {
+        if (reparse) return "is a link (reparse point)";
+        if (ownerSid != null && !TrustedSid(ownerSid) ) return "owned by " + ownerSid;
+        foreach (var (sid, mask) in aces)
+            if (!TrustedSid(sid) && UnsafeMask(mask, chain)) return sid + " may " + (chain ? "write" : "delete or change") + " it";
+        return null;
+    }
 }

@@ -7,6 +7,9 @@ class Win
     public IntPtr H;
     public int Pid;
     public string Proc, Title, Cls;
+    /// Full executable path (null for foreign processes), for path rules.
+    public string Image;
+    public bool Allowed => Config.Allowed(Proc, Image);
     public Native.RECT R;
     public IntPtr Owner;
     public bool Min, Hung, Fg;
@@ -52,7 +55,7 @@ static partial class Wins
             var pid = Native.Pid(h);
             list.Add(new Win
             {
-                H = h, Pid = pid, Proc = Native.ProcName(pid, out var opened), Foreign = !opened, Title = title, Cls = cls, R = r,
+                H = h, Pid = pid, Proc = Native.ProcName(pid, out var opened, out var image), Image = image, Foreign = !opened, Title = title, Cls = cls, R = r,
                 Owner = Native.GetWindow(h, Native.GW_OWNER), Min = Native.IsIconic(h), Hung = Native.IsHungAppWindow(h),
                 Fg = h == fg, Dpi = Native.GetDpiForWindow(h),
             });
@@ -81,7 +84,7 @@ static partial class Wins
         }
         var o = spec.AsObject();
         if (o["hwnd"] != null) return Resolve(o["hwnd"].DeepClone());
-        IEnumerable<Win> c = all.Where(x => Config.Allowed(x.Proc));
+        IEnumerable<Win> c = all.Where(x => x.Allowed);
         string title = (string)o["title"], tc = (string)o["title_contains"], proc = (string)o["process"], cls = (string)o["class"];
         if (title != null) c = c.Where(x => Norm(x.Title) == Norm(title));
         if (tc != null) c = c.Where(x => x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
@@ -106,7 +109,7 @@ static partial class Wins
     public static Win Check(Win w)
     {
         if (Holder != null) Holder[0] = (long)w.H;
-        if (!Config.Allowed(w.Proc))
+        if (!w.Allowed)
         {
             var one = HiddenDetail(new List<Win> { w }, null);
             throw new ToolError("not_allowed", "Process " + w.Proc + " is not in the allowlist. " + AllowHint(one),
@@ -129,7 +132,7 @@ static partial class Wins
     public static JsonArray HiddenDetail(List<Win> all, string proc, int max = 20)
     {
         int own = Native.OwnIntegrity();
-        var ws = all.Where(x => !Config.Allowed(x.Proc) && !x.IsMenu && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase)))
+        var ws = all.Where(x => !x.Allowed && !x.IsMenu && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase)))
             .Select(x => new DecideWins.HiddenWin(x.Proc, !x.Foreign, x.Foreign ? -1 : Native.Integrity(x.Pid)));
         return new JsonArray(DecideWins.GroupHidden(ws, own, max)
             .Select(g => (JsonNode)new JsonObject { ["process"] = g.Proc, ["windows"] = g.Windows, ["reason"] = g.Reason }).ToArray());
@@ -139,7 +142,8 @@ static partial class Wins
     {
         var names = string.Join(", ", hid.Select(x => "\"" + (string)x["process"] + "\""));
         var hint = "add " + names + " to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
-               "(only changeable elevated), then restart the agent. The agent runs elevated, so elevated programs " +
+               "(only changeable elevated; read again on the next call, no restart), or an allow_paths rule for programs in a folder " +
+               "normal users cannot write to. The agent runs elevated, so elevated programs " +
                "(installers) can be operated once they are allowed";
         if (hid.Any(x => (string)x["reason"] == DecideWins.ReasonForeign))
             hint += ". Note: a process marked other_account_or_higher_integrity runs as another account or at a higher integrity " +
@@ -150,7 +154,7 @@ static partial class Wins
     public static JsonArray Listing(IEnumerable<Win> ws, int max)
     {
         var a = new JsonArray();
-        foreach (var w in ws.Where(x => Config.Allowed(x.Proc)).Take(max)) a.Add(w.ToJson());
+        foreach (var w in ws.Where(x => x.Allowed).Take(max)) a.Add(w.ToJson());
         return a;
     }
 }

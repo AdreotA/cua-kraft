@@ -123,4 +123,61 @@ public class ConfigTests : IDisposable
         Assert.False(Config.UpstreamAllowUnsigned);
         Assert.EndsWith("cua-driver.exe", Config.UpstreamPathOrDefault);
     }
+
+    [Fact]
+    public void AllowPathsNurMitGeschuetztemStammUndPruefung()
+    {
+        Main("""{"allow":["mmc.exe"]}""");
+        Profile("60-pfad.json", """{"allow_paths":["C:\\Safe\\**\\Setup*.exe",{"path":"C:\\Safe\\Inst*.exe","launch":true},"C:\\Open\\x.exe","C:\\Users\\*\\x.exe"]}""");
+        Config.StemCheck = stem => stem.StartsWith(@"C:\Open") ? stem + ": S-1-5-11 may write it" : null;
+        Config.FileCheck = (file, stem, fresh) => file.Contains("Bad") ? "writable" : null;
+        try
+        {
+            Config.Load();
+            Assert.Equal(2, Config.AllowPaths.Count);
+            Assert.Equal(2, Config.AllowPathsIgnored.Count);   // open stem, wildcard folder
+            Assert.True(Config.Allowed("setup18.exe", @"C:\Safe\a\Setup18.exe"));
+            Assert.False(Config.Allowed("setup18.exe", @"C:\Safe\a\Bad\Setup18.exe"));
+            Assert.False(Config.Allowed("x.exe", @"C:\Open\x.exe"));
+            Assert.True(Config.Allowed("mmc.exe", null));
+            Assert.Null(Config.PathRuleFor(@"C:\Safe\a\Setup18.exe", true));         // rule without launch
+            Assert.NotNull(Config.PathRuleFor(@"C:\Safe\Inst1.exe", true));
+            Assert.Null(Config.PathRuleFor(@"C:\Safe\sub\Inst1.exe", true));          // no **
+        }
+        finally { Config.StemCheck = null; Config.FileCheck = null; }
+    }
+
+    [Fact]
+    public void AllowPathsOhnePruefungVerweigert()
+    {
+        Main("""{"allow_paths":["C:\\Safe\\a.exe"]}""");
+        Config.Load();
+        Assert.False(Config.Allowed("a.exe", @"C:\Safe\a.exe"));   // no FileCheck (tests): refused
+    }
+
+    [Fact]
+    public void GeaenderteProfileWerdenNeuGelesen()
+    {
+        Main("""{"instance":"kraft-t","allow":["mmc.exe"],"launch":{"a":["x.exe"]}}""");
+        Config.Load();
+        Assert.Null(Config.ReloadIfChanged());                 // unchanged
+        Profile("50-neu.json", """{"allow":["neu.exe"],"launch":{"b":["y.exe"]}}""");
+        Assert.Null(Config.ReloadIfChanged());
+        Assert.True(Config.Allowed("neu.exe"));
+        Assert.True(Config.Launch.ContainsKey("b"));
+        Profile("50-neu.json", """{"allow":["neu.exe"],"launch":{"b":["z.exe"]}}""");
+        File.SetLastWriteTimeUtc(Path.Combine(dir, "config.d", "50-neu.json"), DateTime.UtcNow.AddSeconds(5));
+        Config.ReloadIfChanged();
+        Assert.Equal("z.exe", Config.Launch["b"][0]);
+        Profile("60-kaputt.json", "{ nicht json");
+        Assert.NotNull(Config.ReloadIfChanged());              // broken: reported once, old state kept
+        Assert.True(Config.Allowed("neu.exe"));
+        Assert.Equal("z.exe", Config.Launch["b"][0]);
+        Assert.Null(Config.ReloadIfChanged());
+        File.Delete(Path.Combine(dir, "config.d", "60-kaputt.json"));
+        Main("""{"instance":"kraft-anders","allow":["mmc.exe"]}""");
+        Config.ReloadIfChanged();
+        Assert.Equal("kraft-t", Config.Instance);              // instance needs a restart
+        Assert.False(Config.Launch.ContainsKey("a"));
+    }
 }

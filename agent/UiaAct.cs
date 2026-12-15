@@ -445,7 +445,7 @@ static partial class Uia
         }
         // Background check: kraft never activates windows on purpose; some providers do it themselves (Chromium on SetFocus)
         if (Native.GetForegroundWindow() is var fg1 && fg1 != fg0 && fg1 != IntPtr.Zero)
-            res["foreground_changed"] = Wins.All().FirstOrDefault(x => x.H == fg1) is Win fw && Config.Allowed(fw.Proc) ? (JsonNode)fw.Title : (JsonNode)true;
+            res["foreground_changed"] = Wins.All().FirstOrDefault(x => x.H == fg1) is Win fw && fw.Allowed ? (JsonNode)fw.Title : (JsonNode)true;
         long verifyDone = t0.ElapsedMilliseconds;
         res["action"] = action;
         res["method"] = method;
@@ -465,7 +465,7 @@ static partial class Uia
         catch { }
         if (IsSecret(e) && res["target"] is JsonObject tobj && tobj.ContainsKey("value")) tobj["value"] = "***";
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened, 8);
-        if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => Config.Allowed(x.Proc)).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
+        if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => x.Allowed).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
         if (v.Effect == "unchanged" && res["hint"] == null)
             res["hint"] = action == "invoke"
                 ? "No effect detected. Do not blindly repeat: check with read; if needed, act with fallback:\"auto\" (BM_CLICK/DoDefaultAction)"
@@ -484,7 +484,7 @@ static partial class Uia
         try
         {
             var b = before.Select(x => x.H).ToHashSet();
-            var hid = Wins.All().Where(x => !b.Contains(x.H) && !x.IsMenu && !Config.Allowed(x.Proc)).ToList();
+            var hid = Wins.All().Where(x => !b.Contains(x.H) && !x.IsMenu && !x.Allowed).ToList();
             if (hid.Count == 0) return;
             res["hidden_opened"] = new JsonArray(hid.GroupBy(x => x.Proc, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key)
                 .Select(g => (JsonNode)new JsonObject { ["process"] = g.Key, ["windows"] = g.Count() }).ToArray());
@@ -591,7 +591,7 @@ static partial class Uia
             ["effect"] = v.Effect, ["verified"] = v.Effect != "unchanged", ["target"] = tgt,
         };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened, 8);
-        if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => Config.Allowed(x.Proc)).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
+        if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => x.Allowed).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
         if (v.Effect == "unchanged") res["hint"] = "Button clicked without UIA, but no window opened or closed; check with read native:true or screenshot. Do not blindly repeat";
         res["ms"] = t0.ElapsedMilliseconds;
         return res;

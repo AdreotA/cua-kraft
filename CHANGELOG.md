@@ -17,6 +17,8 @@
 - Long MMC lists (services, event log): selectors with role `DataItem` now use the native list view row lookup like `ListItem`
   (also without `within` and without a name); the row element is found via its AutomationId or, if the proxy has none, via
   `LVM_ENSUREVISIBLE` and the element at the row point. Before, `find`/`act` walked ~280 rows element by element and hit the 5 s limit.
+  If the list exposes no UI Automation rows at all (MMC on Server 2022), `find` lists the rows natively at once and `act select`,
+  `verify`, `wait` take them natively without searching first (measured: `find` 5.3 s → 0.6 s, `act select` 10.4 s → 0.5 s).
 
 ### Added
 - `act` action `click`: mouse messages (`WM_LBUTTONDOWN`/`UP`) to the window under the element's centre, without moving the real

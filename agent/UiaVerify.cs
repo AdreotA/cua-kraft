@@ -81,7 +81,9 @@ static partial class Uia
         catch (ToolError te) when (te.Code is "not_found" or "stale_ref")
         {
             if (te.Extra?["unconfirmed"] != null) return (null, "search_truncated");
-            return (Missing(), null);
+            if (te.Extra?["native_row_only"] == null) return (Missing(), null);
+            found = new();   // row only natively: NativeRow below
+            trunc = null;
         }
         catch (ToolError te) when (te.Code is "ambiguous_within" or "ambiguous_target") { return (null, "ambiguous_target"); }
         catch (COMException ex) { throw Com(ex, "verify"); }
@@ -90,7 +92,9 @@ static partial class Uia
         else if (found.Count > 1) return (null, "ambiguous_target");
         try
         {
-            if (NativeRow(w, sel) is { } nr) return (new Decide.CheckActual(true, false, nr.name, null, true, null, null, null), null);
+            if (NativeRow(w, sel) is { } nr)
+                return (new Decide.CheckActual(true, false, nr.name, null, true, null,
+                    Native.ListViewSelected(nr.lv, 5000).Contains(nr.idx), null), null);
         }
         catch (ToolError te) when (te.Code == "ambiguous_target") { return (null, "ambiguous_target"); }
         if (trunc != null) return (null, "search_truncated");

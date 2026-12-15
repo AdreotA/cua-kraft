@@ -785,7 +785,21 @@ static partial class Uia
                 el = scope.FindFirstBuildCache(TreeScope.TreeScope_Children, cond, cr) ?? RowAtPoint(scope, lv, i);
             }
             catch { return null; }
-            if (el == null) return null;   // other proxy: take the UIA walk
+            if (el == null)
+            {
+                // The proxy exposes no row elements at all (MMC on Server 2022: the list has no UIA children): walking
+                // the tree cannot find the row either, it only runs into the time limit. Say so at once; act select,
+                // verify, wait and menu context take the row natively (NativeRow), find lists it natively.
+                bool anyUiaRow;
+                try { anyUiaRow = walker.GetFirstChildElement(scope) is { } fc && Role(fc) is "ListItem" or "DataItem"; } catch { anyUiaRow = false; }
+                if (anyUiaRow) return null;   // other proxy with rows: take the UIA walk
+                var nat = new JsonArray();
+                for (int j = i; j < rows.Count && nat.Count < 20; j++)
+                    if (Decide.RowMatches(rows[j][0] ?? "", nm, nc)) nat.Add(new JsonObject { ["role"] = "ListItem", ["name"] = rows[j][0], ["native_row"] = j });
+                throw new ToolError("not_found", "the row exists only natively: the list's UI Automation proxy exposes no rows. " +
+                    "act select, verify, wait and menu with context work on it natively",
+                    new JsonObject { ["native_row_only"] = true, ["native_rows"] = nat, ["list_hwnd"] = (long)lv });
+            }
             found.Add((el, 1));
             if (found.Count >= need) break;   // enough to decide (one, index, or ambiguous)
             if (dl.Over) return null;
@@ -921,6 +935,7 @@ static partial class Uia
                 }
                 catch (ToolError te) when (te.Code == "not_found" || te.Code == "element_gone")
                 {
+                    if (te.Extra?["native_row_only"] != null) throw;   // no UIA element will ever appear: native path at once
                     last = te;
                     slow = te.Extra?["truncated"]?.ToString() == "time";
                     if (tries > 1 && te.Extra != null) te.Extra["attempts"] = tries;
@@ -978,7 +993,16 @@ static partial class Uia
         var sel = a["target"] ?? a["query"] ?? throw TargetMissing(a);   // "query": a common guess for the selector
         int max = a.Int("max", 20);
         bool rects = a.Bool("rects", false);
-        var found = Search(w, sel, dl, max, out var trunc);
+        List<(IUIAutomationElement e, int depth)> found;
+        string trunc;
+        try { found = Search(w, sel, dl, max, out trunc); }
+        catch (ToolError te) when (te.Extra?["native_row_only"] != null)
+        {
+            var rows = te.Extra["native_rows"].AsArray();
+            return new JsonObject { ["window"] = w.ToJson(), ["count"] = rows.Count, ["matches"] = rows.DeepClone(), ["truncated"] = null,
+                ["ms"] = dl.Ms, ["hint"] = "rows read natively (no UI Automation elements, so no IDs): act select, verify, wait and menu with " +
+                "context accept the same selector" };
+        }
         var arr = new JsonArray();
         var texts = new Dictionary<string, List<(string, double[])>>();   // texts per parent: walked once for all fields
         foreach (var f in found.Take(max))

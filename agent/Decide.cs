@@ -561,4 +561,32 @@ static class Decide
             if (!TrustedSid(sid) && UnsafeMask(mask, chain)) return sid + " may " + (chain ? "write" : "delete or change") + " it";
         return null;
     }
+
+    /// Tie-break for a selector that matches several elements: a name like "Close" also matches the title bar's own button.
+    /// inTitleBar[i] = candidate i is a descendant of a TitleBar element. Exactly one candidate outside the title bar:
+    /// its index; otherwise -1 (stay ambiguous, never guess). All candidates in the title bar are not decided here either.
+    public static int PreferOutsideTitleBar(IReadOnlyList<bool> inTitleBar)
+    {
+        int pick = -1;
+        for (int i = 0; i < inTitleBar.Count; i++)
+        {
+            if (inTitleBar[i]) continue;
+            if (pick >= 0) return -1;
+            pick = i;
+        }
+        return inTitleBar.Count > 1 ? pick : -1;
+    }
+
+    /// Hint for an invoke without detected effect. A Win32 button reached by WM_COMMAND(BN_CLICKED) may ignore it (MFC
+    /// buttons without handler, custom-drawn UIs whose buttons all have control ID 0): suggest action click then.
+    public static string UnchangedHint(string action, string method, int ctlId)
+    {
+        if (action != "invoke") return "State not as expected: check with read";
+        var h = "No effect detected. Do not blindly repeat: check with read; if needed, act with fallback:\"auto\" (BM_CLICK/DoDefaultAction)";
+        if (method != null && method.StartsWith("WM_COMMAND"))
+            h += ctlId == 0
+                ? "; this button has control ID 0 (custom-drawn UI): WM_COMMAND cannot reach it, use action click (mouse messages to the window under the element's centre)"
+                : "; or action click (mouse messages to the window under the element's centre) if the program ignores BN_CLICKED";
+        return h;
+    }
 }

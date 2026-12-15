@@ -13,7 +13,7 @@ static partial class Uia
 
     /// Core act actions (extensions must not override them)
     public static readonly HashSet<string> CoreActions = new()
-        { "invoke", "toggle", "set_toggle", "expand", "collapse", "select", "set_value", "type", "nudge", "focus", "scroll_into_view" };
+        { "invoke", "toggle", "set_toggle", "expand", "collapse", "select", "click", "set_value", "type", "nudge", "focus", "scroll_into_view" };
 
     public static JsonObject Act(JsonObject a)
     {
@@ -177,7 +177,12 @@ static partial class Uia
                 break;
             }
             case "select":
-                method = DoSelect(e, role, out want);
+                method = DoSelect(e, role, a.Str("value") ?? a.Str("text"), out want);
+                break;
+            case "click":
+                // Mouse messages to the window under the element's centre (Win32 buttons that ignore BN_CLICKED, custom-drawn UIs)
+                sig0 = Signature(w.H);
+                method = DoClick(e, w, res);
                 break;
             case "set_value":
             {
@@ -366,7 +371,7 @@ static partial class Uia
                 v = WaitEffect(w, before, verifyMs, null, sig0);
             }
         }
-        if (v.Effect == "unchanged" && (action == "invoke" || ext != null))
+        if (v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
         {
             // The button started another program whose window takes seconds (real case: "Monitor" in a setup program,
             // window after 5 to 10 s). Wait for it instead of reporting "unchanged".
@@ -381,7 +386,7 @@ static partial class Uia
                 res["started"] = new JsonArray(kids.Select(x => (JsonNode)x.exe).ToArray());
             }
         }
-        if (action == "invoke" || ext != null)
+        if (action is "invoke" or "click" || ext != null)
         {
             var ce = Decide.ClipboardEffect(v.Effect, GetClipboardSequenceNumber() != clip0);
             if (ce != v.Effect)
@@ -467,9 +472,9 @@ static partial class Uia
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened, 8);
         if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => x.Allowed).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
         if (v.Effect == "unchanged" && res["hint"] == null)
-            res["hint"] = action == "invoke"
-                ? "No effect detected. Do not blindly repeat: check with read; if needed, act with fallback:\"auto\" (BM_CLICK/DoDefaultAction)"
-                : "State not as expected: check with read";
+            res["hint"] = action == "click"
+                ? "Mouse messages sent, no effect detected. Do not blindly repeat: check with read"
+                : Decide.UnchangedHint(action, method, WinCtlId(e));
         res["ms"] = t0.ElapsedMilliseconds;
         res["t"] = new JsonObject { ["search"] = searchMs, ["action"] = actMs - searchMs, ["verify"] = verifyDone - actMs, ["rest"] = t0.ElapsedMilliseconds - verifyDone };
         return res;
@@ -757,6 +762,25 @@ static partial class Uia
         return "WM_SETTEXT + WM_CHAR";
     }
 
+    /// Left click as mouse messages to the window that contains the element's centre (UIA rectangles are physical screen
+    /// pixels; the helper converts to the window's client coordinates incl. DPI). Real mouse and foreground stay untouched.
+    static string DoClick(IUIAutomationElement e, Win w, JsonObject res)
+    {
+        if (Get(e, P_Rect) is not double[] r || r.Length != 4 || r[2] <= 0 || r[3] <= 0)
+            throw new ToolError("no_rect", "Element has no screen rectangle (off screen or not visible): click needs one");
+        int cx = (int)Math.Round(r[0] + r[2] / 2), cy = (int)Math.Round(r[1] + r[3] / 2);
+        if (!ChainEnabled(w.H))
+            throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first");
+        var h = Native.ClickAtScreen(w.H, NativeHwnd(e), cx, cy, out var cp);
+        res["click"] = new JsonObject { ["class"] = Native.Class(h), ["ctl_id"] = Native.GetDlgCtrlID(h), ["x"] = cp.X, ["y"] = cp.Y };
+        return "WM_LBUTTONDOWN/UP(" + Native.Class(h) + ")";
+    }
+
+    static int WinCtlId(IUIAutomationElement e)
+    {
+        try { var h = NativeHwnd(e); return h == IntPtr.Zero ? -1 : Native.GetDlgCtrlID(h); } catch { return -1; }
+    }
+
     static string DoInvoke(IUIAutomationElement e, string method, bool fallbackOnly = false)
     {
         var h = NativeHwnd(e);
@@ -908,8 +932,17 @@ static partial class Uia
         return done();
     }
 
-    static string DoSelect(IUIAutomationElement e, string role, out Func<bool?> want)
+    static string DoSelect(IUIAutomationElement e, string role, string value, out Func<bool?> want)
     {
+        if (role == "ComboBox" && value != null && NativeHwnd(e) is var cbw && cbw != IntPtr.Zero && Native.Class(cbw) == "ComboBox")
+        {
+            // Win32 combo box (no SelectionItem pattern, e.g. the NSIS language dialog): same path as set_value
+            if (Native.ComboCount(cbw) > 0 && Native.Send(cbw, Native.CB_GETDROPPEDSTATE, 0, 0, 1000) != IntPtr.Zero)
+                Native.Send(cbw, Native.CB_SHOWDROPDOWN, 0, 0, 2000);
+            var cm = ComboChoose(cbw, value, out var cix);
+            want = () => Native.ComboCurSel(cbw) == cix;
+            return cm;
+        }
         if (role == "ListItem" && ComboOfItem(e) is var cb && cb != IntPtr.Zero)
         {
             // Entry of a Win32 combo box list: SelectionItem.Select only moves the highlight in the drop-down list,

@@ -644,8 +644,21 @@ static partial class Uia
         else if (found.Count == 1) { id = NewRef(found[0].e, (long)w.H); LastTargetRect = Get(found[0].e, P_Rect) as double[]; return found[0].e; }
         else if (found.Count > 1)
         {
+            // The title bar's own buttons (Close, Minimize ...) share names with client buttons: if exactly one match is
+            // outside a TitleBar element, take it (search a few more matches first; Search stops at 2 otherwise).
+            var all = found;
+            try { all = Search(w, sel, dl, 8, out _); } catch (ToolError) { }
+            if (all.Count < found.Count) all = found;
+            var tb = all.Select(f => InTitleBar(f.e)).ToList();
+            int pick = Decide.PreferOutsideTitleBar(tb);
+            if (pick >= 0) { id = NewRef(all[pick].e, (long)w.H); LastTargetRect = Get(all[pick].e, P_Rect) as double[]; return all[pick].e; }
             var c = new JsonArray();
-            foreach (var f in found) c.Add(Describe(f.e, NewRef(f.e, (long)w.H)));
+            for (int i = 0; i < all.Count; i++)
+            {
+                var d = Describe(all[i].e, NewRef(all[i].e, (long)w.H));
+                if (tb[i]) d["in_title_bar"] = true;
+                c.Add(d);
+            }
             throw new ToolError("ambiguous_target", "Selector matches multiple elements: use index or more specific fields (role, aid, within)",
                 new JsonObject { ["candidates"] = c });
         }
@@ -1060,6 +1073,22 @@ static partial class Uia
             }
             if (dl.Over) { v.Effect = "unchanged"; return v; }
         }
+    }
+
+    /// The element sits inside a TitleBar control (UIA ControlType 50037), e.g. the window's Close button.
+    static bool InTitleBar(IUIAutomationElement e)
+    {
+        try
+        {
+            var cur = walker.GetParentElement(e);
+            for (int i = 0; i < 6 && cur != null; i++)
+            {
+                if (cur.CurrentControlType == 50037) return true;
+                cur = walker.GetParentElement(cur);
+            }
+        }
+        catch { }
+        return false;
     }
 
     static IntPtr NativeHwnd(IUIAutomationElement e)

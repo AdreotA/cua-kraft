@@ -490,4 +490,27 @@ public class DecideTests
     [InlineData("DataItem", "x", null, true, false)]
     public void NativeRowSelector_Cases(string role, string name, string contains, bool aidOrClass, bool expected) =>
         Assert.Equal(expected, Decide.NativeRowSelector(role, name, contains, aidOrClass));
+
+    // Finding "Close is ambiguous": the title bar's Close button must not hide the dialog's own Close button.
+    [Fact]
+    public void TitleBarTieBreakPicksTheOnlyClientElement()
+    {
+        Assert.Equal(1, Decide.PreferOutsideTitleBar(new[] { true, false }));
+        Assert.Equal(0, Decide.PreferOutsideTitleBar(new[] { false, true, true }));
+        Assert.Equal(-1, Decide.PreferOutsideTitleBar(new[] { false, false, true }));   // two client buttons: stay ambiguous
+        Assert.Equal(-1, Decide.PreferOutsideTitleBar(new[] { true, true }));
+        Assert.Equal(-1, Decide.PreferOutsideTitleBar(new[] { false }));                 // no ambiguity, nothing to decide
+    }
+
+    // Finding "invoke unchanged on Win32 buttons": suggest action click.
+    [Theory]
+    [InlineData("invoke", "WM_COMMAND(BN_CLICKED)", 0, "control ID 0")]
+    [InlineData("invoke", "WM_COMMAND(BN_CLICKED)", 1500, "action click")]
+    [InlineData("invoke", "Invoke", 0, "fallback")]
+    public void UnchangedHintSuggestsClickForWin32Buttons(string action, string method, int ctl, string contains)
+    {
+        Assert.Contains(contains, Decide.UnchangedHint(action, method, ctl));
+        Assert.DoesNotContain("action click", Decide.UnchangedHint("invoke", "Invoke", 0));
+        Assert.Equal("State not as expected: check with read", Decide.UnchangedHint("select", "x", 0));
+    }
 }

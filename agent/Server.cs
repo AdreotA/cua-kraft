@@ -272,6 +272,7 @@ static class Server
         try
         {
             var sent = up.DesktopPixelFix(name, args, out note);
+            if (RdpNote(name, args) is string rn) note = note == null ? rn : note + "; " + rn;
             result = up.Call(name, sent);
         }
         catch (UpstreamError e)
@@ -350,6 +351,20 @@ static class Server
                 x.Allowed)).ToList(), p.Id, exited, dl.Ms);
             if (i < 0) continue;
             var w = fresh[i];
+            // optional: wait until the window title contains a text (a browser shows "Untitled" until the page has loaded)
+            if (a.Str("wait_title") is string wt && wt.Length > 0)
+            {
+                while (!Native.Text(w.H).Contains(wt, StringComparison.OrdinalIgnoreCase) && !dl.Over && Native.IsWindow(w.H)) Thread.Sleep(250);
+                var now = Wins.All().FirstOrDefault(x => x.H == w.H) ?? w;
+                var tr = new JsonObject { ["pid"] = p.Id, ["window"] = now.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+                if (!now.Title.Contains(wt, StringComparison.OrdinalIgnoreCase))
+                {
+                    tr["title_reached"] = false;
+                    tr["hint"] = "the window title does not contain \"" + wt + "\" yet (page not loaded?" + (now.Hung ? ", window not responding" : "") + "): take a screenshot or read again";
+                }
+                if (w.Pid != p.Id) tr["handed_off"] = true;
+                return tr;
+            }
             var r = new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
             // the window belongs to another process (the started one handed it over): kill only knows the started pid
             if (w.Pid != p.Id) r["handed_off"] = true;
@@ -360,6 +375,23 @@ static class Server
         return new JsonObject { ["pid"] = p.Id, ["window"] = null, ["working_dir"] = wd, ["hint"] = gone
             ? "the started process has exited without a window of its own, and no single new window of an allowed process appeared: check windows (its process may be missing from allow)"
             : "process is running, but no new window seen", ["ms"] = dl.Ms };
+    }
+
+    /// Input tools passed through to a Remote Desktop client window (mstsc.exe): posted messages never reach the remote
+    /// session and Unicode text (type_text) does not arrive there; only SendInput with the window in front, as key
+    /// presses. Said once per call so the caller does not take "effect not verified" for success.
+    static readonly HashSet<string> InputTools = new(StringComparer.OrdinalIgnoreCase) { "click", "double_click", "right_click", "type_text", "press_key", "hotkey", "scroll", "drag" };
+
+    static string RdpNote(string name, JsonObject args)
+    {
+        if (!InputTools.Contains(name) || args?["pid"] is not JsonValue pv || !pv.TryGetValue<int>(out var pid)) return null;
+        string proc;
+        try { proc = Native.ProcName(pid); } catch { return null; }
+        if (!string.Equals(proc, "mstsc.exe", StringComparison.OrdinalIgnoreCase)) return null;
+        return "Remote Desktop window (mstsc.exe): posted mouse/key messages do not reach the remote session and type_text " +
+               "(Unicode) does not arrive; use delivery_mode foreground (SendInput) with press_key/hotkey, check the effect with a " +
+               "screenshot. Input queues up while the session copies over redirected drives (\\\\tsclient). Foreground input takes " +
+               "the user's focus: do not use it while someone works on that machine";
     }
 
     /// Refused allow_paths rules with their reason (for error messages and windows).

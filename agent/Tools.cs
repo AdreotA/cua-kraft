@@ -133,6 +133,7 @@ static partial class Tools
             Obj(("window", Any(WinDesc)), ("verify_ms", T("integer", "default 3000"))), "window"),
         Tool("launch", "Start an allowed program (names from config.json 'launch', or path: a file matching an allow_paths rule with launch:true, e.g. an installer); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
             Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("path", T("string", "full path of an .exe allowed by allow_paths (instead of name)")),
+                ("wait_title", T("string", "wait until the window title contains this text (browser page loaded), within timeout_ms")),
                 ("timeout_ms", T("integer", "default 30000, max 60000")))),
         Tool("kill", "Terminate a self-started process (only pids from launch).", Obj(("pid", T("integer", "pid"))), "pid"),
         Tool("record", "Action recorder. start: from now on every act, menu, close, launch and kill becomes a step with an image of the window " +

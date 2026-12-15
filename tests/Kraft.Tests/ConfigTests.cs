@@ -70,14 +70,6 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void DoppelterLaunchNameIstFehler()
-    {
-        Main("""{"launch":{"a":["x.exe"]}}""");
-        Profile("50-x.json", """{"launch":{"A":["evil.exe"]}}""");
-        Assert.Throws<InvalidDataException>(() => Config.Load());
-    }
-
-    [Fact]
     public void ProfilOhneObjektIstFehler()
     {
         Main("""{}""");

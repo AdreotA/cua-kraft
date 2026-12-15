@@ -719,7 +719,7 @@ static partial class Uia
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     /// Does the program's UIA side answer within ms (window element and its first child)? An error is an answer too.
-    public static bool UiaAnswers(IntPtr h, int ms)
+    static bool UiaAnswers(IntPtr h, int ms)
     {
         var t = new Thread(() =>
         {
@@ -729,6 +729,26 @@ static partial class Uia
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
         return t.Join(ms);
+    }
+
+    /// The program really delivers its window element and first child within ms (an error or timeout does not count).
+    /// Asked again until then: a program that is still starting answers the first calls with a timeout.
+    public static bool UiaReady(IntPtr h, int ms)
+    {
+        bool ok = false;
+        var dl = new Deadline(ms);
+        var t = new Thread(() =>
+        {
+            while (!dl.Over && Native.IsWindow(h))
+            {
+                try { walker.GetFirstChildElement(auto.ElementFromHandleBuildCache(h, cr)); Volatile.Write(ref ok, true); return; }
+                catch (Exception) { Thread.Sleep(200); }
+            }
+        }) { IsBackground = true };
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+        t.Join(ms);
+        return Volatile.Read(ref ok);
     }
 
     static bool IsRichEdit(string cls) => cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase);

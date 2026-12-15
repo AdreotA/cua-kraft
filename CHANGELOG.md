@@ -28,6 +28,8 @@
 - `invoke` in a web page checks the surroundings of the button too: a switch deep in a large page was reported as `unchanged` although
   it worked.
 - `kraft-call.py`: remarks of the agent (unreadable configuration file) go into `notes`; `result` keeps its shape (it became a list).
+- `kraft-call.py`: with `KRAFT_HOSTS` the session daemon is separate from the one of the default hosts file (two instances under the
+  same host name shared one connection).
 
 ## 0.9.2 (2026-12-14)
 

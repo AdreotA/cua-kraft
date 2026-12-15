@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 (2026-12-14)
+
+### Added
+- `window_not_found` for a window that the program replaced by a new one with the same title names it (`replaced_by`) and the
+  `{process, title}` selector that is resolved again on every call.
+
 ## 0.9.0 (2026-12-14)
 
 ### Added

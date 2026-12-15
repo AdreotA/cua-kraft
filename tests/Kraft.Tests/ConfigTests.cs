@@ -128,7 +128,7 @@ public class ConfigTests : IDisposable
     public void AllowPathsNurMitGeschuetztemStammUndPruefung()
     {
         Main("""{"allow":["mmc.exe"]}""");
-        Profile("60-pfad.json", """{"allow_paths":["C:\\Safe\\**\\Setup*.exe",{"path":"C:\\Safe\\Inst*.exe","launch":true},"C:\\Open\\x.exe","C:\\Users\\*\\x.exe"]}""");
+        Profile("60-pfad.json", """{"allow_paths":["C:\\Safe\\**\\Setup*.exe",{"path":"C:\\Safe\\Inst*.exe","launch":true},"C:\\Open\\x.exe","C:\\Data\\*\\x.exe"]}""");
         Config.StemCheck = stem => stem.StartsWith(@"C:\Open") ? stem + ": S-1-5-11 may write it" : null;
         Config.FileCheck = (file, stem, fresh) => file.Contains("Bad") ? "writable" : null;
         try

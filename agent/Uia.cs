@@ -536,7 +536,7 @@ static partial class Uia
         IUIAutomationElement root = s["within"] != null ? Scope(w, s["within"], dl) : Root(w);
         bool rowTarget = s.Str("role") is string rr && RowRoles.Contains(rr);
         if (s["within"] != null && NativeListRows(root, s, dl, need) is { } rowsFound) return rowsFound;
-        if (s["within"] == null && string.Equals(s.Str("role"), "ListItem", StringComparison.OrdinalIgnoreCase))
+        if (s["within"] == null && s.Str("role") is string rl0 && (string.Equals(rl0, "ListItem", StringComparison.OrdinalIgnoreCase) || string.Equals(rl0, "DataItem", StringComparison.OrdinalIgnoreCase)))
         {
             // Row of a Win32 list view without within: the row texts natively first. The UIA walk through a list with
             // 113 rows ran out of time with 0 matches although the row existed (real case 04.12.2026).
@@ -747,10 +747,8 @@ static partial class Uia
     /// null = not applicable (other selector fields, no list view, rows not readable): the normal search runs.
     static List<(IUIAutomationElement e, int depth)> NativeListRows(IUIAutomationElement scope, JsonObject s, Deadline dl, int need)
     {
-        if (s.Str("aid") != null || s.Str("class") != null) return null;
-        if (s.Str("role") is string role && !string.Equals(role, "ListItem", StringComparison.OrdinalIgnoreCase)) return null;
         string nm = s.Str("name"), nc = s.Str("name_contains");
-        if (nm == null && nc == null) return null;
+        if (!Decide.NativeRowSelector(s.Str("role"), nm, nc, s.Str("aid") != null || s.Str("class") != null)) return null;
         var lv = NativeHwnd(scope);
         if (lv == IntPtr.Zero || Native.Class(lv) != "SysListView32") return null;
         // more than 5000 rows would not be read completely: then the ambiguity check is not sure, take the UIA walk
@@ -761,13 +759,12 @@ static partial class Uia
         for (int i = 0; i < rows.Count; i++)
         {
             var c0 = rows[i][0] ?? "";
-            bool m = nm != null ? RowNameMatches(c0, nm) : c0.Contains(nc, StringComparison.OrdinalIgnoreCase);
-            if (!m) continue;
+            if (!Decide.RowMatches(c0, nm, nc)) continue;
             IUIAutomationElement el;
             try
             {
                 var cond = auto.CreatePropertyCondition(P_Aid, "ListViewItem-" + i);
-                el = scope.FindFirstBuildCache(TreeScope.TreeScope_Children, cond, cr);
+                el = scope.FindFirstBuildCache(TreeScope.TreeScope_Children, cond, cr) ?? RowAtPoint(scope, lv, i);
             }
             catch { return null; }
             if (el == null) return null;   // other proxy: take the UIA walk
@@ -778,7 +775,27 @@ static partial class Uia
         return found;
     }
 
-    static bool RowNameMatches(string native, string want) => Decide.Norm(native) == Decide.Norm(want);
+    /// UIA row element of a list view row without the "ListViewItem-<n>" AutomationId (MMC list views expose rows as
+    /// DataItem): scroll the row into view, take the element at its screen point and climb to the direct child of the
+    /// list. Two cheap calls instead of walking ~280 rows. null = not found this way.
+    static IUIAutomationElement RowAtPoint(IUIAutomationElement list, IntPtr lv, int idx)
+    {
+        try
+        {
+            Native.Send(lv, Native.LVM_ENSUREVISIBLE, idx, 0, 2000);
+            if (Native.ListViewItemPoint(lv, idx) is not { } pt) return null;
+            var cur = auto.ElementFromPointBuildCache(new tagPOINT { x = pt.X, y = pt.Y }, cr);
+            for (int i = 0; i < 4 && cur != null; i++)
+            {
+                var parent = walker.GetParentElement(cur);
+                if (parent == null) return null;
+                if (auto.CompareElements(parent, list) != 0) return Cached(cur);
+                cur = parent;
+            }
+        }
+        catch { }
+        return null;
+    }
 
     /// Rows and current selection of a list view (for error details and the select result).
     static JsonObject ListState(IntPtr lv)
@@ -801,7 +818,7 @@ static partial class Uia
         // with within the search already read list views in the scope natively; never fall back to another list
         if (s["within"] != null) return null;
         var role = s.Str("role");
-        if (role != null && !string.Equals(role, "ListItem", StringComparison.OrdinalIgnoreCase)) return null;
+        if (role != null && !string.Equals(role, "ListItem", StringComparison.OrdinalIgnoreCase) && !string.Equals(role, "DataItem", StringComparison.OrdinalIgnoreCase)) return null;
         string nm = s.Str("name"), nc = s.Str("name_contains");
         if (nm == null && nc == null) return null;
         // without index the row must be unique, as for One (ambiguous_target), not silently the first of several

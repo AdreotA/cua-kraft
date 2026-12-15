@@ -5,6 +5,28 @@ static class Decide
 {
     /// Name comparison as a user reads it: without "&" accelerators, without "\t shortcut", without trailing "..."/"…",
     /// trimmed, case-insensitive.
+    /// Native list row (first column text) against a selector: name = normalised equality, name_contains = case-insensitive
+    /// substring; both absent = every row matches (role-only selector).
+    public static bool RowMatches(string c0, string name, string nameContains)
+    {
+        c0 ??= "";
+        if (name != null) return Norm(c0) == Norm(name);
+        if (nameContains != null) return c0.Contains(nameContains, StringComparison.OrdinalIgnoreCase);
+        return true;
+    }
+
+    /// Row roles a Win32 list view row may have in UIA: ListItem (classic proxy) or DataItem (MMC list views).
+    /// A selector without name/name_contains takes the native row path only for DataItem (explicit row request).
+    public static bool NativeRowSelector(string role, string name, string nameContains, bool hasAidOrClass)
+    {
+        if (hasAidOrClass) return false;
+        bool listItem = string.Equals(role, "ListItem", StringComparison.OrdinalIgnoreCase);
+        bool dataItem = string.Equals(role, "DataItem", StringComparison.OrdinalIgnoreCase);
+        if (role != null && !listItem && !dataItem) return false;
+        if (name != null || nameContains != null) return true;
+        return dataItem;
+    }
+
     public static string Norm(string s)
     {
         if (s == null) return "";

@@ -467,4 +467,27 @@ public class DecideTests
         Assert.True(Decide.EvalWindowCheck(false, 0).Ok);
         Assert.Equal("still_open", Decide.EvalWindowCheck(false, 2).Reason);
     }
+
+    [Theory]
+    [InlineData("Windows Update", "windows update", null, true)]
+    [InlineData("&Windows Update...", "Windows Update", null, true)]
+    [InlineData("Windows Update Medic Service", "Windows Update", null, false)]
+    [InlineData("Windows Update Medic Service", null, "update medic", true)]
+    [InlineData("Spooler", null, "update", false)]
+    [InlineData("Anything", null, null, true)]
+    [InlineData(null, "x", null, false)]
+    public void RowMatches_Cases(string c0, string name, string contains, bool expected) =>
+        Assert.Equal(expected, Decide.RowMatches(c0, name, contains));
+
+    [Theory]
+    [InlineData("DataItem", "Windows Update", null, false, true)]
+    [InlineData("dataitem", null, null, false, true)]
+    [InlineData("DataItem", null, null, false, true)]
+    [InlineData("ListItem", null, null, false, false)]
+    [InlineData("ListItem", null, "x", false, true)]
+    [InlineData(null, "x", null, false, true)]
+    [InlineData("Button", "x", null, false, false)]
+    [InlineData("DataItem", "x", null, true, false)]
+    public void NativeRowSelector_Cases(string role, string name, string contains, bool aidOrClass, bool expected) =>
+        Assert.Equal(expected, Decide.NativeRowSelector(role, name, contains, aidOrClass));
 }

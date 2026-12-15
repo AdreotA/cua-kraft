@@ -83,6 +83,7 @@ static partial class Tools
                 ("rects", T("boolean", "add rect [x,y,w,h] (physical screen pixels)"))), "window", "target"),
         Tool("act", "Action via UIA pattern or Win32 message (no mouse), then verification. action: invoke|click|toggle|set_toggle(state on/off)|expand|collapse|select(value for a Win32 combo box)|set_value(text, secret)|type(text, secret, clear)|focus|scroll_into_view. " +
             "set_value replaces the value (Win32 edit fields like a keystroke, so dialogs notice it); type sends keystrokes (WM_CHAR) to this one Win32 edit field in the background (not for web content: use set_value). " +
+            "type on a console window (Windows Terminal, classic console) WITHOUT target writes the text into the console input buffer of the program in it (\\n = Enter; optional pid when several tabs, secret hides console_tail); " +
             "set_value on a Win32 drop-down list chooses the entry with exactly this text like the keyboard (CB_SETCURSEL + CBN_SELCHANGE); select on an entry of a combo box list does the same; " +
             "on a combo box with an edit field, text equal to an entry chooses it, other text is written (in_list:false). " +
             "set_value on a date/time picker (SysDateTimePick32): yyyy-MM-dd or dd.MM.yyyy, optionally with HH:mm[:ss], or only HH:mm[:ss]; the control notifies the program (notified:false + unverifiable if not). " +

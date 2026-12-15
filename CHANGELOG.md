@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `act` `type` on a console window (Windows Terminal or classic console) without `target` writes the text into the console
+  input buffer of the program in it (answer "Press Enter" / yes/no prompts); result `typed_console` with `console_tail`.
+
 ## 0.9.1 (2026-12-14)
 
 ### Added

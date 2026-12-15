@@ -15,6 +15,36 @@ static partial class Uia
     public static readonly HashSet<string> CoreActions = new()
         { "invoke", "toggle", "set_toggle", "expand", "collapse", "select", "click", "set_value", "type", "nudge", "focus", "scroll_into_view" };
 
+    /// act type on a console window without target: the text goes into the console input buffer of the program in the
+    /// console (Windows Terminal tab or classic console window), like typing at the keyboard.
+    static JsonObject ConsoleType(Win w, JsonObject a)
+    {
+        var t0 = Stopwatch.StartNew();
+        var text = a.Str("text") ?? throw new ToolError("bad_args", "text missing");
+        bool secret = a.Bool("secret", false);
+        List<(int pid, string exe)> cands;
+        if (w.Cls == "ConsoleWindowClass") cands = new() { (w.Pid, w.Proc) };   // conhost window: the thread belongs to the client
+        else cands = Native.ChildProcesses(w.Pid).Where(c => !Decide.IsConsoleHostProcess(c.exe)).ToList();
+        int? want = a["pid"] != null ? a.Int("pid", 0) : null;
+        var (pid, err) = Decide.PickConsoleClient(cands, want);
+        var list = new JsonArray(cands.Select(c => (JsonNode)new JsonObject { ["pid"] = c.pid, ["process"] = c.exe }).ToArray());
+        if (err == "no_client") throw new ToolError("no_client", "No program found in this console window", new JsonObject { ["candidates"] = list });
+        if (err == "ambiguous") throw new ToolError("ambiguous", "Several programs run in this terminal (tabs): pass pid", new JsonObject { ["candidates"] = list });
+        if (err == "bad_pid") throw new ToolError("bad_args", "pid is not a program of this console window", new JsonObject { ["candidates"] = list });
+        var proc = Native.ProcName(pid, out _, out var image);
+        if (!Config.Allowed(proc, image))
+            throw new ToolError("not_allowed", "Program in the console is not in the allowlist: " + proc, new JsonObject { ["pid"] = pid, ["process"] = proc });
+        var chars = TextInput.Chars(text).ToList();
+        var screen = Native.ConsoleWrite(pid, chars, !secret, out var n);
+        var res = new JsonObject
+        {
+            ["action"] = "type", ["effect"] = "typed_console", ["method"] = "WriteConsoleInput", ["pid"] = pid, ["process"] = proc,
+            ["chars"] = n, ["verified"] = false, ["ms"] = t0.ElapsedMilliseconds,
+        };
+        if (screen != null) res["console_tail"] = new JsonArray(Decide.ConsoleTail(screen, 15).Select(l => (JsonNode)l).ToArray());
+        return res;
+    }
+
     public static JsonObject Act(JsonObject a)
     {
         var w = Wins.Resolve(a["window"]);
@@ -47,6 +77,7 @@ static partial class Uia
         // A modal box of the program is open (the window is disabled): input to the window would go nowhere or fail with
         // an unclear UIA error (real case 30.11.2026: invoke "Exit" after a checkbox had opened a confirmation gave
         // uia_error 0x80040200). Say which window has to be answered first, as menu does.
+        if (action == "type" && a["target"] == null && Decide.IsConsoleClass(w.Cls)) return ConsoleType(w, a);
         Extensions.Actions.TryGetValue(action, out var ext0);
         if ((ext0?.NeedsEnabled ?? true) && Blocking(w) is JsonArray bw0)
             throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",

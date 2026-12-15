@@ -746,4 +746,91 @@ static partial class Native
         finally { WTSFreeMemory(info); }
         return l;
     }
+
+    // ------------------------------------------------------------ console input (act type on a console window)
+
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+    [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
+    struct INPUT_RECORD
+    {
+        [FieldOffset(0)] public ushort EventType;     // KEY_EVENT = 1
+        [FieldOffset(4)] public int bKeyDown;
+        [FieldOffset(8)] public ushort wRepeatCount;
+        [FieldOffset(10)] public ushort wVirtualKeyCode;
+        [FieldOffset(12)] public ushort wVirtualScanCode;
+        [FieldOffset(14)] public char UnicodeChar;
+        [FieldOffset(16)] public uint dwControlKeyState;
+    }
+    [DllImport("kernel32.dll", EntryPoint = "WriteConsoleInputW", SetLastError = true)]
+    static extern bool WriteConsoleInput(IntPtr h, INPUT_RECORD[] buf, uint len, out uint written);
+    [StructLayout(LayoutKind.Sequential)] struct COORD { public short X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct SMALL_RECT { public short Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct CONSOLE_SCREEN_BUFFER_INFO { public COORD Size, Cursor; public ushort Attr; public SMALL_RECT Window; public COORD MaxSize; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetConsoleScreenBufferInfo(IntPtr h, out CONSOLE_SCREEN_BUFFER_INFO i);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ReadConsoleOutputCharacterW(IntPtr h, StringBuilder sb, uint len, COORD at, out uint read);
+    [DllImport("user32.dll")] static extern short VkKeyScanW(char c);
+
+    static readonly object consoleLock = new();
+
+    /// Writes text into the input buffer of the console of process pid (key down + key up per character), like typing
+    /// at the keyboard, without any window or foreground. Returns the visible screen text when readScreen (after a short
+    /// wait), else null. Throws ToolError on failure (other session/integrity level, no console).
+    public static List<string> ConsoleWrite(int pid, IEnumerable<char> chars, bool readScreen, out int count)
+    {
+        count = 0;
+        lock (consoleLock)
+        {
+            FreeConsole();   // the agent has no console; ignore the result
+            IntPtr hin = (IntPtr)(-1), hout = (IntPtr)(-1);
+            try
+            {
+                if (!AttachConsole((uint)pid))
+                    throw new ToolError("console_attach_failed", "AttachConsole failed (error " + Marshal.GetLastWin32Error() +
+                        "): the process has no console, is gone, or runs in another session or at a higher integrity level");
+                hin = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (hin == (IntPtr)(-1))
+                    throw new ToolError("console_open_failed", "CONIN$ could not be opened (error " + Marshal.GetLastWin32Error() + ")");
+                var recs = new List<INPUT_RECORD>();
+                foreach (var c in chars)
+                {
+                    var (vk, ch, scan) = Decide.ConsoleKey(c);
+                    if (scan) { short k = VkKeyScanW(c); vk = k == -1 ? (ushort)0 : (ushort)(k & 0xFF); }
+                    foreach (var down in new[] { 1, 0 })
+                        recs.Add(new INPUT_RECORD { EventType = 1, bKeyDown = down, wRepeatCount = 1, wVirtualKeyCode = vk, UnicodeChar = ch });
+                    count++;
+                }
+                for (int off = 0; off < recs.Count; off += 256)
+                {
+                    var part = recs.Skip(off).Take(256).ToArray();
+                    if (!WriteConsoleInput(hin, part, (uint)part.Length, out var wr) || wr != part.Length)
+                        throw new ToolError("console_write_failed", "WriteConsoleInput failed (error " + Marshal.GetLastWin32Error() + ")");
+                }
+                if (!readScreen) return null;
+                Thread.Sleep(300);
+                hout = CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (hout == (IntPtr)(-1) || !GetConsoleScreenBufferInfo(hout, out var info)) return null;
+                int width = info.Window.Right - info.Window.Left + 1;
+                int top = Math.Max(info.Window.Top, info.Window.Bottom - 49);   // at most 50 lines
+                var lines = new List<string>();
+                for (int y = top; y <= info.Window.Bottom && width > 0; y++)
+                {
+                    var sb = new StringBuilder(width);
+                    if (!ReadConsoleOutputCharacterW(hout, sb, (uint)width, new COORD { X = info.Window.Left, Y = (short)y }, out var rd)) break;
+                    lines.Add(sb.ToString(0, (int)Math.Min(rd, (uint)sb.Length)));
+                }
+                return lines;
+            }
+            finally
+            {
+                if (hin != (IntPtr)(-1)) CloseHandle(hin);
+                if (hout != (IntPtr)(-1)) CloseHandle(hout);
+                FreeConsole();
+            }
+        }
+    }
 }

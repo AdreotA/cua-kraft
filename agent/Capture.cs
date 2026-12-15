@@ -12,6 +12,26 @@ namespace Kraft;
 /// Everything in physical screen pixels; image point -> screen: sx = rect.x + ix / scale. Nothing is cached.
 static partial class Capture
 {
+    [DllImport("dwmapi.dll")] static extern int DwmGetCompositionTimingInfo(IntPtr hwnd, byte[] info);
+    [DllImport("kernel32.dll")] static extern bool QueryPerformanceCounter(out long count);
+    [DllImport("kernel32.dll")] static extern bool QueryPerformanceFrequency(out long freq);
+
+    /// Milliseconds since DWM last composed the desktop (DWM_TIMING_INFO.qpcCompose, packed struct of 292 bytes,
+    /// qpcCompose at offset 48); null if not available.
+    static long? ComposeAgeMs()
+    {
+        try
+        {
+            var buf = new byte[292];
+            BitConverter.GetBytes(292).CopyTo(buf, 0);
+            if (DwmGetCompositionTimingInfo(IntPtr.Zero, buf) != 0) return null;
+            long compose = BitConverter.ToInt64(buf, 48);
+            if (compose <= 0 || !QueryPerformanceCounter(out var now) || !QueryPerformanceFrequency(out var f) || f <= 0) return null;
+            return (now - compose) * 1000 / f;
+        }
+        catch { return null; }
+    }
+
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
@@ -75,6 +95,13 @@ static partial class Capture
             {
                 res["screen_stale_possible"] = true;
                 res["hint"] = DecideWins.StaleHint(state);
+            }
+            else if (ComposeAgeMs() is long age && DecideWins.ComposeStale(age))
+            {
+                res["screen_stale_possible"] = true;
+                res["compose_age_s"] = age / 1000;
+                res["hint"] = "the desktop was last drawn " + age / 1000 + " s ago (display off or a VM console nobody views): the image " +
+                              "may be old. Window images with method printwindow are drawn fresh";
             }
             try { bmp = Screen(rc); }
             catch (ToolError e) when (e.Code == "capture_failed")

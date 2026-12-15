@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 (2026-12-14)
 
 ### Added
 - `act` `type` on a console window (Windows Terminal or classic console) without `target` writes the text into the console
   input buffer of the program in it (answer "Press Enter" / yes/no prompts); result `typed_console` with `console_tail`.
+- `screenshot desktop` reports `screen_stale_possible` with `compose_age_s` when DWM has not drawn the desktop for over 120 s
+  although the session is active (VM console nobody views).
 
 ## 0.9.1 (2026-12-14)
 

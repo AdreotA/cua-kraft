@@ -61,8 +61,17 @@ static partial class Wins
             });
             return true;
         }, IntPtr.Zero);
+        lock (seen)
+        {
+            if (seen.Count > 4000) seen.Clear();
+            foreach (var x in list) seen[(long)x.H] = (x.Proc, x.Title);
+        }
         return list;
     }
+
+    /// Process and title of windows seen earlier: when a program replaces its window (closes it and opens a new one with
+    /// the same title, as a configuration wizard did on every page change), window_not_found names the new one.
+    static readonly Dictionary<long, (string Proc, string Title)> seen = new();
 
     public static string Norm(string s)
     {
@@ -78,8 +87,26 @@ static partial class Wins
         {
             long hv = v.GetValue<long>();
             var w = all.FirstOrDefault(x => (long)x.H == hv);
-            if (w == null) throw new ToolError("window_not_found", "Window " + hv + " not found (anymore)",
-                new JsonObject { ["windows_now"] = Listing(all, 12) });
+            if (w == null)
+            {
+                var extra = new JsonObject { ["windows_now"] = Listing(all, 12) };
+                var msg = "Window " + hv + " not found (anymore)";
+                (string Proc, string Title) old;
+                bool known;
+                lock (seen) known = seen.TryGetValue(hv, out old);
+                if (known)
+                {
+                    var same = all.Where(x => x.Allowed && !x.IsMenu && string.Equals(x.Proc, old.Proc, StringComparison.OrdinalIgnoreCase) && x.Title == old.Title).ToList();
+                    if (same.Count > 0)
+                    {
+                        extra["replaced_by"] = new JsonArray(same.Select(x => (JsonNode)(long)x.H).ToArray());
+                        extra["selector"] = new JsonObject { ["process"] = old.Proc, ["title"] = old.Title };
+                        msg += "; the program replaced it with a new window of the same title (" + string.Join(", ", same.Select(x => (long)x.H)) +
+                               "): address it as window {\"process\":\"" + old.Proc + "\",\"title\":\"" + old.Title + "\"}, which is resolved again on every call";
+                    }
+                }
+                throw new ToolError("window_not_found", msg, extra);
+            }
             return Check(w);
         }
         var o = spec.AsObject();

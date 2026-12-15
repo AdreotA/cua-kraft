@@ -1020,8 +1020,8 @@ static partial class Uia
     }
 
     const string WebEmptyHint = "Browser window without web content for UI Automation: Chromium (Edge, Chrome, Electron) stops exposing " +
-        "the page while the window is occluded or in the background (native window occlusion). Bring it to the front (act focus) " +
-        "and read again, or start the browser with --disable-features=CalculateNativeWinOcclusion";
+        "the page while the window is occluded or in the background (native window occlusion). Bring it to the front (cua-driver bring_to_front, or act focus on " +
+        "one of its elements such as the address bar) and read again, or start the browser with --disable-features=CalculateNativeWinOcclusion";
 
     /// Chromium window whose renderer windows all have no UIA content (or that has none): its page is not readable.
     static bool WebEmpty(Win w)

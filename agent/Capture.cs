@@ -46,7 +46,48 @@ static partial class Capture
     const uint SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000, PW_RENDERFULLCONTENT = 0x2;
     const uint GW_HWNDPREV = 3;
 
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, byte[] inputs, int size);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr rgn, uint flags);
+
     public static JsonObject Run(JsonObject a)
+    {
+        if (!a.Bool("restore", false) || a["window"] == null) return Take(a);
+        var w = Wins.Resolve(a["window"]);
+        if (!w.Min) return Take(a);
+        // Minimized windows do not paint: show it without activating, take the image, put it back
+        if (!Native.Responsive(w.H, 1500)) throw new ToolError("hung", "Window is not responding; it cannot be restored for an image");
+        ShowWindowAsync(w.H, 4 /* SW_SHOWNOACTIVATE */);
+        try
+        {
+            var dl = new Deadline(3000);
+            while (Native.IsIconic(w.H) && !dl.Over) Thread.Sleep(50);
+            if (Native.IsIconic(w.H)) throw new ToolError("minimized", "Window stays minimized (the program does not restore it, e.g. a tray program)");
+            Thread.Sleep(400);   // let it paint
+            var res = Take(a);
+            res["restored"] = true;
+            return res;
+        }
+        finally { ShowWindowAsync(w.H, 7 /* SW_SHOWMINNOACTIVE */); }
+    }
+
+    /// DWM has not drawn the desktop for a while (display off, VM console nobody views): the screen then still holds the
+    /// old image. Wake the display with an empty mouse movement (0,0: the pointer stays) and ask all windows to paint.
+    /// Returns the new age of the composition, at most 2.5 s later.
+    static long? WakeDesktop()
+    {
+        var inp = new byte[40];                     // INPUT (x64): type 0 = mouse, dwFlags at offset 20
+        BitConverter.GetBytes(0x0001u /* MOUSEEVENTF_MOVE */).CopyTo(inp, 20);
+        SendInput(1, inp, inp.Length);
+        RedrawWindow(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 /* INVALIDATE | ERASE | ALLCHILDREN */);
+        var dl = new Deadline(2500);
+        long? age;
+        do { Thread.Sleep(150); age = ComposeAgeMs(); } while (age is long a && DecideWins.ComposeStale(a) && !dl.Over);
+        if (age is long n && !DecideWins.ComposeStale(n)) Thread.Sleep(500);   // the windows paint one after the other
+        return age;
+    }
+
+    static JsonObject Take(JsonObject a)
     {
         var dl = new Deadline(0);
         var fmt = (a.Str("format") ?? "jpeg").ToLowerInvariant();
@@ -97,6 +138,11 @@ static partial class Capture
                 res["hint"] = DecideWins.StaleHint(state);
             }
             var age = ComposeAgeMs();
+            if (!DecideWins.ScreenMayBeStale(state) && age is long old && DecideWins.ComposeStale(old))
+            {
+                age = WakeDesktop();
+                if (age is long fresh && !DecideWins.ComposeStale(fresh)) res["screen_refreshed"] = "was last drawn " + old / 1000 + " s ago, display woken for this image";
+            }
             if (age != null) res["compose_age_s"] = age.Value / 1000;
             if (!DecideWins.ScreenMayBeStale(state) && age is long ag && DecideWins.ComposeStale(ag))
             {
@@ -132,7 +178,8 @@ static partial class Capture
                 if (!onScreen) throw new ToolError("occluded", "Window does not lie entirely on one screen; use method printwindow or auto");
                 throw new ToolError("occluded", "Window is occluded; use method printwindow or auto", new JsonObject { ["occluders"] = res["occluders"]?.DeepClone() });
             }
-            if (w.Min && method != "screen") throw new ToolError("minimized", "Window is minimized; minimized windows do not paint (PrintWindow then returns only the title bar)");
+            if (w.Min) throw new ToolError("minimized", "Window is minimized; minimized windows do not paint (PrintWindow then returns only the title bar). " +
+                "screenshot with restore:true restores it without activating, takes the image and minimizes it again");
             bmp = null; rc = frame; used = null; check = null;
             if (method == "screen" || (method == "auto" && canScreen))
             {

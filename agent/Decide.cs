@@ -598,6 +598,57 @@ static class Decide
         return h;
     }
 
+    // ------------------------------------------------------------ findings of 2026-12-14
+
+    public const string GeckoClass = "MozillaWindowClass";
+
+    /// The lock on a window after a timed-out call can end: the call has returned and the program answers again.
+    public static bool EndCooldown(bool workerAlive, Func<bool> answers) => !workerAlive && answers();
+
+    /// Name of the launch entry that starts exactly this program without arguments, or null.
+    public static string LaunchNameFor(IReadOnlyDictionary<string, string[]> launch, string path) =>
+        launch.Where(kv => kv.Value.Length == 1 && string.Equals(kv.Value[0], path, StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Key).FirstOrDefault();
+
+    static readonly HashSet<string> Modifiers = new(StringComparer.OrdinalIgnoreCase)
+        { "ctrl", "control", "alt", "shift", "win", "windows", "cmd", "command", "meta", "super", "option" };
+
+    /// Key combination with a modifier that is posted to the window instead of sent as real input.
+    public static bool PostedChord(IReadOnlyList<string> keys, string deliveryMode) =>
+        keys != null && keys.Count > 1 && keys.Any(Modifiers.Contains) && !string.Equals(deliveryMode, "foreground", StringComparison.OrdinalIgnoreCase);
+
+    /// invoke on an element that only has the ExpandCollapse pattern: 1 = expanded, a click collapses it.
+    public static bool InvokeCollapses(int expandState) => expandState == 1;
+
+    /// Children shown per node when the caller gave no max_children: the default limit is meant for lists and web
+    /// content; a Win32 window or dialog has all its controls as direct children.
+    public static int DefaultKids(string role, bool hasHwnd, int max) =>
+        hasHwnd && (role is "Window" or "Pane" or "Group") ? Math.Max(max, 200) : max;
+
+    /// Appends the rows visible after scrolling down to the rows collected so far. The overlap is the longest run at the
+    /// end of rows that the new rows start with: by runtime ID and text if that fits (rows with equal texts), else by
+    /// text (recycled elements). Returns the number of new rows; gap: no overlap, rows may be missing in between.
+    public static int MergeRows(List<(string rid, string text)> rows, IReadOnlyList<(string rid, string text)> next, out bool gap)
+    {
+        gap = false;
+        if (next.Count == 0) return 0;
+        int overlap(Func<(string rid, string text), (string rid, string text), bool> same)
+        {
+            for (int k = Math.Min(rows.Count, next.Count); k > 0; k--)
+            {
+                int j = 0;
+                while (j < k && same(rows[rows.Count - k + j], next[j])) j++;
+                if (j == k) return k;
+            }
+            return 0;
+        }
+        int o = overlap((a, b) => a.rid != null && a.rid == b.rid && a.text == b.text);
+        if (o == 0) o = overlap((a, b) => a.text == b.text);
+        gap = o == 0 && rows.Count > 0;
+        for (int i = o; i < next.Count; i++) rows.Add(next[i]);
+        return next.Count - o;
+    }
+
     // ------------------------------------------------------------ console input (act type without target)
 
     public static bool IsConsoleClass(string cls) => cls is "ConsoleWindowClass" or "CASCADIA_HOSTING_WINDOW_CLASS";

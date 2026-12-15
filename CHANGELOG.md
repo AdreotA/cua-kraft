@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.3 (2026-12-15)
+
+### Added
+- `read` with `collect` (role of the rows) and `within`: scrolls a virtualized list from the first to the last row and returns all
+  rows in order (`rows`, `gaps`), instead of only the rendered ones.
+- `screenshot` with `restore: true` takes an image of a minimized window (restored without activating, minimized again).
+- `screenshot desktop` wakes a display that was not drawn for over 120 s and takes a fresh image (`screen_refreshed`);
+  `kraft-call.py` prints a warning to stderr when the image may still be old.
+- `launch` returns once the window answers UI Automation (at most 10 s, otherwise `uia_ready: false`), and accepts as `path` the
+  program of a named launch entry. A refused path lists the names that can be started (`allowed`).
+
+### Changed
+- An element that is still there unchanged keeps its ID across full reads, so IDs from an earlier `read` stay usable.
+- `read` without `max_children` shows up to 200 direct children of Win32 windows and dialogs (the tab control of a property
+  sheet was cut off after 40); nodes with more children now give `truncated: "children"`.
+- `find` reports `truncated: "max"` when more elements match than `max` (also accepted as `max_results`).
+- The lock on a window after a timed-out call (`window_cooldown`) ends as soon as the program answers again; `act` waits for it within
+  `timeout_ms`, the error carries `retry_after_s`.
+- A `launch` name defined twice in `config.json`/`config.d` no longer stops the agent: the first definition stays, a different second
+  one is reported as `launch_ignored` by `windows` and in the log.
+- `hotkey` with a modifier sent in the background to a Firefox-based window is refused (`background_unavailable`): the browser types the
+  plain letter instead.
+
+### Fixed
+- `invoke` on an expanded element without Invoke pattern (web button with `aria-expanded`) collapses it instead of failing with `error`.
+- `invoke` in a web page checks the surroundings of the button too: a switch deep in a large page was reported as `unchanged` although
+  it worked.
+- `kraft-call.py`: remarks of the agent (unreadable configuration file) go into `notes`; `result` keeps its shape (it became a list).
+
 ## 0.9.2 (2026-12-14)
 
 ### Added

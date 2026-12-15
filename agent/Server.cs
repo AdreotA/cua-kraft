@@ -20,7 +20,7 @@ static class Server
     static readonly JsonSerializerOptions JsonOpt = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
     static readonly SemaphoreSlim toolGate = new(1, 1);
     static readonly List<Thread> abandoned = new();
-    static readonly Dictionary<long, DateTime> poisoned = new();
+    static readonly Dictionary<long, (DateTime Until, Thread Worker)> poisoned = new();
     // pid -> start time: a pid alone may be reused by another process after the started one ended
     // processes started by launch, with their Process object: its open handle keeps Windows from giving the pid to
     // another process until kill (or the next launch, once the process has ended) closes it
@@ -28,9 +28,24 @@ static class Server
     static long lastActivity = Environment.TickCount64;
     static int active;
 
-    public static bool Poisoned(IntPtr h)
+    /// Seconds a window stays locked after a timed-out call (0 = free). The lock protects against piling up calls in a
+    /// hanging program; it ends early once the timed-out call has returned and the program answers UIA again (a setup
+    /// wizard that was only busy while starting: 60 s of window_cooldown for nothing).
+    public static int CooldownLeft(IntPtr h)
     {
-        lock (poisoned) return poisoned.TryGetValue((long)h, out var t) && DateTime.UtcNow < t;
+        (DateTime Until, Thread Worker) p;
+        lock (poisoned)
+        {
+            if (!poisoned.TryGetValue((long)h, out p)) return 0;
+            if (DateTime.UtcNow >= p.Until) { poisoned.Remove((long)h); return 0; }
+        }
+        if (Decide.EndCooldown(p.Worker?.IsAlive == true, () => Uia.UiaAnswers(h, 1500)))
+        {
+            lock (poisoned) poisoned.Remove((long)h);
+            Log.Write("cooldown of window " + (long)h + " ended early: UIA answers again");
+            return 0;
+        }
+        return Math.Max(1, (int)Math.Ceiling((p.Until - DateTime.UtcNow).TotalSeconds));
     }
 
     public static int Run()
@@ -226,9 +241,9 @@ static class Server
                 if (!th.Join(budget + 2000))
                 {
                     code = "timeout";
-                    err = "time limit of " + (budget + 2000) + " ms exceeded; window blocked for 60 s";
+                    err = "time limit of " + (budget + 2000) + " ms exceeded; window blocked for up to 60 s (until the program answers again)";
                     // no window enumeration in the client thread (could block itself): value comes from the worker thread
-                    if (Volatile.Read(ref holder[0]) != 0) lock (poisoned) poisoned[holder[0]] = DateTime.UtcNow.AddSeconds(60);
+                    if (Volatile.Read(ref holder[0]) != 0) lock (poisoned) poisoned[holder[0]] = (DateTime.UtcNow.AddSeconds(60), th);
                     lock (abandoned)
                     {
                         abandoned.Add(th);
@@ -273,6 +288,17 @@ static class Server
         {
             var sent = up.DesktopPixelFix(name, args, out note);
             if (RdpNote(name, args) is string rn) note = note == null ? rn : note + "; " + rn;
+            if (GeckoChord(name, args))
+            {
+                Log.Write($"pass {name} {Log.Redact(args)} -> background_unavailable");
+                return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject
+                {
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = new JsonObject { ["code"] = "background_unavailable",
+                        ["error"] = "Key combination not sent: a Firefox-based window ignores posted modifier keys and types the plain letter into the " +
+                                    "field (ctrl+a became \"a\"). Use delivery_mode foreground, or act set_value, which replaces the whole value in the background" }.ToJsonString(JsonOpt) }),
+                    ["isError"] = true,
+                } };
+            }
             result = up.Call(name, sent);
         }
         catch (UpstreamError e)
@@ -307,9 +333,12 @@ static class Server
             key = Path.GetFullPath(lp);
             if (!File.Exists(key)) throw new ToolError("not_found", "file does not exist: " + key);
             key = PathGuard.LongPath(key) ?? throw new ToolError("not_found", "path cannot be resolved: " + key);   // 8.3 names
-            if (Config.PathRuleFor(key, true, out var why) == null)
-                throw new ToolError("not_allowed", "path not startable: " + why, new JsonObject
+            // exactly the program of a named launch entry without arguments: allowed like the name
+            var named = Decide.LaunchNameFor(Config.Launch, key);
+            if (named == null && Config.PathRuleFor(key, true, out var why) == null)
+                throw new ToolError("not_allowed", "path not startable: " + why + "; or start a configured program by name (allowed)", new JsonObject
                 {
+                    ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()),
                     ["launch_rules"] = new JsonArray(Config.AllowPaths.Where(r => r.Launch).Select(r => (JsonNode)r.Pattern).ToArray()),
                     ["ignored_rules"] = IgnoredRules(),
                 });
@@ -366,7 +395,11 @@ static class Server
                 if (w.Pid != p.Id) tr["handed_off"] = true;
                 return tr;
             }
+            // the window exists before the program has built its UI: wait (at most 10 s) until UIA answers, so that the
+            // first read does not run into the time limit
+            bool ready = Uia.UiaAnswers(w.H, (int)Math.Clamp(dl.Left, 500, 10000));
             var r = new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+            if (!ready) { r["uia_ready"] = false; r["hint"] = "the program does not answer UI Automation yet (still starting?): wait before read/act"; }
             // the window belongs to another process (the started one handed it over): kill only knows the started pid
             if (w.Pid != p.Id) r["handed_off"] = true;
             return r;
@@ -395,8 +428,27 @@ static class Server
                "the user's focus: do not use it while someone works on that machine";
     }
 
+    /// hotkey with a modifier, not in the foreground, to a Firefox-based window (see the error text in Pass).
+    static bool GeckoChord(string name, JsonObject args)
+    {
+        if (!string.Equals(name, "hotkey", StringComparison.OrdinalIgnoreCase)) return false;
+        var keys = (args?["keys"] as JsonArray)?.Select(k => k is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").ToList();
+        if (!Decide.PostedChord(keys, args?.Str("delivery_mode"))) return false;
+        try
+        {
+            if (args["window_id"] is JsonValue wv && wv.TryGetValue<long>(out var h)) return Native.Class((IntPtr)h) == Decide.GeckoClass;
+            if (args["pid"] is JsonValue pv && pv.TryGetValue<int>(out var pid)) return Wins.All().Any(w => w.Pid == pid && w.Cls == Decide.GeckoClass);
+        }
+        catch (Exception e) { Log.Write("gecko check: " + e.Message); }
+        return false;
+    }
+
     /// Refused allow_paths rules with their reason (for error messages and windows).
     public static JsonArray IgnoredRules() => new(Config.AllowPathsIgnored
+        .Select(x => (JsonNode)new JsonObject { ["rule"] = x.Rule, ["reason"] = x.Reason }).ToArray());
+
+    /// launch entries skipped because their name was already defined.
+    public static JsonArray LaunchIgnored() => new(Config.LaunchIgnored
         .Select(x => (JsonNode)new JsonObject { ["rule"] = x.Rule, ["reason"] = x.Reason }).ToArray());
 
     static bool Exited(Process p)

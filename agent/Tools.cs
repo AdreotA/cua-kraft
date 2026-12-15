@@ -70,16 +70,18 @@ static partial class Tools
             Obj(("process", T("string", "only this process, e.g. mmc.exe")), ("title_contains", T("string", "Filter")))),
         Tool("read", "Read window content in one pass, bounded (elements, children per node, depth, time). Returns an indented list with IDs, roles, names, state and patterns, and a snapshot ID (see since).",
             Obj(("window", Any(WinDesc)), ("within", Any("only the subtree from this target (" + SelDesc + ")")),
-                ("max_elements", T("integer", "default 400")), ("max_children", T("integer", "children per node, default 40")),
+                ("max_elements", T("integer", "default 400")), ("max_children", T("integer", "children per node, default 40; without it the plain Win32 windows and dialogs show up to 200")),
                 ("max_depth", T("integer", "default 30")), ("offset", T("integer", "skip the first n children of the root (page through lists)")),
                 ("timeout_ms", T("integer", "default 4000, max 20000")), ("rects", T("boolean", "append screen rectangles (physical pixels)")),
                 ("format", T("string", "text (default) or json")),
                 ("since", T("string", "snapshot ID from an earlier read of this window (\"s12\") or \"latest\": only the changes (+ new, ~ changed, - removed); " +
                     "unchanged and changed elements keep their IDs, new ones get new IDs, removed IDs expire. Needs the same within/offset/view/max_*/rects as that read")),
+                ("collect", Any("virtualized list (web pages render only the visible rows): role of the rows, e.g. \"ListItem\" or \"Button\"; scrolls the list in within " +
+                    "from the first to the last row and returns all rows in order (rows, gaps). Moves the scroll position; timeout_ms max 60000")),
                 ("native", T("boolean", "Win32 child windows only, without UIA (class, control ID, text, combo entries): for windows whose UIA hangs (uia_timeout); automatic while a pending_call blocks the program"))), "window"),
         Tool("find", "Find elements by selector (bounded). Returns IDs for act/menu. Input fields whose UIA name differs from the caption left of " +
             "them carry label (that caption).",
-            Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("max", T("integer", "default 20")), ("timeout_ms", T("integer", "default 5000")),
+            Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("max", T("integer", "default 20 (also max_results); more matches exist: truncated \"max\"")), ("timeout_ms", T("integer", "default 5000")),
                 ("rects", T("boolean", "add rect [x,y,w,h] (physical screen pixels)"))), "window", "target"),
         Tool("act", "Action via UIA pattern or Win32 message (no mouse), then verification. action: invoke|click|toggle|set_toggle(state on/off)|expand|collapse|select(value for a Win32 combo box)|set_value(text, secret)|type(text, secret, clear)|focus|scroll_into_view. " +
             "set_value replaces the value (Win32 edit fields like a keystroke, so dialogs notice it); type sends keystrokes (WM_CHAR) to this one Win32 edit field in the background (not for web content: use set_value). " +
@@ -153,6 +155,7 @@ static partial class Tools
             "Black edge lines of the window border (DWM, missing in PrintWindow) are trimmed: border_trimmed [l,t,r,b], rect shrinks with them.",
             Obj(("window", Any(WinDesc)), ("desktop", T("boolean", "entire screen (all monitors), instead of window")),
                 ("region", T("array", "[x,y,w,h]: window image pixels from the top-left corner (after border trim, which can differ by method), or screen pixels with desktop")),
+                ("restore", T("boolean", "minimized window: restore it without activating, take the image, minimize it again")),
                 ("method", T("string", "auto (default) | screen | printwindow")), ("format", T("string", "jpeg (default) | png")),
                 ("quality", T("integer", "JPEG quality 1-100, default 80")),
                 ("max_dim", T("integer", "long edge at most this long (0 = full resolution, default)")))),
@@ -165,7 +168,7 @@ static partial class Tools
         return Recorder.ExtraBudget(name) + name switch
         {
             "record" => 15000,
-            "read" => t("timeout_ms", 4000, 20000) + 3000,
+            "read" => (a["collect"] != null ? t("timeout_ms", 30000, 60000) : t("timeout_ms", 4000, 20000)) + 3000,
             "find" => t("timeout_ms", 5000, 20000) + 2000,
             // act: wait for a late window (late_window_ms) and the click after a selection without reaction
             "act" => t("timeout_ms", 10000, 120000) + t("verify_ms", 2500, 15000) * 3 + t("late_window_ms", 12000, 30000) + 6000,
@@ -213,6 +216,7 @@ static partial class Tools
             ["foreground_allowed"] = all.FirstOrDefault(w => w.Fg) is Win f && f.Allowed,
         };
         if (Config.AllowPathsIgnored.Count > 0) res["allow_paths_ignored"] = Server.IgnoredRules();
+        if (Config.LaunchIgnored.Count > 0) res["launch_ignored"] = Server.LaunchIgnored();
         var hidden = Wins.HiddenDetail(all, null);
         if (hidden.Count > 0) res["hidden"] = hidden;
         // With a process filter: say whether that process has hidden windows, so that a missing allowlist entry is obvious

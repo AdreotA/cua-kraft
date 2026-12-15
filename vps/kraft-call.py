@@ -43,7 +43,8 @@ Images: a content part of type "image" (screenshot, get_window_state ...) is sav
   extension (a.png, a-2.png, a-3.png). screenshot without "format": taken from the --out extension (.png -> png,
   .jpg/.jpeg -> jpeg); a contradicting "format" is kept and a warning goes to stderr (no conversion). Replacement in the output: {"image_saved":"<path>","mimeType":..,"bytes":n}.
   Result shape: exactly one text part -> "result" is its JSON (as before). Several parts or an image ->
-  "result" is a list of the parts in order (text parsed). structuredContent appears alongside as "structured".
+  "result" is a list of the parts in order (text parsed). Remarks of the agent about itself (e.g. a configuration
+  file it cannot read) go into "notes" and do not change the shape of "result". structuredContent appears alongside as "structured".
 
 Session and IDs: an MCP session belongs to ONE connection. IDs like e12 are only valid in the session that issued them.
   - batch sends all steps over the same session (IDs stay valid from step to step).
@@ -668,6 +669,13 @@ def save_image(part, host, tool, out, imgs):
 def shape(r, host, tool, out, imgs):
     parts = r.get("content") or []
     res = {"tool": tool, "isError": bool(r.get("isError"))}
+    # Remarks of the agent ("cua-kraft: configuration changed but cannot be read ...") come as an extra text part: they
+    # go into "notes", so that "result" keeps the shape the tool always has
+    if len(parts) > 1 and parts[0].get("type") == "text":
+        notes = [p["text"] for p in parts[1:] if p.get("type") == "text" and (p.get("text") or "").startswith("cua-kraft: ")]
+        if notes:
+            parts = [parts[0]] + [p for p in parts[1:] if not (p.get("type") == "text" and p.get("text") in notes)]
+            res["notes"] = notes
     if not parts:
         res["result"] = ""
     elif len(parts) == 1 and parts[0].get("type") == "text":
@@ -718,6 +726,9 @@ def execute(conn, host, tool, args, out, secret, secret_field, results):
         r = conn.rpc("tools/call", {"name": st["tool"], "arguments": a})
         res = shape(r, host, st["tool"], opath, imgs)
         res["sec"] = round(time.time() - t1, 2)
+        for p in res["result"] if isinstance(res["result"], list) else []:
+            if isinstance(p, dict) and p.get("screen_stale_possible"):   # also seen when the output is thrown away
+                print("kraft-call: warning: the desktop image may be old: %s" % p.get("hint", ""), file=sys.stderr)
         results.append(res)
         if res["isError"]:
             status, rc = "isError:" + st["tool"], 1

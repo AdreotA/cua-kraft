@@ -621,7 +621,8 @@ static partial class Uia
     static IUIAutomationElement FromRefChecked(string id)
     {
         var e = Cached(FromRef(id, out _));
-        if (!Config.Allowed(Native.ProcName(I(e, P_Pid, 0))))
+        int epid = I(e, P_Pid, 0);
+        if (!Config.AllowedPid(epid, Native.ProcName(epid)))
             throw new ToolError("not_allowed", "Element belongs to a process outside the allowlist");
         return e;
     }

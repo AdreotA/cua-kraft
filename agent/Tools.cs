@@ -130,8 +130,9 @@ static partial class Tools
                 ("wait_ms", T("integer", "default 0, max 30000"))), "checks"),
         Tool("close", "Close a window politely (WindowPattern.Close or WM_CLOSE) and verify. A dialog without a Cancel button (Yes/No box) gives close_refused with its buttons: answer it with act invoke.",
             Obj(("window", Any(WinDesc)), ("verify_ms", T("integer", "default 3000"))), "window"),
-        Tool("launch", "Start an allowed program (names from config.json 'launch'); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
-            Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("timeout_ms", T("integer", "default 30000, max 60000"))), "name"),
+        Tool("launch", "Start an allowed program (names from config.json 'launch', or path: a file matching an allow_paths rule with launch:true, e.g. an installer); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
+            Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("path", T("string", "full path of an .exe allowed by allow_paths (instead of name)")),
+                ("timeout_ms", T("integer", "default 30000, max 60000")))),
         Tool("kill", "Terminate a self-started process (only pids from launch).", Obj(("pid", T("integer", "pid"))), "pid"),
         Tool("record", "Action recorder. start: from now on every act, menu, close, launch and kill becomes a step with an image of the window " +
             "before (target element framed and numbered) and after, a caption, effect and timing; passed-through cua-driver calls that change something " +
@@ -198,16 +199,17 @@ static partial class Tools
     static JsonObject WindowsTool(JsonObject a)
     {
         var all = Wins.All();
-        var ok = all.Where(w => Config.Allowed(w.Proc));
+        var ok = all.Where(w => w.Allowed);
         if (a.Str("process") is string p) ok = ok.Where(w => string.Equals(w.Proc, p, StringComparison.OrdinalIgnoreCase));
         if (a.Str("title_contains") is string tc) ok = ok.Where(w => w.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
         var arr = new JsonArray(ok.Select(w => (JsonNode)w.ToJson()).ToArray());
         var res = new JsonObject
         {
             ["windows"] = arr,
-            ["hidden_not_allowed"] = all.Count(w => !Config.Allowed(w.Proc)),
-            ["foreground_allowed"] = all.FirstOrDefault(w => w.Fg) is Win f && Config.Allowed(f.Proc),
+            ["hidden_not_allowed"] = all.Count(w => !w.Allowed),
+            ["foreground_allowed"] = all.FirstOrDefault(w => w.Fg) is Win f && f.Allowed,
         };
+        if (Config.AllowPathsIgnored.Count > 0) res["allow_paths_ignored"] = Server.IgnoredRules();
         var hidden = Wins.HiddenDetail(all, null);
         if (hidden.Count > 0) res["hidden"] = hidden;
         // With a process filter: say whether that process has hidden windows, so that a missing allowlist entry is obvious

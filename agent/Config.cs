@@ -12,7 +12,10 @@ namespace Kraft;
 /// instance determines the pipe (\\.\pipe\<instance>), the scheduled task (<instance>-agent) and the mutex. This lets two
 /// instances (e.g. production and test) run side by side, each with its own program folder.
 /// Profiles (config.d, alphabetical, after config.json) may only extend or tighten: add to allow and launch,
-/// add to passthrough_deny, own sections for extensions (Config.Sections). Core switches
+/// add to passthrough_deny, own sections for extensions (Config.Sections). allow_paths (off by default, any file may add
+/// rules): programs allowed by path and file name pattern, e.g. "C:\\Tools\\**\\Setup*.exe" or
+/// {"path": "...", "launch": true}; a rule only counts while its folders cannot be changed by normal users (PathGuard).
+/// The files are read again before a call when one of them changed (no agent restart). Core switches
 /// (instance, upstream_*, passthrough, desktop_capture, idle_minutes, uia_*) are read only from config.json.
 static class Config
 {
@@ -22,6 +25,15 @@ static class Config
     public static string Dir { get; internal set; } = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     public static HashSet<string> Allow = new(StringComparer.OrdinalIgnoreCase);
     public static Dictionary<string, string[]> Launch = new(StringComparer.OrdinalIgnoreCase);
+    /// Path rules (allow_paths) that passed parsing and the stem check, and the refused ones with their reason.
+    public static List<Decide.PathRule> AllowPaths = new();
+    public static List<(string Rule, string Reason)> AllowPathsIgnored = new();
+    /// Stem check for allow_paths at load time (set by the agent to PathGuard.CheckStem; null in tests = no check).
+    public static Func<string, string> StemCheck;
+    /// Full image path of a process for path rules (set by the agent; null in tests).
+    public static Func<int, string> ImagePath;
+    /// Protection check of a matched file (set by the agent to PathGuard.Check; null in tests = refuse).
+    public static Func<string, string, bool, string> FileCheck;
     public static int IdleMinutes = 15;
     public static uint UiaConnectionMs = 2000, UiaTransactionMs = 3000;
     public static string Instance = "cua-kraft";
@@ -61,6 +73,9 @@ static class Config
         PassDeny = new(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
         UpstreamPath = null;
         UpstreamAllowUnsigned = false;
+        AllowPaths = new();
+        AllowPathsIgnored = new();
+        loadedSig = Signature();
         if (!File.Exists(path)) return;   // without a file nothing is allowed
         var j = JsonNode.Parse(File.ReadAllText(path));
         Files.Add(("config.json", j as JsonObject ?? throw new InvalidDataException("config.json: not a JSON object")));
@@ -111,6 +126,21 @@ static class Config
         Allow = new(StringComparer.OrdinalIgnoreCase);
         foreach (var (_, fo) in Files)
             foreach (var a in fo["allow"]?.AsArray() ?? new JsonArray()) Allow.Add(a.GetValue<string>());
+        foreach (var (fname, fo) in Files)
+            foreach (var r in fo["allow_paths"]?.AsArray() ?? new JsonArray())
+            {
+                string pat; bool launch = false;
+                if (r is JsonObject ro)
+                {
+                    pat = (string)ro["path"] ?? throw new InvalidDataException(fname + ": allow_paths entry without \"path\"");
+                    launch = (bool?)ro["launch"] ?? false;
+                }
+                else pat = r.GetValue<string>();
+                var rule = Decide.ParsePathRule(pat, launch, out var err);
+                if (rule == null) { AllowPathsIgnored.Add((fname + ": " + pat, err)); continue; }
+                if (StemCheck?.Invoke(rule.Stem) is string bad) { AllowPathsIgnored.Add((fname + ": " + pat, bad)); continue; }
+                AllowPaths.Add(rule);
+            }
         if (j?["idle_minutes"] is JsonNode im) IdleMinutes = im.GetValue<int>();
         if (j?["uia_connection_ms"] is JsonNode cm) UiaConnectionMs = cm.GetValue<uint>();
         if (j?["uia_transaction_ms"] is JsonNode tm) UiaTransactionMs = tm.GetValue<uint>();
@@ -130,6 +160,86 @@ static class Config
         Files.Where(f => f.json[key] != null).Select(f => (f.file, f.json[key]));
 
     public static bool Allowed(string proc) => Allow.Contains(proc);
+
+    /// Allowed by name, or by a path rule whose files and folders are protected right now (cached check).
+    public static bool Allowed(string proc, string imagePath) => Allow.Contains(proc) || PathRuleFor(imagePath, false) != null;
+
+    /// Allowed process by pid (name, then path).
+    public static bool AllowedPid(int pid, string proc) =>
+        Allow.Contains(proc) || (AllowPaths.Count > 0 && PathRuleFor(ImagePath?.Invoke(pid), false) != null);
+
+    /// First path rule matching the file whose protection check passes; launch: only rules with "launch": true,
+    /// checked fresh (no cache) right before starting. reason: why no rule applies (for error messages).
+    public static Decide.PathRule PathRuleFor(string imagePath, bool launch) => PathRuleFor(imagePath, launch, out _);
+
+    public static Decide.PathRule PathRuleFor(string imagePath, bool launch, out string reason)
+    {
+        reason = AllowPaths.Count == 0 ? "no allow_paths rules" : "no allow_paths rule matches";
+        if (string.IsNullOrEmpty(imagePath) || AllowPaths.Count == 0) return null;
+        foreach (var r in AllowPaths)
+        {
+            if ((launch && !r.Launch) || !Decide.PathMatch(r, imagePath)) continue;
+            var v = FileCheck == null ? "no protection check available" : FileCheck(imagePath, r.Stem, launch);
+            if (v == null) return r;
+            reason = "rule " + r.Pattern + " matches, but " + v;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------ reload on change
+
+    static string loadedSig;
+
+    /// Names, sizes and times of config.json and config.d\*.json: changes when a file is added, removed or edited.
+    static string Signature()
+    {
+        var sb = new System.Text.StringBuilder();
+        var cj = new FileInfo(Path.Combine(Dir, "config.json"));
+        sb.Append(cj.Exists ? cj.Length + "@" + cj.LastWriteTimeUtc.Ticks : "-");
+        var dDir = Path.Combine(Dir, "config.d");
+        if (Directory.Exists(dDir))
+            foreach (var f in Directory.GetFiles(dDir, "*.json").OrderBy(x => x, StringComparer.Ordinal))
+            {
+                var fi = new FileInfo(f);
+                sb.Append('|').Append(fi.Name).Append(':').Append(fi.Length).Append('@').Append(fi.LastWriteTimeUtc.Ticks);
+            }
+        return sb.ToString();
+    }
+
+    static readonly object reloadGate = new();
+
+    /// Reads the files again when they changed since the last load. A broken file keeps the previous configuration
+    /// (returned as error text, also logged). instance and upstream_pipe are kept (they name the pipe and task,
+    /// a change needs a restart). Returns null when nothing changed or the reload worked.
+    public static string ReloadIfChanged()
+    {
+        lock (reloadGate)
+        {
+            string sig;
+            try { sig = Signature(); } catch (Exception e) { return "config signature: " + e.Message; }
+            if (sig == loadedSig) return null;
+            var keep = (Instance, UpstreamPipe, Allow, Launch, PassDeny, UpstreamPath, UpstreamAllowUnsigned, UpstreamTimeoutMs,
+                        DesktopCapture, Recording, Passthrough, IdleMinutes, UiaConnectionMs, UiaTransactionMs, Files, AllowPaths, AllowPathsIgnored);
+            try
+            {
+                Load();
+                Instance = keep.Instance;
+                UpstreamPipe = keep.UpstreamPipe;
+                Log.Write("config reloaded: allow=" + string.Join(",", Allow) + " allow_paths=" + AllowPaths.Count +
+                          (AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "") +
+                          " launch=" + string.Join(",", Launch.Keys) + " files=" + string.Join(",", Files.Select(f => f.file)));
+                return null;
+            }
+            catch (Exception e)
+            {
+                (Instance, UpstreamPipe, Allow, Launch, PassDeny, UpstreamPath, UpstreamAllowUnsigned, UpstreamTimeoutMs,
+                 DesktopCapture, Recording, Passthrough, IdleMinutes, UiaConnectionMs, UiaTransactionMs, Files, AllowPaths, AllowPathsIgnored) = keep;
+                loadedSig = sig;   // report a broken file once, not on every call; the next edit triggers a new attempt
+                Log.Write("config reload failed, previous configuration kept: " + e.Message);
+                return "configuration changed but cannot be read (previous configuration kept): " + e.Message;
+            }
+        }
+    }
 }
 
 static class Log

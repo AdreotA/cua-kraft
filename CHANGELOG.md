@@ -5,6 +5,7 @@
 ### Added
 - `act` `type` on a console window (Windows Terminal or classic console) without `target` writes the text into the console
   input buffer of the program in it (answer "Press Enter" / yes/no prompts); result `typed_console` with `console_tail`.
+  With several consoles open pass `pid`: in Windows Terminal the only allowed console program of the session is taken otherwise.
 - `screenshot desktop` reports `screen_stale_possible` with `compose_age_s` when DWM has not drawn the desktop for over 120 s
   although the session is active (VM console nobody views).
 

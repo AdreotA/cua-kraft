@@ -45,8 +45,8 @@ Put one file per application or purpose into `<base>\<instance>\config.d\`, e.g.
 Files load in ordinal name order after `config.json`. Example: [`examples/config.d/50-notepad.json`](examples/config.d/50-notepad.json).
 
 Changed, added or removed files count from the next call on (the agent compares names, sizes and times before each
-call and reads them again; no restart). A file that cannot be read keeps the previous configuration and the call reports
-it once. `instance` and `upstream_pipe` still need a restart.
+call and reads them again; no restart). A file that cannot be read keeps the previous configuration (without its
+`allow_paths` rules) and every call reports it until the file is fixed. `instance` and `upstream_pipe` still need a restart.
 
 Rules (enforced at start-up and on every reload; at start-up a violation stops the agent with a message in `logs\agent.log`):
 - `allow` entries are added to the allowlist.

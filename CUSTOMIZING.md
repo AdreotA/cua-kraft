@@ -63,7 +63,7 @@ Off by default. A file (config.json or a profile) turns it on with rules like:
 ```json
 { "allow_paths": [
     "C:\\Program Files\\Vendor\\**\\Setup*.exe",
-    { "path": "D:\\Installers\\windowsdesktop-runtime-*.exe", "launch": true }
+    { "path": "C:\\Installers\\windowsdesktop-runtime-*.exe", "launch": true }
 ] }
 ```
 
@@ -71,17 +71,23 @@ Off by default. A file (config.json or a profile) turns it on with rules like:
   the file can also be started with `launch {"path": "<full path>"}` (no arguments).
 - Wildcards (`*`, `?`) only in the file name, which must end in `.exe`. In the folder part only a single `**` as the last
   folder (any depth below the fixed folder before it, the stem). The stem needs at least one folder below the drive root;
-  no UNC paths, no `.`/`..`.
+  no UNC paths, no `.`/`..`; paths with a data stream (`:`) or an 8.3 short name (`~`) never match.
 - A rule only counts while normal users cannot change what it allows: the stem and every folder from it down to the file,
   and the file itself, must not grant write, delete or permission changes to anyone but SYSTEM, Administrators and
-  TrustedInstaller, must not be owned by another account and must not be links; the stem's parent folders must not be
-  deletable or re-permissioned by normal users. The agent runs elevated: a rule on a folder users can write to would let
+  TrustedInstaller (also no "write attributes"), must not be owned by another account and must not be links; the stem's
+  parent folders must not be deletable or re-permissioned by normal users, the drive root must not let them delete its
+  children or change its permissions. The drive must be a fixed local disk with permissions (no USB stick, network or
+  FAT drive), and the volume must be the same as when the rule was loaded (another disk under the same letter does not count). The agent runs elevated: a rule on a folder users can write to would let
   them run code elevated. Checked when the configuration is loaded (stem; a failing rule is ignored, logged and listed
   in `windows` as `allow_paths_ignored`) and for each file (cached 30 s; before every `launch` without cache).
 - Typical refusals: secondary drives (`D:\`) give Authenticated Users "Modify" by default, and folders created without
   elevation are owned by the user. Fix with `icacls <folder> /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX`
   and `icacls <folder> /setowner *S-1-5-32-544` (elevated), or use a folder under `C:\Program Files`.
 - Child processes an installer unpacks into `%TEMP%` (user-writable) never match; allow them by name if needed.
+- Only the path to the executable is checked: a program that loads plug-ins or DLLs from a subfolder users can write to
+  still runs their code elevated. Allow only folders whose whole tree is protected.
+- If a changed file cannot be read, the previous configuration stays, but all `allow_paths` rules are suspended and every
+  call reports the error until the file is fixed.
 
 The start line in `agent.log` lists the files that were loaded (`dateien=`) and the loaded extensions.
 

@@ -170,11 +170,12 @@ public class ConfigTests : IDisposable
         Config.ReloadIfChanged();
         Assert.Equal("z.exe", Config.Launch["b"][0]);
         Profile("60-kaputt.json", "{ nicht json");
-        Assert.NotNull(Config.ReloadIfChanged());              // broken: reported once, old state kept
+        Assert.NotNull(Config.ReloadIfChanged());              // broken: reported, old state kept
         Assert.True(Config.Allowed("neu.exe"));
         Assert.Equal("z.exe", Config.Launch["b"][0]);
-        Assert.Null(Config.ReloadIfChanged());
+        Assert.NotNull(Config.ReloadIfChanged());              // reported on every call until fixed
         File.Delete(Path.Combine(dir, "config.d", "60-kaputt.json"));
+        Assert.Null(Config.ReloadIfChanged());
         Main("""{"instance":"kraft-anders","allow":["mmc.exe"]}""");
         Config.ReloadIfChanged();
         Assert.Equal("kraft-t", Config.Instance);              // instance needs a restart

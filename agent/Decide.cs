@@ -496,6 +496,7 @@ static class Decide
     public static bool PathMatch(PathRule r, string fullPath)
     {
         if (r == null || string.IsNullOrEmpty(fullPath) || fullPath.StartsWith(@"\\")) return false;
+        if (fullPath.IndexOf(':', 2) >= 0 || fullPath.Contains('~')) return false;   // data streams; 8.3 short names (Setup~1.exe)
         var f = fullPath.Replace('/', '\\');
         int cut = f.LastIndexOf('\\');
         if (cut < 3) return false;
@@ -514,23 +515,27 @@ static class Decide
         return System.Text.RegularExpressions.Regex.IsMatch(name, re, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
-    /// The folders whose ACL decides whether a path is protected: the file itself, every folder from its folder up to
-    /// and including the stem ("chain", no write of any kind for normal users), then the stem's ancestors up to but
-    /// excluding the drive root ("ancestor", no delete/rename/ACL change: they could otherwise swap the stem).
-    public static List<(string Path, bool Chain)> GuardTargets(string fullPath, string stem)
+    /// How strictly a file or folder is checked: Chain = the file and every folder from it up to the stem (no write of
+    /// any kind for normal users); Ancestor = the stem's parent folders (no delete, rename or ACL change: they could
+    /// otherwise swap the stem); Root = the drive root (no deleting children or ACL change; users may create folders and
+    /// a data drive's root usually grants them "Modify" on itself, which cannot touch existing folders).
+    public enum GuardLevel { Chain, Ancestor, Root }
+
+    public static List<(string Path, GuardLevel Level)> GuardTargets(string fullPath, string stem)
     {
-        var l = new List<(string, bool)> { (fullPath, true) };
+        var l = new List<(string, GuardLevel)> { (fullPath, GuardLevel.Chain) };
         var dir = fullPath[..fullPath.LastIndexOf('\\')];
-        while (dir.Length > stem.Length) { l.Add((dir, true)); dir = dir[..dir.LastIndexOf('\\')]; }
-        l.Add((stem, true));
+        while (dir.Length > stem.Length) { l.Add((dir, GuardLevel.Chain)); dir = dir[..dir.LastIndexOf('\\')]; }
+        l.Add((stem, GuardLevel.Chain));
         dir = stem;
         while (true)
         {
             int c = dir.LastIndexOf('\\');
-            if (c <= 2) break;   // "X:" left: the root is not checked
+            if (c <= 2) break;
             dir = dir[..c];
-            l.Add((dir, false));
+            l.Add((dir, GuardLevel.Ancestor));
         }
+        l.Add((stem[..2] + "\\", GuardLevel.Root));
         return l;
     }
 
@@ -543,22 +548,25 @@ static class Decide
     /// Access mask bits a normal user must not hold. chain (file and folders up to the stem): write data/add file,
     /// append/add subfolder, delete child, delete, change ACL/owner, generic write/all. ancestor: only delete child,
     /// delete, change ACL/owner, generic all (C:\ lets every user create new folders, that does not touch existing ones).
-    public static bool UnsafeMask(uint mask, bool chain)
+    /// Chain also forbids write attributes / extended attributes (enough to set a reparse point on a file).
+    public static bool UnsafeMask(uint mask, GuardLevel level)
     {
-        const uint WriteData = 0x2, Append = 0x4, DeleteChild = 0x40, Delete = 0x10000, WriteDac = 0x40000, WriteOwner = 0x80000,
-            GenericAll = 0x10000000, GenericWrite = 0x40000000;
-        uint bad = DeleteChild | Delete | WriteDac | WriteOwner | GenericAll | (chain ? WriteData | Append | GenericWrite : 0);
+        const uint WriteData = 0x2, Append = 0x4, WriteEa = 0x10, DeleteChild = 0x40, WriteAttr = 0x100, Delete = 0x10000,
+            WriteDac = 0x40000, WriteOwner = 0x80000, GenericAll = 0x10000000, GenericWrite = 0x40000000;
+        uint bad = DeleteChild | WriteDac | WriteOwner | GenericAll;
+        if (level != GuardLevel.Root) bad |= Delete;
+        if (level == GuardLevel.Chain) bad |= WriteData | Append | WriteEa | WriteAttr | GenericWrite;
         return (mask & bad) != 0;
     }
 
     /// Verdict for one file or folder: null = protected, else the reason. aces: allow entries that apply to the object
     /// itself (inherit-only entries left out); deny entries are ignored (stricter).
-    public static string GuardVerdict(string ownerSid, IEnumerable<(string Sid, uint Mask)> aces, bool chain, bool reparse)
+    public static string GuardVerdict(string ownerSid, IEnumerable<(string Sid, uint Mask)> aces, GuardLevel level, bool reparse)
     {
         if (reparse) return "is a link (reparse point)";
-        if (ownerSid != null && !TrustedSid(ownerSid) ) return "owned by " + ownerSid;
+        if (ownerSid != null && !TrustedSid(ownerSid)) return "owned by " + ownerSid;
         foreach (var (sid, mask) in aces)
-            if (!TrustedSid(sid) && UnsafeMask(mask, chain)) return sid + " may " + (chain ? "write" : "delete or change") + " it";
+            if (!TrustedSid(sid) && UnsafeMask(mask, level)) return sid + " may " + (level == GuardLevel.Chain ? "write" : "delete or change") + " it";
         return null;
     }
 

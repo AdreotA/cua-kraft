@@ -306,6 +306,7 @@ static class Server
             if (!Path.IsPathFullyQualified(lp) || lp.StartsWith(@"\\")) throw new ToolError("bad_args", "path must be a full local path (X:\\...\\file.exe)");
             key = Path.GetFullPath(lp);
             if (!File.Exists(key)) throw new ToolError("not_found", "file does not exist: " + key);
+            key = PathGuard.LongPath(key) ?? throw new ToolError("not_found", "path cannot be resolved: " + key);   // 8.3 names
             if (Config.PathRuleFor(key, true, out var why) == null)
                 throw new ToolError("not_allowed", "path not startable: " + why, new JsonObject
                 {

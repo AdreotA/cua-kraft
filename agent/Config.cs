@@ -64,94 +64,108 @@ static class Config
     static readonly string[] CoreOnly = { "instance", "upstream_pipe", "upstream_timeout_ms", "desktop_capture", "recording", "passthrough",
                                           "upstream_path", "upstream_allow_unsigned", "idle_minutes", "uia_connection_ms", "uia_transaction_ms" };
 
-    public static void Load()
+    /// Reads config.json and config.d into local values first and publishes them at the end, so a call running in
+    /// parallel with a reload sees either the old or the new configuration, never a mix (and a file that cannot be
+    /// read changes nothing). Keys missing from config.json fall back to their defaults.
+    public static void Load() => Load(false);
+
+    /// reload: instance and upstream_pipe keep their values (they name the pipe and the task; a change needs a restart).
+    static void Load(bool reload)
     {
         var path = Path.Combine(Dir, "config.json");
-        Files = new();
-        Allow = new(StringComparer.OrdinalIgnoreCase);
-        Launch = new(StringComparer.OrdinalIgnoreCase);
-        PassDeny = new(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
-        UpstreamPath = null;
-        UpstreamAllowUnsigned = false;
-        AllowPaths = new();
-        AllowPathsIgnored = new();
-        loadedSig = Signature();
-        if (!File.Exists(path)) return;   // without a file nothing is allowed
-        var j = JsonNode.Parse(File.ReadAllText(path));
-        Files.Add(("config.json", j as JsonObject ?? throw new InvalidDataException("config.json: not a JSON object")));
-        var dDir = Path.Combine(Dir, "config.d");
-        if (Directory.Exists(dDir))
-            foreach (var f in Directory.GetFiles(dDir, "*.json").OrderBy(x => Path.GetFileName(x), StringComparer.Ordinal))
-            {
-                var name = "config.d/" + Path.GetFileName(f);
-                if (JsonNode.Parse(File.ReadAllText(f)) is not JsonObject po) throw new InvalidDataException(name + ": not a JSON object");
-                foreach (var k in CoreOnly)
-                    if (po.ContainsKey(k)) throw new InvalidDataException(name + ": '" + k + "' is only allowed in config.json");
-                Files.Add((name, po));
-            }
-        if (j?["instance"] is JsonNode inst)
+        var sig = Signature();
+        var files = new List<(string file, JsonObject json)>();
+        var allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var launch = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        var passDeny = new HashSet<string>(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
+        var allowPaths = new List<Decide.PathRule>();
+        var ignored = new List<(string, string)>();
+        string instance = Instance, upstreamPipe = UpstreamPipe, upstreamPath = null;
+        bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = true;
+        int upstreamTimeout = 180_000, idle = 15;
+        uint uiaConn = 2000, uiaTrans = 3000;
+        if (File.Exists(path))   // without a file nothing is allowed
         {
-            var n = inst.GetValue<string>();
-            if (!NameRe.IsMatch(n)) throw new InvalidDataException("config.json: instance '" + n + "' invalid (a-z, 0-9, -)");
-            Instance = n;
-        }
-        if (j?["upstream_pipe"] is JsonNode up)
-        {
-            var n = up.GetValue<string>();
-            if (!NameRe.IsMatch(n)) throw new InvalidDataException("config.json: upstream_pipe '" + n + "' invalid");
-            UpstreamPipe = n;
-        }
-        if (j?["upstream_path"] is JsonNode upath)
-        {
-            var n = upath.GetValue<string>();
-            if (!System.Text.RegularExpressions.Regex.IsMatch(n, @"^[A-Za-z]:\\[^*?""<>|]+\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                throw new InvalidDataException("config.json: upstream_path '" + n + "' must be the full path of an .exe (e.g. C:\\Tools\\cua-driver.exe)");
-            UpstreamPath = n;
-        }
-        if (j?["upstream_allow_unsigned"] is JsonNode uau) UpstreamAllowUnsigned = uau.GetValue<bool>();
-        if (j?["upstream_timeout_ms"] is JsonNode ut) UpstreamTimeoutMs = Math.Clamp(ut.GetValue<int>(), 5000, 600_000);
-        if (j?["desktop_capture"] is JsonNode dc) DesktopCapture = dc.GetValue<bool>();
-        if (j?["recording"] is JsonNode rec) Recording = rec.GetValue<bool>();
-        if (j?["passthrough"] is JsonNode pt) Passthrough = pt.GetValue<bool>();
-        PassDeny = new(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
-        if (j?["passthrough_deny"] is JsonArray pd)
-        {
-            PassDeny = new(StringComparer.OrdinalIgnoreCase);   // an explicit list replaces the default list (even [])
-            foreach (var d in pd) PassDeny.Add(d.GetValue<string>());
-        }
-        if (Instance == UpstreamPipe) throw new InvalidDataException("config.json: instance and upstream_pipe must not be equal");
-        // profiles add to the deny list (only tighten, never loosen)
-        foreach (var (_, po) in Files.Skip(1))
-            if (po["passthrough_deny"] is JsonArray pdx) foreach (var d in pdx) PassDeny.Add(d.GetValue<string>());
-        Allow = new(StringComparer.OrdinalIgnoreCase);
-        foreach (var (_, fo) in Files)
-            foreach (var a in fo["allow"]?.AsArray() ?? new JsonArray()) Allow.Add(a.GetValue<string>());
-        foreach (var (fname, fo) in Files)
-            foreach (var r in fo["allow_paths"]?.AsArray() ?? new JsonArray())
-            {
-                string pat; bool launch = false;
-                if (r is JsonObject ro)
+            var j = JsonNode.Parse(File.ReadAllText(path));
+            files.Add(("config.json", j as JsonObject ?? throw new InvalidDataException("config.json: not a JSON object")));
+            var dDir = Path.Combine(Dir, "config.d");
+            if (Directory.Exists(dDir))
+                foreach (var f in Directory.GetFiles(dDir, "*.json").OrderBy(x => Path.GetFileName(x), StringComparer.Ordinal))
                 {
-                    pat = (string)ro["path"] ?? throw new InvalidDataException(fname + ": allow_paths entry without \"path\"");
-                    launch = (bool?)ro["launch"] ?? false;
+                    var name = "config.d/" + Path.GetFileName(f);
+                    if (JsonNode.Parse(File.ReadAllText(f)) is not JsonObject po) throw new InvalidDataException(name + ": not a JSON object");
+                    foreach (var k in CoreOnly)
+                        if (po.ContainsKey(k)) throw new InvalidDataException(name + ": '" + k + "' is only allowed in config.json");
+                    files.Add((name, po));
                 }
-                else pat = r.GetValue<string>();
-                var rule = Decide.ParsePathRule(pat, launch, out var err);
-                if (rule == null) { AllowPathsIgnored.Add((fname + ": " + pat, err)); continue; }
-                if (StemCheck?.Invoke(rule.Stem) is string bad) { AllowPathsIgnored.Add((fname + ": " + pat, bad)); continue; }
-                AllowPaths.Add(rule);
+            if (j?["instance"] is JsonNode inst)
+            {
+                var n = inst.GetValue<string>();
+                if (!NameRe.IsMatch(n)) throw new InvalidDataException("config.json: instance '" + n + "' invalid (a-z, 0-9, -)");
+                instance = n;
             }
-        if (j?["idle_minutes"] is JsonNode im) IdleMinutes = im.GetValue<int>();
-        if (j?["uia_connection_ms"] is JsonNode cm) UiaConnectionMs = cm.GetValue<uint>();
-        if (j?["uia_transaction_ms"] is JsonNode tm) UiaTransactionMs = tm.GetValue<uint>();
-        Launch = new(StringComparer.OrdinalIgnoreCase);
-        foreach (var (fname, fo) in Files)
-            if (fo["launch"] is JsonObject lo)
-                foreach (var kv in lo)
+            if (j?["upstream_pipe"] is JsonNode up)
+            {
+                var n = up.GetValue<string>();
+                if (!NameRe.IsMatch(n)) throw new InvalidDataException("config.json: upstream_pipe '" + n + "' invalid");
+                upstreamPipe = n;
+            }
+            if (j?["upstream_path"] is JsonNode upath)
+            {
+                var n = upath.GetValue<string>();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(n, @"^[A-Za-z]:\\[^*?""<>|]+\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    throw new InvalidDataException("config.json: upstream_path '" + n + "' must be the full path of an .exe (e.g. C:\\Tools\\cua-driver.exe)");
+                upstreamPath = n;
+            }
+            if (j?["upstream_allow_unsigned"] is JsonNode uau) allowUnsigned = uau.GetValue<bool>();
+            if (j?["upstream_timeout_ms"] is JsonNode ut) upstreamTimeout = Math.Clamp(ut.GetValue<int>(), 5000, 600_000);
+            if (j?["desktop_capture"] is JsonNode dc) desktopCapture = dc.GetValue<bool>();
+            if (j?["recording"] is JsonNode rec) recording = rec.GetValue<bool>();
+            if (j?["passthrough"] is JsonNode pt) passthrough = pt.GetValue<bool>();
+            if (j?["passthrough_deny"] is JsonArray pd)
+            {
+                passDeny = new(StringComparer.OrdinalIgnoreCase);   // an explicit list replaces the default list (even [])
+                foreach (var d in pd) passDeny.Add(d.GetValue<string>());
+            }
+            if (instance == upstreamPipe) throw new InvalidDataException("config.json: instance and upstream_pipe must not be equal");
+            // profiles add to the deny list (only tighten, never loosen)
+            foreach (var (_, po) in files.Skip(1))
+                if (po["passthrough_deny"] is JsonArray pdx) foreach (var d in pdx) passDeny.Add(d.GetValue<string>());
+            foreach (var (_, fo) in files)
+                foreach (var a in fo["allow"]?.AsArray() ?? new JsonArray()) allow.Add(a.GetValue<string>());
+            foreach (var (fname, fo) in files)
+                foreach (var r in fo["allow_paths"]?.AsArray() ?? new JsonArray())
                 {
-                    if (Launch.ContainsKey(kv.Key)) throw new InvalidDataException(fname + ": launch '" + kv.Key + "' is already defined");
-                    Launch[kv.Key] = kv.Value.AsArray().Select(x => x.GetValue<string>()).ToArray();
+                    string pat; bool lch = false;
+                    if (r is JsonObject ro)
+                    {
+                        pat = (string)ro["path"] ?? throw new InvalidDataException(fname + ": allow_paths entry without \"path\"");
+                        lch = (bool?)ro["launch"] ?? false;
+                    }
+                    else pat = r.GetValue<string>();
+                    var rule = Decide.ParsePathRule(pat, lch, out var err);
+                    if (rule == null) { ignored.Add((fname + ": " + pat, err)); continue; }
+                    if (StemCheck?.Invoke(rule.Stem) is string bad) { ignored.Add((fname + ": " + pat, bad)); continue; }
+                    allowPaths.Add(rule);
                 }
+            if (j?["idle_minutes"] is JsonNode im) idle = im.GetValue<int>();
+            if (j?["uia_connection_ms"] is JsonNode cm) uiaConn = cm.GetValue<uint>();
+            if (j?["uia_transaction_ms"] is JsonNode tm) uiaTrans = tm.GetValue<uint>();
+            foreach (var (fname, fo) in files)
+                if (fo["launch"] is JsonObject lo)
+                    foreach (var kv in lo)
+                    {
+                        if (launch.ContainsKey(kv.Key)) throw new InvalidDataException(fname + ": launch '" + kv.Key + "' is already defined");
+                        launch[kv.Key] = kv.Value.AsArray().Select(x => x.GetValue<string>()).ToArray();
+                    }
+        }
+        // publish: each field is one reference/value write; the sets are complete before they become visible
+        Files = files; Allow = allow; Launch = launch; PassDeny = passDeny; AllowPaths = allowPaths; AllowPathsIgnored = ignored;
+        if (!reload) { Instance = instance; UpstreamPipe = upstreamPipe; }
+        UpstreamPath = upstreamPath; UpstreamAllowUnsigned = allowUnsigned;
+        UpstreamTimeoutMs = upstreamTimeout; DesktopCapture = desktopCapture; Recording = recording; Passthrough = passthrough;
+        IdleMinutes = idle; UiaConnectionMs = uiaConn; UiaTransactionMs = uiaTrans;
+        loadedSig = sig;
     }
 
     /// Configuration extension point: all values of a section from config.json and the profiles, in load order.
@@ -211,20 +225,19 @@ static class Config
     /// Reads the files again when they changed since the last load. A broken file keeps the previous configuration
     /// (returned as error text, also logged). instance and upstream_pipe are kept (they name the pipe and task,
     /// a change needs a restart). Returns null when nothing changed or the reload worked.
+    static string reloadError;
+
     public static string ReloadIfChanged()
     {
         lock (reloadGate)
         {
             string sig;
             try { sig = Signature(); } catch (Exception e) { return "config signature: " + e.Message; }
-            if (sig == loadedSig) return null;
-            var keep = (Instance, UpstreamPipe, Allow, Launch, PassDeny, UpstreamPath, UpstreamAllowUnsigned, UpstreamTimeoutMs,
-                        DesktopCapture, Recording, Passthrough, IdleMinutes, UiaConnectionMs, UiaTransactionMs, Files, AllowPaths, AllowPathsIgnored);
+            if (sig == loadedSig) return reloadError;
             try
             {
-                Load();
-                Instance = keep.Instance;
-                UpstreamPipe = keep.UpstreamPipe;
+                Load(true);
+                reloadError = null;
                 Log.Write("config reloaded: allow=" + string.Join(",", Allow) + " allow_paths=" + AllowPaths.Count +
                           (AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "") +
                           " launch=" + string.Join(",", Launch.Keys) + " files=" + string.Join(",", Files.Select(f => f.file)));
@@ -232,11 +245,13 @@ static class Config
             }
             catch (Exception e)
             {
-                (Instance, UpstreamPipe, Allow, Launch, PassDeny, UpstreamPath, UpstreamAllowUnsigned, UpstreamTimeoutMs,
-                 DesktopCapture, Recording, Passthrough, IdleMinutes, UiaConnectionMs, UiaTransactionMs, Files, AllowPaths, AllowPathsIgnored) = keep;
-                loadedSig = sig;   // report a broken file once, not on every call; the next edit triggers a new attempt
-                Log.Write("config reload failed, previous configuration kept: " + e.Message);
-                return "configuration changed but cannot be read (previous configuration kept): " + e.Message;
+                // Load publishes nothing on an error: the previous configuration stays, except the path rules, which are
+                // suspended (an administrator may have removed one while another file is broken: fail closed)
+                AllowPaths = new();
+                loadedSig = sig;
+                reloadError = "configuration changed but cannot be read (previous configuration kept, allow_paths suspended until fixed): " + e.Message;
+                Log.Write("config reload failed: " + e.Message);
+                return reloadError;
             }
         }
     }

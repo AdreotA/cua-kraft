@@ -443,6 +443,11 @@ static partial class Uia
         if (nativeRows > 0) res["native_rows"] = nativeRows;
         if (rowsTotal >= 0) res["rows_total"] = rowsTotal;
         var hints = new List<string>();
+        if (whole && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w))
+        {
+            res["web_content"] = "none";
+            hints.Add(WebEmptyHint);
+        }
         if (trunc != null || nodes.Any(n => n.More))
             hints.Add("Read was truncated. Target a subtree: read {within:\"<id>\"}; page through long lists with offset; " +
                              "limits: max_elements, max_children, max_depth, timeout_ms" +
@@ -985,7 +990,26 @@ static partial class Uia
                 d["items_count"] = Native.ComboCount(ch);   // UIA lists at most max_children entries; this is the real number
             arr.Add(d);
         }
-        return new JsonObject { ["window"] = w.ToJson(), ["count"] = arr.Count, ["matches"] = arr, ["truncated"] = trunc, ["ms"] = dl.Ms };
+        var fr = new JsonObject { ["window"] = w.ToJson(), ["count"] = arr.Count, ["matches"] = arr, ["truncated"] = trunc, ["ms"] = dl.Ms };
+        if (arr.Count == 0 && WebEmpty(w)) { fr["web_content"] = "none"; fr["hint"] = WebEmptyHint; }
+        return fr;
+    }
+
+    const string WebEmptyHint = "Browser window without web content for UI Automation: Chromium (Edge, Chrome, Electron) stops exposing " +
+        "the page while the window is occluded or in the background (native window occlusion). Bring it to the front (act focus) " +
+        "and read again, or start the browser with --disable-features=CalculateNativeWinOcclusion";
+
+    /// Chromium window whose renderer windows all have no UIA content (or that has none): its page is not readable.
+    static bool WebEmpty(Win w)
+    {
+        if (w.Cls != "Chrome_WidgetWin_1") return false;
+        try
+        {
+            foreach (var h in Native.ChildrenOfClass(w.H, "Chrome_RenderWidgetHostHWND"))
+                if (walker.GetFirstChildElement(auto.ElementFromHandleBuildCache(h, cr)) != null) return false;
+            return true;
+        }
+        catch { return false; }
     }
 
     // ------------------------------------------------------------ Verification after actions

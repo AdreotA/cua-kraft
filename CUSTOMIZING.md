@@ -44,13 +44,44 @@ Without `config.json` no program is allowed (`allow` and `launch` are empty), bu
 Put one file per application or purpose into `<base>\<instance>\config.d\`, e.g. `config.d\50-notepad.json`.
 Files load in ordinal name order after `config.json`. Example: [`examples/config.d/50-notepad.json`](examples/config.d/50-notepad.json).
 
-Rules (enforced at start-up; a violation stops the agent with a message in `logs\agent.log`):
+Changed, added or removed files count from the next call on (the agent compares names, sizes and times before each
+call and reads them again; no restart). A file that cannot be read keeps the previous configuration and the call reports
+it once. `instance` and `upstream_pipe` still need a restart.
+
+Rules (enforced at start-up and on every reload; at start-up a violation stops the agent with a message in `logs\agent.log`):
 - `allow` entries are added to the allowlist.
 - `launch` entries are added; a name that is already taken is an error.
 - `passthrough_deny` entries are **added** to the deny list. A profile can only tighten it, never loosen it.
 - Core switches (`instance`, `upstream_*`, `passthrough`, `desktop_capture`, `recording`, `idle_minutes`, `uia_*`) are only valid
   in `config.json`.
 - Any other top-level key is a section for an extension (see below).
+
+### Allow by folder and file name pattern (`allow_paths`)
+
+Off by default. A file (config.json or a profile) turns it on with rules like:
+
+```json
+{ "allow_paths": [
+    "C:\\Program Files\\Vendor\\**\\Setup*.exe",
+    { "path": "D:\\Installers\\windowsdesktop-runtime-*.exe", "launch": true }
+] }
+```
+
+- A string rule makes windows of matching processes visible and operable like an `allow` entry; with `"launch": true`
+  the file can also be started with `launch {"path": "<full path>"}` (no arguments).
+- Wildcards (`*`, `?`) only in the file name, which must end in `.exe`. In the folder part only a single `**` as the last
+  folder (any depth below the fixed folder before it, the stem). The stem needs at least one folder below the drive root;
+  no UNC paths, no `.`/`..`.
+- A rule only counts while normal users cannot change what it allows: the stem and every folder from it down to the file,
+  and the file itself, must not grant write, delete or permission changes to anyone but SYSTEM, Administrators and
+  TrustedInstaller, must not be owned by another account and must not be links; the stem's parent folders must not be
+  deletable or re-permissioned by normal users. The agent runs elevated: a rule on a folder users can write to would let
+  them run code elevated. Checked when the configuration is loaded (stem; a failing rule is ignored, logged and listed
+  in `windows` as `allow_paths_ignored`) and for each file (cached 30 s; before every `launch` without cache).
+- Typical refusals: secondary drives (`D:\`) give Authenticated Users "Modify" by default, and folders created without
+  elevation are owned by the user. Fix with `icacls <folder> /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX`
+  and `icacls <folder> /setowner *S-1-5-32-544` (elevated), or use a folder under `C:\Program Files`.
+- Child processes an installer unpacks into `%TEMP%` (user-writable) never match; allow them by name if needed.
 
 The start line in `agent.log` lists the files that were loaded (`dateien=`) and the loaded extensions.
 

@@ -1,11 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-14)
+
+### Added
+- `allow_paths`: allow programs by fixed folder and file name pattern (`**` only below a fixed stem), only while the files
+  and folders cannot be changed by normal users (checked on load and before every start); `launch {"path"}` for rules with
+  `launch: true`. See CUSTOMIZING.md.
+- Configuration files are read again before a call when they changed (no agent restart).
+- `launch` option `wait_title`: wait until the new window's title contains a text (browser page loaded).
+- `read`/`find` on a browser window without web content report `web_content: "none"` and the occlusion hint.
+- Forwarded input tools aimed at a Remote Desktop window (mstsc.exe) get a hint on what reaches the remote session.
 
 ### Fixed
+- `Stop-ScheduledTask` now ends the agent: the starter keeps it in a job object (programs started by `launch` stay).
+- The bridge reports `no_interactive_session` at once when the account has no desktop session, instead of a timeout.
 - Long MMC lists (services, event log): selectors with role `DataItem` now use the native list view row lookup like `ListItem`
   (also without `within` and without a name); the row element is found via its AutomationId or, if the proxy has none, via
   `LVM_ENSUREVISIBLE` and the element at the row point. Before, `find`/`act` walked ~280 rows element by element and hit the 5 s limit.
+
 ### Added
 - `act` action `click`: mouse messages (`WM_LBUTTONDOWN`/`UP`) to the window under the element's centre, without moving the real
   mouse or changing the foreground, for buttons that ignore `invoke`. An `invoke` without effect on a Win32 button suggests it.

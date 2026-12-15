@@ -597,4 +597,34 @@ static class Decide
                 : "; or action click (mouse messages to the window under the element's centre) if the program ignores BN_CLICKED";
         return h;
     }
+
+    // ------------------------------------------------------------ console input (act type without target)
+
+    public static bool IsConsoleClass(string cls) => cls is "ConsoleWindowClass" or "CASCADIA_HOSTING_WINDOW_CLASS";
+
+    /// Key for one character written into a console input buffer. Enter/line break/tab have a fixed virtual key; for all
+    /// others vk = 0 and scan = true: the caller asks VkKeyScan (Win32) for the key code.
+    public static (ushort vk, char ch, bool scan) ConsoleKey(char c) => c switch
+    {
+        '\r' or '\n' => (0x0D, '\r', false),
+        '\t' => (0x09, '\t', false),
+        _ => (0, c, true),
+    };
+
+    /// Chooses the console client among the candidates (pid, exe name): the only one, or the one named by pid.
+    /// error: "no_client", "ambiguous" or "bad_pid" (pid is not a candidate); null when chosen.
+    public static (int pid, string error) PickConsoleClient(IReadOnlyList<(int pid, string exe)> candidates, int? pid)
+    {
+        if (pid != null) return candidates.Any(c => c.pid == pid.Value) ? (pid.Value, null) : (0, "bad_pid");
+        if (candidates.Count == 0) return (0, "no_client");
+        return candidates.Count == 1 ? (candidates[0].pid, null) : (0, "ambiguous");
+    }
+
+    /// Hosts of the console in a Windows Terminal that are not the program in the tab.
+    public static bool IsConsoleHostProcess(string exe) =>
+        string.Equals(exe, "OpenConsole.exe", StringComparison.OrdinalIgnoreCase) || string.Equals(exe, "conhost.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// Last non-empty lines of the screen text (right-trimmed), at most n.
+    public static List<string> ConsoleTail(IEnumerable<string> lines, int n) =>
+        lines.Select(l => l.TrimEnd()).Where(l => l.Length > 0).TakeLast(n).ToList();
 }

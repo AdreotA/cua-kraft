@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Long MMC lists (services, event log): selectors with role `DataItem` now use the native list view row lookup like `ListItem`
+  (also without `within` and without a name); the row element is found via its AutomationId or, if the proxy has none, via
+  `LVM_ENSUREVISIBLE` and the element at the row point. Before, `find`/`act` walked ~280 rows element by element and hit the 5 s limit.
+
 ## 0.8.0 (2026-12-13)
 
 ### Added

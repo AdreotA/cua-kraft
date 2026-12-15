@@ -485,6 +485,46 @@ static partial class Native
         return l;
     }
 
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int cls, out IntPtr value, int size, out int ret);
+    [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int session);
+
+    /// Console host process (conhost.exe / OpenConsole.exe) of a process, 0 if none or not readable
+    /// (ProcessConsoleHostProcess = 49; the low two bits are flags).
+    public static int ConsoleHost(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return 0;
+        try { return NtQueryInformationProcess(h, 49, out var v, IntPtr.Size, out _) == 0 ? (int)(v.ToInt64() & ~3L) : 0; }
+        finally { CloseHandle(h); }
+    }
+
+    /// Console programs in the session of the given process whose console host is conhost/OpenConsole (candidates for a
+    /// Windows Terminal window: a program started elsewhere is handed to the terminal by its conhost, it is no child of
+    /// WindowsTerminal.exe). Hosts, terminals and shells' own helper processes excluded.
+    public static List<(int pid, string exe)> ConsoleClientsInSession(int anyPidOfSession)
+    {
+        var l = new List<(int, string)>();
+        if (!ProcessIdToSessionId(anyPidOfSession, out var sess)) return l;
+        var all = new List<(int pid, string exe)>();
+        var snap = CreateToolhelp32Snapshot(0x2, 0);
+        if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return l;
+        try
+        {
+            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) all.Add(((int)e.th32ProcessID, e.szExeFile));
+        }
+        finally { CloseHandle(snap); }
+        var names = all.ToDictionary(x => x.pid, x => x.exe);
+        foreach (var (pid, exe) in all)
+        {
+            if (Decide.IsConsoleHostProcess(exe) || exe.Equals("WindowsTerminal.exe", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!ProcessIdToSessionId(pid, out var s) || s != sess) continue;
+            int host = ConsoleHost(pid);
+            if (host > 0 && names.TryGetValue(host, out var hn) && Decide.IsConsoleHostProcess(hn)) l.Add((pid, exe));
+        }
+        return l;
+    }
+
     /// Parent process IDs of the given processes (one snapshot). Used to attribute windows of a program that another
     /// program started (menu command "Configure ..." starts a separate EXE).
     public static Dictionary<int, int> ParentPids(IEnumerable<int> pids)

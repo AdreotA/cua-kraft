@@ -24,8 +24,26 @@ static partial class Uia
         bool secret = a.Bool("secret", false);
         List<(int pid, string exe)> cands;
         if (w.Cls == "ConsoleWindowClass") cands = new() { (w.Pid, w.Proc) };   // conhost window: the thread belongs to the client
-        else cands = Native.ChildProcesses(w.Pid).Where(c => !Decide.IsConsoleHostProcess(c.exe)).ToList();
+        else
+        {
+            // children of the terminal (started from it) and programs handed to it by their conhost (started elsewhere,
+            // e.g. by launch or a setup): console programs of the session without a classic console window of their own
+            var own = Wins.All().Where(x => x.Cls == "ConsoleWindowClass").Select(x => x.Pid).ToHashSet();
+            cands = Native.ChildProcesses(w.Pid).Where(c => !Decide.IsConsoleHostProcess(c.exe))
+                .Concat(Native.ConsoleClientsInSession(w.Pid).Where(c => !own.Contains(c.pid)))
+                .GroupBy(c => c.pid).Select(g => g.First()).ToList();
+            // processes on the same console host share one input buffer: one candidate per host (an allowed one, the last)
+            cands = cands.GroupBy(c => Native.ConsoleHost(c.pid))
+                .Select(g => g.Where(c => Config.Allowed(Native.ProcName(c.pid, out _, out var im), im)).DefaultIfEmpty(g.Last()).Last())
+                .ToList();
+        }
         int? want = a["pid"] != null ? a.Int("pid", 0) : null;
+        // several consoles without pid: input only ever goes to allowed programs, so a single allowed one is the target
+        if (want == null && cands.Count > 1)
+        {
+            var ok = cands.Where(c => Config.Allowed(Native.ProcName(c.pid, out _, out var im), im)).ToList();
+            if (ok.Count == 1) want = ok[0].pid;
+        }
         var (pid, err) = Decide.PickConsoleClient(cands, want);
         var list = new JsonArray(cands.Select(c => (JsonNode)new JsonObject { ["pid"] = c.pid, ["process"] = c.exe }).ToArray());
         if (err == "no_client") throw new ToolError("no_client", "No program found in this console window", new JsonObject { ["candidates"] = list });

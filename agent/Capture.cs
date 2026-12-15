@@ -96,11 +96,13 @@ static partial class Capture
                 res["screen_stale_possible"] = true;
                 res["hint"] = DecideWins.StaleHint(state);
             }
-            else if (ComposeAgeMs() is long age && DecideWins.ComposeStale(age))
+            var age = ComposeAgeMs();
+            if (age != null) res["compose_age_s"] = age.Value / 1000;
+            if (!DecideWins.ScreenMayBeStale(state) && age is long ag && DecideWins.ComposeStale(ag))
             {
                 res["screen_stale_possible"] = true;
-                res["compose_age_s"] = age / 1000;
-                res["hint"] = "the desktop was last drawn " + age / 1000 + " s ago (display off or a VM console nobody views): the image " +
+                long a2 = ag;
+                res["hint"] = "the desktop was last drawn " + a2 / 1000 + " s ago (display off or a VM console nobody views): the image " +
                               "may be old. Window images with method printwindow are drawn fresh";
             }
             try { bmp = Screen(rc); }

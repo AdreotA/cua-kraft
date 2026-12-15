@@ -47,4 +47,12 @@ public class WinsTests
 
     [Fact]
     public void StaleHintNamesState() => Assert.Contains("session Disconnected", DecideWins.StaleHint(4));
+
+    [Fact]
+    public void BildschirmVeraltetNachDwmZeit()
+    {
+        Assert.False(DecideWins.ComposeStale(1_000));
+        Assert.False(DecideWins.ComposeStale(120_000));
+        Assert.True(DecideWins.ComposeStale(22L * 3600 * 1000));
+    }
 }

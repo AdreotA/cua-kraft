@@ -42,4 +42,11 @@ static class DecideWins
 
     public static string StaleHint(int state) =>
         "session " + ConnectStateName(state) + ": the desktop image may be old; use method printwindow on a window";
+
+    /// Last DWM composition older than this: the screen image may be old although the session is Active (a VM console
+    /// nobody looks at: the desktop clock in the image was 22 h old, 09.12.2026). The taskbar clock alone makes DWM
+    /// compose at least once a minute on a live display.
+    public const long ComposeStaleMs = 120_000;
+
+    public static bool ComposeStale(long ageMs) => ageMs > ComposeStaleMs;
 }

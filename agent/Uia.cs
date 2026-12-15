@@ -98,10 +98,22 @@ static partial class Uia
         }
     }
 
-    static void DropRefs(long hwnd)
+    /// Identity of an element across reads. Runtime ID alone is not enough: a list view numbers its rows, so another row
+    /// can get the same one; with role, name and automation ID an old ID never points at something else.
+    static string RefKey(IUIAutomationElement e) =>
+        RidKey(e) is string rid ? rid + "|" + Role(e) + "|" + S(e, P_Name) + "|" + S(e, P_Aid) : null;
+
+    /// Removes all IDs of the window and returns the newest one per element, for reuse by the read that replaces them.
+    static Dictionary<string, string> TakeRefs(long hwnd)
     {
+        var old = new Dictionary<string, string>();
         lock (refGate)
-            foreach (var k in refs.Where(kv => kv.Value.hwnd == hwnd).Select(kv => kv.Key).ToList()) refs.Remove(k);
+            foreach (var k in refs.Where(kv => kv.Value.hwnd == hwnd).Select(kv => kv.Key).OrderBy(k => k.Length).ThenBy(k => k, StringComparer.Ordinal).ToList())
+            {
+                if (RefKey(refs[k].e) is string rk) old[rk] = k;
+                refs.Remove(k);
+            }
+        return old;
     }
 
     static IUIAutomationElement FromRef(string id, out long hwnd)
@@ -149,8 +161,10 @@ static partial class Uia
     {
         if (!Native.Responsive(w.H))
             throw new ToolError("app_hung", "Program not responding (IsHungAppWindow/WM_NULL > 1 s); no UIA access so it does not crash");
-        if (Server.Poisoned(w.H))
-            throw new ToolError("window_cooldown", "Window just had a timeout; 60 s pause for UIA access. read with native:true lists its Win32 controls without UIA");
+        if (Server.CooldownLeft(w.H) is var left && left > 0)
+            throw new ToolError("window_cooldown", "Window just had a timeout and does not answer UIA yet; pause for at most " + left +
+                " s more (ends as soon as it answers). read with native:true lists its Win32 controls without UIA",
+                new JsonObject { ["retry_after_s"] = left });
     }
 
     static JsonObject Describe(IUIAutomationElement e, string id = null)
@@ -236,7 +250,7 @@ static partial class Uia
 
     static List<Node> Walk(IUIAutomationElement root, int maxEl, int maxDepth, int maxKids, int offset, Deadline dl,
                            out string trunc, Func<IUIAutomationElement, bool> stopAt = null, Func<IUIAutomationElement, bool> noDescend = null,
-                           IUIAutomationTreeWalker tw = null)
+                           IUIAutomationTreeWalker tw = null, Func<IUIAutomationElement, int> kidsOf = null)
     {
         tw ??= walker;
         var nodes = new List<Node> { new() { E = root, Depth = 0 } };
@@ -253,7 +267,7 @@ static partial class Uia
             IUIAutomationElement c;
             try { c = tw.GetFirstChildElementBuildCache(n.E, cr); }
             catch (COMException ex) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; }
-            int k = 0, skip = i == 0 ? offset : 0;
+            int k = 0, skip = i == 0 ? offset : 0, kidMax = kidsOf?.Invoke(n.E) ?? maxKids;
             while (c != null)
             {
                 if (dl.Over) { trunc = "time"; break; }
@@ -261,7 +275,7 @@ static partial class Uia
                 if (skip > 0) { skip--; }
                 else
                 {
-                    if (k >= maxKids) { n.More = true; break; }
+                    if (k >= kidMax) { n.More = true; break; }
                     nodes.Add(new Node { E = c, Depth = n.Depth + 1, Parent = i });
                     n.Kids.Add(nodes.Count - 1);
                     q.Enqueue(nodes.Count - 1);
@@ -299,6 +313,7 @@ static partial class Uia
             return nr;
         }
         Guard(w);
+        if (a["collect"] != null) return Collect(w, a);
         int maxEl = a.Int("max_elements", 400), maxDepth = a.Int("max_depth", 30), maxKids = a.Int("max_children", 40);
         int tmo = Math.Min(a.Int("timeout_ms", 4000), 20000), offset = a.Int("offset", 0);
         var dl = new Deadline(tmo);
@@ -307,7 +322,10 @@ static partial class Uia
         bool web = whole && WebRoots(w, dl).Count > 0;   // Chromium: switch on web content accessibility first
         if (whole) root = Root(w);
         else root = Cached(One(w, a["within"], dl, out _));
-        var nodes = Walk(root, maxEl, maxDepth, maxKids, offset, dl, out var trunc, tw: a.Str("view") == "raw" ? rawWalker : walker);
+        var nodes = Walk(root, maxEl, maxDepth, maxKids, offset, dl, out var trunc, tw: a.Str("view") == "raw" ? rawWalker : walker,
+            // A dialog has its controls as direct children, easily more than 40 (the tab control of a property sheet comes
+            // after the fields of the page and was missing without a word): the default limit is meant for lists.
+            kidsOf: a["max_children"] != null ? null : e => Decide.DefaultKids(Role(e), I(e, P_Hwnd, 0) != 0, maxKids));
         // IDs are assigned after the blocks are built: the block of a node (without its ID) is what snapshots compare
         long hw = (long)w.H;
         foreach (var n in nodes) n.Id = Decide.IdMark.ToString();
@@ -405,8 +423,14 @@ static partial class Uia
         }
         else
         {
-            if (whole) DropRefs(hw);
-            foreach (var n in nodes) n.Id = NewRef(n.E, hw);
+            // An element that is still there unchanged (same runtime ID, role, name, automation ID) keeps the ID of earlier
+            // reads: a caller may hold several IDs and read in between (a switch was not switched back: stale_ref).
+            var kept = whole ? TakeRefs(hw) : new();
+            foreach (var n in nodes)
+            {
+                if (RefKey(n.E) is string rk && kept.Remove(rk, out var oldId)) { n.Id = oldId; SetRef(oldId, n.E, hw); }
+                else n.Id = NewRef(n.E, hw);
+            }
         }
         var snap = SnapStore(hw, sig, nodes.Select((n, i) => (keys[i], n.Id, contents[i])).ToList());
         var sb = new StringBuilder();
@@ -418,7 +442,7 @@ static partial class Uia
         }
         var res = new JsonObject
         {
-            ["window"] = w.ToJson(), ["elements"] = nodes.Count, ["truncated"] = trunc, ["ms"] = dl.Ms, ["snapshot"] = snap.Id,
+            ["window"] = w.ToJson(), ["elements"] = nodes.Count, ["truncated"] = trunc ?? (nodes.Any(n => n.More) ? "children" : null), ["ms"] = dl.Ms, ["snapshot"] = snap.Id,
         };
         if (diff == null) { emit(0); res["tree"] = sb.ToString(); }
         else
@@ -794,7 +818,7 @@ static partial class Uia
                 try { anyUiaRow = walker.GetFirstChildElement(scope) is { } fc && Role(fc) is "ListItem" or "DataItem"; } catch { anyUiaRow = false; }
                 if (anyUiaRow) return null;   // other proxy with rows: take the UIA walk
                 var nat = new JsonArray();
-                for (int j = i; j < rows.Count && nat.Count < 20; j++)
+                for (int j = i; j < rows.Count && nat.Count < Math.Max(20, need); j++)
                     if (Decide.RowMatches(rows[j][0] ?? "", nm, nc)) nat.Add(new JsonObject { ["role"] = "ListItem", ["name"] = rows[j][0], ["native_row"] = j });
                 throw new ToolError("not_found", "the row exists only natively: the list's UI Automation proxy exposes no rows. " +
                     "act select, verify, wait and menu with context work on it natively",
@@ -991,15 +1015,16 @@ static partial class Uia
         Guard(w);
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 5000), 20000));
         var sel = a["target"] ?? a["query"] ?? throw TargetMissing(a);   // "query": a common guess for the selector
-        int max = a.Int("max", 20);
+        int max = Math.Max(1, a.Int("max", a.Int("max_results", 20)));
         bool rects = a.Bool("rects", false);
         List<(IUIAutomationElement e, int depth)> found;
         string trunc;
-        try { found = Search(w, sel, dl, max, out trunc); }
+        try { found = Search(w, sel, dl, max + 1, out trunc); }   // one more: are there further matches?
         catch (ToolError te) when (te.Extra?["native_row_only"] != null)
         {
-            var rows = te.Extra["native_rows"].AsArray();
-            return new JsonObject { ["window"] = w.ToJson(), ["count"] = rows.Count, ["matches"] = rows.DeepClone(), ["truncated"] = null,
+            var rows = new JsonArray(te.Extra["native_rows"].AsArray().Take(max).Select(x => x.DeepClone()).ToArray());
+            bool cut = te.Extra["native_rows"].AsArray().Count > max;
+            return new JsonObject { ["window"] = w.ToJson(), ["count"] = rows.Count, ["matches"] = rows, ["truncated"] = cut ? "max" : null,
                 ["ms"] = dl.Ms, ["hint"] = "rows read natively (no UI Automation elements, so no IDs): act select, verify, wait and menu with " +
                 "context accept the same selector" };
         }
@@ -1014,7 +1039,9 @@ static partial class Uia
                 d["items_count"] = Native.ComboCount(ch);   // UIA lists at most max_children entries; this is the real number
             arr.Add(d);
         }
+        if (found.Count > max) trunc = "max";
         var fr = new JsonObject { ["window"] = w.ToJson(), ["count"] = arr.Count, ["matches"] = arr, ["truncated"] = trunc, ["ms"] = dl.Ms };
+        if (trunc == "max") fr["hint"] = "more than " + max + " elements match: raise max or make the selector more specific";
         if (arr.Count == 0 && WebEmpty(w)) { fr["web_content"] = "none"; fr["hint"] = WebEmptyHint; }
         return fr;
     }
@@ -1041,9 +1068,34 @@ static partial class Uia
     /// Short fingerprint of the window content (bounded) to detect "something changed".
     static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null)
     {
+        try { return Signature(auto.ElementFromHandleBuildCache(h, cr), maxEl, ms, values, excludeRid); }
+        catch { return null; }
+    }
+
+    /// Surroundings of an element in web content (four levels up), as signature: pages nest deeper and wider than the
+    /// window signature reaches, so a button that only changes the field next to it was reported as unchanged. null: not a browser window.
+    static (Func<string> now, string before)? NearSignature(Win w, IUIAutomationElement e)
+    {
+        if (w.Cls != "Chrome_WidgetWin_1" && w.Cls != Decide.GeckoClass) return null;
         try
         {
-            var root = auto.ElementFromHandleBuildCache(h, cr);
+            var up = e;
+            for (int i = 0; i < 4; i++)
+            {
+                var p = walker.GetParentElement(up);
+                if (p == null || p.CurrentControlType is 50030 or 50032) break;   // Document, Window
+                up = p;
+            }
+            string now() => Signature(Cached(up), 150, 600, true);
+            return now() is string s ? (now, s) : null;
+        }
+        catch { return null; }
+    }
+
+    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null)
+    {
+        try
+        {
             // excludeRid: leave out this element and its subtree (the field that was just written: its own list items,
             // edit part and selection state are not a reaction of the window)
             Func<IUIAutomationElement, bool> skip = excludeRid == null ? null : e => RidKey(e) == excludeRid;
@@ -1077,7 +1129,8 @@ static partial class Uia
     }
 
     /// Waits up to verifyMs for an effect. want(): desired element state reached (or null = not checkable).
-    static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false)
+    static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
+                             (Func<string> now, string before)? near = null)
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
@@ -1102,7 +1155,7 @@ static partial class Uia
             {
                 lastSig = dl.Ms;
                 var s1 = Signature(w.H);
-                if (Decide.SignatureDiffers(sig0, s1))
+                if (Decide.SignatureDiffers(sig0, s1) || (near is { } nr && Decide.SignatureDiffers(nr.before, NearNow(nr.now))))
                 {
                     // The content changes first (button pressed, fields emptied), the dialog closes a moment later:
                     // real case "Save" reported "changed" although the dialog closed. Look again briefly.
@@ -1122,6 +1175,8 @@ static partial class Uia
             if (dl.Over) { v.Effect = "unchanged"; return v; }
         }
     }
+
+    static string NearNow(Func<string> f) { try { return f(); } catch { return null; } }
 
     /// The element sits inside a TitleBar control (UIA ControlType 50037), e.g. the window's Close button.
     static bool InTitleBar(IUIAutomationElement e)

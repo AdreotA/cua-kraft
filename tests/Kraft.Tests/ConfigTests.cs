@@ -181,4 +181,20 @@ public class ConfigTests : IDisposable
         Assert.Equal("kraft-t", Config.Instance);              // instance needs a restart
         Assert.False(Config.Launch.ContainsKey("a"));
     }
+
+    [Fact]
+    public void DoppelterLaunchNameIstNurEineWarnung()
+    {
+        Main("""{"launch":{"setup":["C:\\a\\setup.exe"]}}""");
+        Profile("57-gleich.json", """{"allow":["neu.exe"],"launch":{"setup":["c:\\A\\setup.exe"]}}""");
+        Config.Load();
+        Assert.Empty(Config.LaunchIgnored);                     // same command: nothing to report
+        Profile("58-anders.json", """{"launch":{"setup":["C:\\b\\setup.exe"],"mehr":["x.exe"]}}""");
+        Config.Load();
+        Assert.Single(Config.LaunchIgnored);
+        Assert.Contains("58-anders.json", Config.LaunchIgnored[0].Rule);
+        Assert.Equal(@"C:\a\setup.exe", Config.Launch["setup"][0]);   // the first definition stays
+        Assert.True(Config.Launch.ContainsKey("mehr"));
+        Assert.True(Config.Allowed("neu.exe"));
+    }
 }

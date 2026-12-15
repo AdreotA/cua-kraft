@@ -28,6 +28,8 @@ static class Config
     /// Path rules (allow_paths) that passed parsing and the stem check, and the refused ones with their reason.
     public static List<Decide.PathRule> AllowPaths = new();
     public static List<(string Rule, string Reason)> AllowPathsIgnored = new();
+    /// launch entries that were skipped because an earlier file defines the same name differently, with the reason.
+    public static List<(string Rule, string Reason)> LaunchIgnored = new();
     /// Stem check for allow_paths at load time (set by the agent to PathGuard.CheckStem; null in tests = no check).
     public static Func<string, string> StemCheck;
     /// Full image path of a process for path rules (set by the agent; null in tests).
@@ -80,6 +82,7 @@ static class Config
         var passDeny = new HashSet<string>(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
         var allowPaths = new List<Decide.PathRule>();
         var ignored = new List<(string, string)>();
+        var launchIgnored = new List<(string, string)>();
         string instance = Instance, upstreamPipe = UpstreamPipe, upstreamPath = null;
         bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = true;
         int upstreamTimeout = 180_000, idle = 15;
@@ -155,12 +158,16 @@ static class Config
                 if (fo["launch"] is JsonObject lo)
                     foreach (var kv in lo)
                     {
-                        if (launch.ContainsKey(kv.Key)) throw new InvalidDataException(fname + ": launch '" + kv.Key + "' is already defined");
-                        launch[kv.Key] = kv.Value.AsArray().Select(x => x.GetValue<string>()).ToArray();
+                        var cmd = kv.Value.AsArray().Select(x => x.GetValue<string>()).ToArray();
+                        if (!launch.TryGetValue(kv.Key, out var first)) launch[kv.Key] = cmd;
+                        // A name defined twice must not take the whole agent down (two profiles that both start the same
+                        // setup program): the first definition stays, a different second one is reported.
+                        else if (!first.SequenceEqual(cmd, StringComparer.OrdinalIgnoreCase))
+                            launchIgnored.Add((fname + ": launch '" + kv.Key + "'", "already defined in an earlier file with another command, that one is used"));
                     }
         }
         // publish: each field is one reference/value write; the sets are complete before they become visible
-        Files = files; Allow = allow; Launch = launch; PassDeny = passDeny; AllowPaths = allowPaths; AllowPathsIgnored = ignored;
+        Files = files; Allow = allow; Launch = launch; PassDeny = passDeny; AllowPaths = allowPaths; AllowPathsIgnored = ignored; LaunchIgnored = launchIgnored;
         if (!reload) { Instance = instance; UpstreamPipe = upstreamPipe; }
         UpstreamPath = upstreamPath; UpstreamAllowUnsigned = allowUnsigned;
         UpstreamTimeoutMs = upstreamTimeout; DesktopCapture = desktopCapture; Recording = recording; Passthrough = passthrough;
@@ -240,6 +247,7 @@ static class Config
                 reloadError = null;
                 Log.Write("config reloaded: allow=" + string.Join(",", Allow) + " allow_paths=" + AllowPaths.Count +
                           (AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "") +
+                          (LaunchIgnored.Count > 0 ? " launch_ignored=[" + string.Join("; ", LaunchIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "") +
                           " launch=" + string.Join(",", Launch.Keys) + " files=" + string.Join(",", Files.Select(f => f.file)));
                 return null;
             }

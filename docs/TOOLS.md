@@ -15,6 +15,19 @@
 | `record` | Action recorder. `start` (`label`, `lang` en/de, `images` both/after/none, `show_text`, `max_steps`): from then on every `act`, `menu`, `close`, `launch` and `kill` becomes a step with an image of the window before (target element framed and numbered) and after, every `verify` a step with the after image only (the checked state), a caption ("Invoke Button \"Next >\""), effect, timing and errors; changing Cua Driver calls are listed without images. `stop` returns the folder with `index.html` (report), `steps.md` (Markdown with the after images) and `steps.json`. `status`, `list`. The report is rewritten after every step and a recording continues after an agent restart. Fetch it to the controller with `kraft-call.py <host> record-fetch <session\|latest\|current> [<dir>]` (`current`: the running recording). |
 | `screenshot` | Window or desktop image, fully rendered and DPI-correct (screen copy or `PrintWindow`). |
 
+## Virtualized lists: `read` with `collect`
+
+Web pages often render only the visible rows of a long list. `collect` names the role of the rows, `within` the list:
+
+```
+read    {"window":..., "within":{"role":"List","name":"Entries"}, "collect":"ListItem", "timeout_ms":60000}
+        -> "count":312, "rows":["...", ...], "gaps":0, "rounds":24
+```
+
+It scrolls to the first row, then down to the last one, and joins the rows by their overlap (`timeout_ms` default 30000, max 60000;
+`truncated:"time"` if that was not enough). `gaps` > 0: between two steps no row was seen twice, rows may be missing. The scroll
+position changes; rows have no IDs, operate one with `act scroll_into_view`/`invoke` after a normal `read`.
+
 ## Diff reads: `read` with `since`
 
 After an action, read only what changed instead of the whole window again:
@@ -32,7 +45,8 @@ but `diff` (lines `+` new, `~` changed, `-` removed with the old line and ID, or
 nodes (`change`: `added`/`changed`) and `removed` the IDs that expired.
 
 - IDs: elements that are unchanged or only changed keep their ID (it now points at the new element), new elements get new
-  IDs, IDs of removed elements become invalid. A read without `since` works as before (the old IDs of the window expire).
+  IDs, IDs of removed elements become invalid. A full read without `since` keeps
+  the ID of elements that are still there with the same RuntimeId, role, name and automation ID; all other IDs of the window expire.
 - Identity of an element: its UIA RuntimeId, otherwise its path (parent, role, name, index among siblings with the same
   role and name). What is compared is the element's output block without its ID (line, native combo entries and list rows).
 - Up to 8 snapshots per window and 200 in total are kept in memory; an unknown, expired or non-matching snapshot gives a

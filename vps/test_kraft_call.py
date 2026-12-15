@@ -325,6 +325,13 @@ class Images(unittest.TestCase):
         self.assertEqual(r["result"]["args"], {"x": 1})
         self.assertNotIn("structured", r)
 
+    def test_04b_agent_remark_goes_into_notes(self):
+        rc, out, err = kc("fake", "read", '{"note":1}', daemon=False)
+        r = j(out)
+        self.assertIsInstance(r["result"], dict)          # was a list of two parts
+        self.assertEqual(len(r["notes"]), 1)
+        self.assertIn("cannot be read", r["notes"][0])
+
     def test_05_image_via_daemon(self):
         stop_all()
         p = os.path.join(self.d, "d.png")

@@ -73,7 +73,7 @@ static partial class Uia
         {
             try { Guard(w); break; }
             catch (ToolError te) when (te.Code == "window_cooldown" && NativeInvoke(w, a, te.Code) is JsonObject nc) { return nc; }
-            catch (ToolError te) when (te.Code == "app_hung")
+            catch (ToolError te) when (te.Code is "app_hung" or "window_cooldown")
             {
                 // briefly busy (writing a file after a button): wait within timeout_ms instead of failing at once
                 if (!Decide.KeepWaitingHung(tHung.ElapsedMilliseconds, Math.Min(a.Int("timeout_ms", 10000), 120000)))
@@ -147,6 +147,7 @@ static partial class Uia
         bool win32Input = false;                // set_value/type went into a Win32 edit field (dialogs react to it)
         var fg0 = Native.GetForegroundWindow();
         var res = new JsonObject();
+        (Func<string> now, string before)? near = null;   // invoke in web content: surroundings of the element
         if (hungMs > 0) res["waited_hung_ms"] = hungMs;
         uint clip0 = GetClipboardSequenceNumber();
         // web content: dialogs before the action (a switch or button that asks first opens one inside the page)
@@ -156,6 +157,7 @@ static partial class Uia
         {
             case "invoke":
                 sig0 = Signature(w.H);
+                near = NearSignature(w, e);
                 lastFire = null;
                 method = DoInvoke(e, a.Str("method"));
                 // A slow provider returns within a moment; a modal dialog keeps the call inside the program
@@ -406,7 +408,7 @@ static partial class Uia
 
         long actMs = t0.ElapsedMilliseconds;
         var v = method == "none" ? new Verify { Effect = "already" }
-              : unverifiable ? new Verify { Effect = "unverifiable" } : WaitEffect(w, before, verifyMs, want, sig0);
+              : unverifiable ? new Verify { Effect = "unverifiable" } : WaitEffect(w, before, verifyMs, want, sig0, near: near);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());
@@ -717,7 +719,7 @@ static partial class Uia
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     /// Does the program's UIA side answer within ms (window element and its first child)? An error is an answer too.
-    static bool UiaAnswers(IntPtr h, int ms)
+    public static bool UiaAnswers(IntPtr h, int ms)
     {
         var t = new Thread(() =>
         {
@@ -864,7 +866,14 @@ static partial class Uia
         }
         if (B(e, P_HasSelItem)) { var sp = Pat<IUIAutomationSelectionItemPattern>(e, PT_SelItem); Fire(() => sp.Select()); return "SelectionItem.Select"; }
         if (B(e, P_HasToggle)) { var tp = Pat<IUIAutomationTogglePattern>(e, PT_Toggle); Fire(() => tp.Toggle()); return "Toggle"; }
-        if (B(e, P_HasExpand)) { var xp = Pat<IUIAutomationExpandCollapsePattern>(e, PT_Expand); Fire(() => xp.Expand()); return "ExpandCollapse.Expand"; }
+        if (B(e, P_HasExpand))
+        {
+            // switch like a click: Expand on an expanded element throws (web buttons with aria-expanded have no Invoke pattern)
+            var xp = Pat<IUIAutomationExpandCollapsePattern>(e, PT_Expand);
+            bool collapse = Decide.InvokeCollapses((int)xp.CurrentExpandCollapseState);
+            Fire(() => { if (collapse) xp.Collapse(); else xp.Expand(); });
+            return "ExpandCollapse." + (collapse ? "Collapse" : "Expand");
+        }
         var lp2 = Pat<IUIAutomationLegacyIAccessiblePattern>(e, PT_Legacy);
         if (lp2 != null) { Fire(() => lp2.DoDefaultAction()); return "Legacy.DoDefaultAction"; }
         throw new ToolError("no_pattern", Role(e) + " has no Invoke/SelectionItem/Toggle/Legacy pattern");

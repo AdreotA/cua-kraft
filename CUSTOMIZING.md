@@ -25,7 +25,7 @@ exit) after a change. Template: [`examples/config.json`](examples/config.json).
 |---|---|---|
 | `instance` | `cua-kraft` | Name of pipe (`\\.\pipe\<instance>`), scheduled task (`<instance>-agent`) and folder. Must match the folder name. |
 | `allow` | `[]` | Process names (e.g. `mmc.exe`) whose windows kraft tools may read and operate. |
-| `launch` | `{}` | Name → command line array for the `launch` tool. Nothing else can be started. |
+| `launch` | `{}` | Name → command line array for the `launch` tool (an entry without arguments can also be started by its full path). Nothing else can be started except by `allow_paths` rules with `launch`. |
 | `idle_minutes` | 15 | Agent exits after this idle time; the bridge restarts it on demand. |
 | `desktop_capture` | true | Allow `screenshot` with `desktop:true`. |
 | `recording` | true | Allow the action recorder (`record`). Recordings contain window images; they are kept in `<root>\recordings`. |
@@ -50,7 +50,8 @@ call and reads them again; no restart). A file that cannot be read keeps the pre
 
 Rules (enforced at start-up and on every reload; at start-up a violation stops the agent with a message in `logs\agent.log`):
 - `allow` entries are added to the allowlist.
-- `launch` entries are added; a name that is already taken is an error.
+- `launch` entries are added; if a name is already taken, the first definition stays and a different second one is reported
+  (`launch_ignored` in `windows`, also in the log).
 - `passthrough_deny` entries are **added** to the deny list. A profile can only tighten it, never loosen it.
 - Core switches (`instance`, `upstream_*`, `passthrough`, `desktop_capture`, `recording`, `idle_minutes`, `uia_*`) are only valid
   in `config.json`.

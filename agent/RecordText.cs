@@ -115,6 +115,7 @@ static class RecordText
                 switch (action)
                 {
                     case "invoke": return de ? "Klick auf " + el : "Invoke " + el;
+                    case "click": return de ? "Mausklick auf " + el : "Click " + el;
                     case "toggle": return de ? el + " umgeschaltet" : "Toggle " + el;
                     case "set_toggle":
                         var st = (string)args?["state"] == "on";

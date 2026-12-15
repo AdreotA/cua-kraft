@@ -9,6 +9,7 @@ static partial class Native
 {
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref POINT pt);
     [DllImport("user32.dll")] static extern IntPtr GetMenu(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr RealChildWindowFromPoint(IntPtr parent, POINT pt);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr hmenu, uint item, StringBuilder sb, int max, uint flags);
     [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr hmenu, uint item, uint flags);
     [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
@@ -206,6 +207,25 @@ static partial class Native
         PostMessage(hwnd, 0x0200 /* WM_MOUSEMOVE */, IntPtr.Zero, lp);
         PostMessage(hwnd, right ? 0x0204u : 0x0201u, (IntPtr)(right ? 0x2 : 0x1), lp);
         PostMessage(hwnd, right ? 0x0205u : 0x0202u, IntPtr.Zero, lp);
+    }
+
+    /// Left click as mouse messages (MOUSEMOVE, LBUTTONDOWN with MK_LBUTTON, LBUTTONUP) to the window that contains the
+    /// screen point (physical pixels): the given own window of the element if it has one, else the deepest child found from
+    /// the top-level window. No real mouse movement, no foreground change. Returns the window hit and the client point.
+    public static IntPtr ClickAtScreen(IntPtr top, IntPtr own, int x, int y, out POINT client)
+    {
+        var target = own != IntPtr.Zero && IsWindowVisible(own) ? own : top;
+        if (target == top)
+            for (int i = 0; i < 12; i++)
+            {
+                var pc = ClientPoint(target, x, y);
+                var child = RealChildWindowFromPoint(target, pc);
+                if (child == IntPtr.Zero || child == target) break;
+                target = child;
+            }
+        client = ClientPoint(target, x, y);
+        PostClick(target, client, false);
+        return target;
     }
 
     /// All descendant windows in Z order (EnumChildWindows walks the whole subtree).

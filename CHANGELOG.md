@@ -6,6 +6,14 @@
 - Long MMC lists (services, event log): selectors with role `DataItem` now use the native list view row lookup like `ListItem`
   (also without `within` and without a name); the row element is found via its AutomationId or, if the proxy has none, via
   `LVM_ENSUREVISIBLE` and the element at the row point. Before, `find`/`act` walked ~280 rows element by element and hit the 5 s limit.
+### Added
+- `act` action `click`: mouse messages (`WM_LBUTTONDOWN`/`UP`) to the window under the element's centre, without moving the real
+  mouse or changing the foreground, for buttons that ignore `invoke`. An `invoke` without effect on a Win32 button suggests it.
+
+### Fixed
+- `act` `select` with `value` on a Win32 combo box (no SelectionItem pattern) chooses the entry like `set_value`.
+- A name selector that also matches a title bar button (e.g. `Close`) takes the single match outside the title bar; remaining
+  ambiguity lists the candidates with `aid` and `in_title_bar`.
 
 ## 0.8.0 (2026-12-13)
 

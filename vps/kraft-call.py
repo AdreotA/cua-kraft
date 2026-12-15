@@ -107,6 +107,9 @@ _rt = "/run/user/%d" % os.getuid()
 RUNDIR = (os.environ.get("KRAFT_CALL_RUNDIR")
           or (os.path.join(_rt, "kraft-call") if os.path.isdir(_rt)
               else os.path.expanduser(SETTINGS.get("run_dir") or os.path.join(LOGDIR, "run"))))
+if os.environ.get("KRAFT_HOSTS") and not os.environ.get("KRAFT_CALL_RUNDIR"):
+    # another hosts file may mean another instance under the same host name: never share its session daemon
+    RUNDIR += "-" + hashlib.sha1(os.path.realpath(os.environ["KRAFT_HOSTS"]).encode()).hexdigest()[:8]
 LOST = -32099      # daemon: connection lost during the call, result unknown
 UNAVAIL = -32098   # daemon: connection cannot be restored, daemon exits
 RESET = -32097     # daemon: session was re-established, the client's IDs are invalid
@@ -377,7 +380,7 @@ def _try_connect(path):
 
 def _unit(host):
     u = "kraft-call-" + host
-    if os.environ.get("KRAFT_CALL_RUNDIR"):   # test: own unit name per socket folder
+    if os.environ.get("KRAFT_CALL_RUNDIR") or os.environ.get("KRAFT_HOSTS"):   # own unit name per socket folder
         u += "-" + hashlib.sha1(RUNDIR.encode()).hexdigest()[:8]
     return u
 

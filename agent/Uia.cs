@@ -91,7 +91,8 @@ static partial class Uia
     {
         lock (refGate)
         {
-            if (refs.Count > 20000) refs.Clear();
+            if (refs.Count > 20000)   // drop the older half, never the IDs of the running read
+                foreach (var k in refs.Keys.OrderBy(k => k.Length).ThenBy(k => k, StringComparer.Ordinal).Take(10000).ToList()) refs.Remove(k);
             var id = "e" + (++refCounter);
             refs[id] = (e, hwnd);
             return id;
@@ -103,14 +104,20 @@ static partial class Uia
     static string RefKey(IUIAutomationElement e) =>
         RidKey(e) is string rid ? rid + "|" + Role(e) + "|" + S(e, P_Name) + "|" + S(e, P_Aid) : null;
 
-    /// Removes all IDs of the window and returns the newest one per element, for reuse by the read that replaces them.
-    static Dictionary<string, string> TakeRefs(long hwnd)
+    /// Removes all IDs of the window and returns them per element (oldest first, at most 20: every find and act hands out
+    /// another ID for the same element), for reuse by the read that replaces them.
+    static Dictionary<string, List<string>> TakeRefs(long hwnd)
     {
-        var old = new Dictionary<string, string>();
+        var old = new Dictionary<string, List<string>>();
         lock (refGate)
             foreach (var k in refs.Where(kv => kv.Value.hwnd == hwnd).Select(kv => kv.Key).OrderBy(k => k.Length).ThenBy(k => k, StringComparer.Ordinal).ToList())
             {
-                if (RefKey(refs[k].e) is string rk) old[rk] = k;
+                if (RefKey(refs[k].e) is string rk)
+                {
+                    if (!old.TryGetValue(rk, out var l)) old[rk] = l = new();
+                    if (l.Count >= 20) l.RemoveAt(1);
+                    l.Add(k);
+                }
                 refs.Remove(k);
             }
         return old;
@@ -428,7 +435,7 @@ static partial class Uia
             var kept = whole ? TakeRefs(hw) : new();
             foreach (var n in nodes)
             {
-                if (RefKey(n.E) is string rk && kept.Remove(rk, out var oldId)) { n.Id = oldId; SetRef(oldId, n.E, hw); }
+                if (RefKey(n.E) is string rk && kept.Remove(rk, out var ids)) { n.Id = ids[0]; foreach (var id in ids) SetRef(id, n.E, hw); }
                 else n.Id = NewRef(n.E, hw);
             }
         }

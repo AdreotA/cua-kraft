@@ -39,7 +39,7 @@ static class Server
             if (!poisoned.TryGetValue((long)h, out p)) return 0;
             if (DateTime.UtcNow >= p.Until) { poisoned.Remove((long)h); return 0; }
         }
-        if (Decide.EndCooldown(p.Worker?.IsAlive == true, () => Uia.UiaAnswers(h, 1500)))
+        if (Decide.EndCooldown(p.Worker?.IsAlive == true, () => Uia.UiaReady(h, 1500)))
         {
             lock (poisoned) poisoned.Remove((long)h);
             Log.Write("cooldown of window " + (long)h + " ended early: UIA answers again");
@@ -397,7 +397,7 @@ static class Server
             }
             // the window exists before the program has built its UI: wait (at most 10 s) until UIA answers, so that the
             // first read does not run into the time limit
-            bool ready = Uia.UiaAnswers(w.H, (int)Math.Clamp(dl.Left, 500, 10000));
+            bool ready = Uia.UiaReady(w.H, (int)Math.Clamp(dl.Left, 500, 10000));
             var r = new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
             if (!ready) { r["uia_ready"] = false; r["hint"] = "the program does not answer UI Automation yet (still starting?): wait before read/act"; }
             // the window belongs to another process (the started one handed it over): kill only knows the started pid

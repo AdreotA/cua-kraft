@@ -494,7 +494,8 @@ static partial class Uia
         var texts = bar.Select(x => x.Text).ToList();
         int bi = Decide.BarMenuByName(texts, name);
         if (bi < 0 || !bar[bi].Popup || bar[bi].Disabled) return null;
-        if (Decide.BarMenuByMnemonic(texts, name) == bi)
+        bool byLetter = Decide.BarMenuByMnemonic(texts, name) == bi;
+        if (byLetter)
         {
             var m = Decide.Mnemonic(bar[bi].Text);
             Native.OpenBarMenu(w.H, m);
@@ -508,7 +509,8 @@ static partial class Uia
             steps.Add(name + ": SC_KEYMENU + arrow keys to entry " + bar[bi].Pos + (sent ? "" : " (no menu mode)"));
         }
         var p = WaitPopup(w.Pid, known, 1500);
-        if (p != null && Native.IsBarPopup(w.H, bar[bi].Pos, p.H)) return p;
+        // an unknown menu is only trusted after the letter, which Windows resolved itself
+        if (p != null && (Native.IsBarPopup(w.H, bar[bi].Pos, p.H) ?? byLetter)) return p;
         CloseMenus(w);
         steps.Add(name + (p == null ? ": no popup, UIA path" : ": another menu opened, closed, UIA path"));
         return null;

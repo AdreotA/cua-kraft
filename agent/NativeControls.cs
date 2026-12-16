@@ -291,10 +291,17 @@ static partial class Native
         return true;
     }
 
-    /// The popup shows the menu of the menu bar entry at pos (true as well if the popup does not tell its menu).
-    public static bool IsBarPopup(IntPtr hwnd, int pos, IntPtr popup)
+    /// Does the popup show the menu of the menu bar entry at pos? Null: the popup did not tell its menu within 1 s.
+    /// A new popup can answer 0 for a moment. Only the low 32 bits of a menu handle count (32-bit programs).
+    public static bool? IsBarPopup(IntPtr hwnd, int pos, IntPtr popup)
     {
-        var shown = Send(popup, MN_GETHMENU, 0, 0, 1000);
-        return shown == IntPtr.Zero || shown == GetSubMenu(GetMenu(hwnd), pos);
+        var end = Environment.TickCount64 + 1000;
+        IntPtr shown;
+        while ((shown = Send(popup, MN_GETHMENU, 0, 0, 1000)) == IntPtr.Zero)
+        {
+            if (Environment.TickCount64 > end) return null;
+            Thread.Sleep(50);
+        }
+        return unchecked((int)(long)shown) == unchecked((int)(long)GetSubMenu(GetMenu(hwnd), pos));
     }
 }

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.4 (2026-12-16)
 
 ### Fixed
 - `menu` opens Win32 menu bar entries without a unique mnemonic natively too (menu mode plus arrow keys). They went through UI

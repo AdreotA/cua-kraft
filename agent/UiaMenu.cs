@@ -177,7 +177,7 @@ static partial class Uia
         }
         else if (a.Str("method") != "uia" && NativeBarOpen(w, path[0], known, steps) is Win np)
         {
-            // Win32 menu bar with a unique mnemonic: opened natively like Alt+letter, no UIA call into the program
+            // Win32 menu bar: opened natively like Alt+letter or Alt+arrow keys, no UIA call into the program
             if (path.Count == 1) return PopupListing(w, np, steps, a, t0);
             popup = np;
             start = 1;
@@ -485,21 +485,32 @@ static partial class Uia
         return res;
     }
 
-    /// Open a menu of the Win32 menu bar natively (WM_SYSCOMMAND SC_KEYMENU with the mnemonic, like Alt+letter).
-    /// Null: no Win32 menu bar, no unique mnemonic, disabled, or no popup appeared (then the UIA path runs).
+    /// Open a menu of the Win32 menu bar natively (WM_SYSCOMMAND SC_KEYMENU): with the mnemonic like Alt+letter, without a
+    /// unique one like Alt, arrow keys. Null: no Win32 menu bar, name not unique, disabled, or not opened (then the UIA path runs).
     static Win NativeBarOpen(Win w, string name, HashSet<IntPtr> known, JsonArray steps)
     {
         var bar = Native.MenuBar(w.H);
         if (bar == null) return null;
-        int bi = Decide.BarMenuByMnemonic(bar.Select(x => x.Text).ToList(), name);
+        var texts = bar.Select(x => x.Text).ToList();
+        int bi = Decide.BarMenuByName(texts, name);
         if (bi < 0 || !bar[bi].Popup || bar[bi].Disabled) return null;
-        var m = Decide.Mnemonic(bar[bi].Text);
-        Native.OpenBarMenu(w.H, m);
-        steps.Add(name + ": SC_KEYMENU('" + m + "')");
+        if (Decide.BarMenuByMnemonic(texts, name) == bi)
+        {
+            var m = Decide.Mnemonic(bar[bi].Text);
+            Native.OpenBarMenu(w.H, m);
+            steps.Add(name + ": SC_KEYMENU('" + m + "')");
+        }
+        else
+        {
+            // A menu without its own letter went through UIA, which failed on 32-bit MFC programs (element_gone, or the
+            // menu did not open at all) while the menus with a letter opened every time.
+            bool sent = Native.OpenBarMenuAt(w.H, bar[bi].Pos, 1000);
+            steps.Add(name + ": SC_KEYMENU + arrow keys to entry " + bar[bi].Pos + (sent ? "" : " (no menu mode)"));
+        }
         var p = WaitPopup(w.Pid, known, 1500);
-        if (p != null) return p;
+        if (p != null && Native.IsBarPopup(w.H, bar[bi].Pos, p.H)) return p;
         CloseMenus(w);
-        steps.Add(name + ": no popup, UIA path");
+        steps.Add(name + (p == null ? ": no popup, UIA path" : ": another menu opened, closed, UIA path"));
         return null;
     }
 

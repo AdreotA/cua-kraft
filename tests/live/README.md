@@ -90,3 +90,4 @@ cancelled.
 `powershell.exe`, then run `tests/live/winforms_context_menu.py <kraft-host>`: entry on a text cell, on a wide row and in a submenu (each
 must reach the right row), one row out of two selected ones, entries of a submenu, a table row (the right one or nothing), the menu bar,
 `available` for a missing entry, no menu left open.
+Run it a second time with the window started with `-Modern` (accessibility of .NET Framework 4.8).

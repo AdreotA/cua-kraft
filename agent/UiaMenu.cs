@@ -44,14 +44,23 @@ static partial class Uia
 
     /// Menus of WinForms programs (ContextMenuStrip, MenuStrip drop-downs) are untitled top-level windows of a WinForms class, not
     /// #32768 (real case: the context menu of a list was open, kraft reported "menu_not_opened"). Only a window whose root
-    /// element is a Menu counts; a form without a title is a Window or Pane.
+    /// element is a Menu counts, or a ToolBar with menu entries (newer WinForms accessibility); a form without a title is a Window or Pane.
     static bool IsWinFormsMenu(Win x)
     {
         if (!winFormsMenus || !Decide.WinFormsMenuCandidate(x.Cls, x.Title)) return false;
         lock (xamlMenuCache)
             if (xamlMenuCache.TryGetValue(x.H, out var c) && (c.menu || Environment.TickCount64 - c.tick < 2000)) return c.menu;
         bool m;
-        try { m = Role(auto.ElementFromHandleBuildCache(x.H, cr)) == "Menu"; }
+        try
+        {
+            var root = auto.ElementFromHandleBuildCache(x.H, cr);
+            m = Role(root) == "Menu";
+            if (!m && Role(root) == "ToolBar")
+            {
+                m = Walk(root, 20, 1, 20, 0, new Deadline(400), out _).Any(n => Role(n.E) == "MenuItem");
+                if (!m) return false;   // entries may still be missing: ask again next time
+            }
+        }
         catch (COMException) { return false; }   // window going or program busy: ask again next time
         lock (xamlMenuCache)
         {
@@ -720,12 +729,25 @@ static partial class Uia
         {
             if (Pat<IUIAutomationSelectionItemPattern>(row, PT_SelItem) is not { } sp) return false;
             Fire(() => sp.Select());   // also when it is selected already: removes the others
-            for (var dl = new Deadline(1500); !dl.Over; Thread.Sleep(60))
+            for (var dl = new Deadline(3000); !dl.Over; Thread.Sleep(60))
             {
                 if (sp.CurrentIsSelected == 0) continue;
                 var box = sp.CurrentSelectionContainer;
                 if (box == null || box.GetCurrentPattern(10001 /* Selection */) is not IUIAutomationSelectionPattern all) return true;
-                if (all.GetCurrentSelection() is { Length: 1 }) return true;
+                if (all.GetCurrentSelection() is not { } rows) continue;
+                if (rows.Length == 1 && auto.CompareElements(rows.GetElement(0), row) != 0) return true;
+                // Newer WinForms accessibility: Select adds the row to the selection instead of replacing it. In a list
+                // RemoveFromSelection does nothing either: clear the selection of the list itself, then select the row again.
+                var lv = NativeAncestor(row);
+                if (Native.Class(lv).StartsWith("WindowsForms10.SysListView32.", StringComparison.Ordinal))
+                {
+                    if (!Native.ListViewSetState(lv, -1, 0, 0x2 /* LVIS_SELECTED */)) return false;
+                    Fire(() => sp.Select());
+                    continue;
+                }
+                for (int i = 0; i < rows.Length && !dl.Over; i++)
+                    if (rows.GetElement(i) is { } other && auto.CompareElements(other, row) == 0
+                        && Pat<IUIAutomationSelectionItemPattern>(other, PT_SelItem) is { } op) Fire(() => op.RemoveFromSelection());
             }
         }
         catch (Exception ex) when (ex is COMException or ToolError or InvalidOperationException or UnauthorizedAccessException or ArgumentException) { }

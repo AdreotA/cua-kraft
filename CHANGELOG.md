@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.6 (2026-12-16)
+
+### Fixed
+- `menu` with `context` in a WinForms list: programs with the newer WinForms accessibility add a row to the selection instead of replacing
+  it. The other rows are now deselected; before, 0.9.5 refused the menu after the second call (`menu_not_opened`, nothing executed).
+- The open context menu is also recognized when its root element is a ToolBar (seen with the same accessibility in PowerShell).
+
 ## 0.9.5 (2026-12-16)
 
 ### Fixed

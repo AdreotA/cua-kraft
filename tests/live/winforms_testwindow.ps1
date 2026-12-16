@@ -1,5 +1,8 @@
 # WinForms test window for tests/live/winforms_context_menu.py: a list whose rows are wider than the window, with a ContextMenuStrip
 # (no #32768 window), a table with its own context menu and a menu bar (MenuStrip). The label shows the chosen entry. Nothing is written to disk; closing the window ends the process.
+# -Modern: accessibility of programs built for .NET Framework 4.8 (there UI Automation adds a row to the selection instead of replacing it)
+param([switch]$Modern)
+if ($Modern) { foreach ($s in '', '.2', '.3', '.4') { [AppContext]::SetSwitch("Switch.UseLegacyAccessibilityFeatures$s", $false) } }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $f = New-Object Windows.Forms.Form -Property @{ Text = 'kraft WinForms test'; Width = 420; Height = 440; StartPosition = 'Manual'; Left = 60; Top = 60 }
 $lv = New-Object Windows.Forms.ListView -Property @{ Name = 'files'; View = 'Details'; FullRowSelect = $true; Width = 380; Height = 190; Left = 10; Top = 30 }

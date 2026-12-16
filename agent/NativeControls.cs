@@ -262,4 +262,39 @@ static partial class Native
     /// Open a menu of the menu bar like Alt+letter: WM_SYSCOMMAND SC_KEYMENU with the mnemonic. Opening executes nothing.
     public static void OpenBarMenu(IntPtr hwnd, char mnemonic) =>
         PostMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_KEYMENU, (IntPtr)char.ToLowerInvariant(mnemonic));
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiThreadInfo { public int cbSize, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT rcCaret; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr menu, int pos);
+
+    /// Open the menu bar entry at pos like Alt, Right arrow (pos times), Down arrow. The keys are only sent once the program
+    /// is in menu mode, otherwise they would move a selection in its window. False: no menu mode within ms, no key sent.
+    public static bool OpenBarMenuAt(IntPtr hwnd, int pos, int ms)
+    {
+        var thread = GetWindowThreadProcessId(hwnd, out _);
+        PostMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_KEYMENU, IntPtr.Zero);
+        var end = Environment.TickCount64 + ms;
+        while (true)
+        {
+            var g = new GuiThreadInfo { cbSize = Marshal.SizeOf<GuiThreadInfo>() };
+            if (GetGUIThreadInfo(thread, ref g) && (g.flags & 0x4 /* GUI_INMENUMODE */) != 0 && g.menuOwner == hwnd) break;
+            if (Environment.TickCount64 > end) return false;
+            Thread.Sleep(20);
+        }
+        for (int i = 0; i <= pos; i++)
+        {
+            var vk = (IntPtr)(i < pos ? 0x27 : 0x28);
+            PostMessage(hwnd, 0x0100, vk, IntPtr.Zero);
+            PostMessage(hwnd, 0x0101, vk, (IntPtr)unchecked((int)0xC0000001));
+        }
+        return true;
+    }
+
+    /// The popup shows the menu of the menu bar entry at pos (true as well if the popup does not tell its menu).
+    public static bool IsBarPopup(IntPtr hwnd, int pos, IntPtr popup)
+    {
+        var shown = Send(popup, MN_GETHMENU, 0, 0, 1000);
+        return shown == IntPtr.Zero || shown == GetSubMenu(GetMenu(hwnd), pos);
+    }
 }

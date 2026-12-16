@@ -219,12 +219,18 @@ static class Decide
     /// and whose mnemonic no other entry shares (Windows would open the first one with that letter). -1 = use UIA.
     public static int BarMenuByMnemonic(IReadOnlyList<string> items, string want)
     {
+        int hit = BarMenuByName(items, want);
+        if (hit < 0) return -1;
+        var m = Mnemonic(items[hit]);
+        return m == '\0' || items.Count(x => Mnemonic(x) == m) != 1 ? -1 : hit;
+    }
+
+    /// Index of the only menu bar entry whose normalized text is want, -1 = missing or ambiguous.
+    public static int BarMenuByName(IReadOnlyList<string> items, string want)
+    {
         var w = Norm(want);
         var hits = Enumerable.Range(0, items.Count).Where(i => Norm(items[i]) == w).ToList();
-        if (hits.Count != 1) return -1;
-        var m = Mnemonic(items[hits[0]]);
-        if (m == '\0' || items.Count(x => Mnemonic(x) == m) != 1) return -1;
-        return hits[0];
+        return hits.Count == 1 ? hits[0] : -1;
     }
 
     /// Effect of set_value/type after the value check:the value is in the field (changed) but nothing outside the

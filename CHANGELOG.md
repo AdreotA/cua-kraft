@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `menu` opens Win32 menu bar entries without a unique mnemonic natively too (menu mode plus arrow keys). They went through UI
+  Automation, which failed on 32-bit MFC programs with `element_gone` or `menu_not_opened` (measured: 0 of 12 before, 22 of 22
+  now, about 0.2 s each).
+
 ## 0.9.3 (2026-12-15)
 
 ### Added

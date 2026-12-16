@@ -200,6 +200,11 @@ public class DecideTests
         Assert.Equal(-1, Decide.BarMenuByMnemonic(bar, "View"));
         Assert.Equal(-1, Decide.BarMenuByMnemonic(new[] { "&Alarm", "&Archive" }, "Alarm"));   // same letter: UIA
         Assert.Equal(-1, Decide.BarMenuByMnemonic(new[] { "Alarm", "Archive" }, "Alarm"));     // no mnemonic
+        // no unique letter: still found by name, opened with the arrow keys
+        Assert.Equal(0, Decide.BarMenuByName(new[] { "Alarm", "Archive" }, "Alarm"));
+        Assert.Equal(1, Decide.BarMenuByName(new[] { "&Alarm", "&Archive" }, "Archive"));
+        Assert.Equal(-1, Decide.BarMenuByName(new[] { "Alarm", "&Alarm" }, "Alarm"));
+        Assert.Equal(-1, Decide.BarMenuByName(bar, "View"));
     }
 
     // Finding 30.11.2026 "black border in window screenshots": PrintWindow returns the DWM border of a classic window as

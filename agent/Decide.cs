@@ -141,6 +141,10 @@ static class Decide
         return false;
     }
 
+    /// Window that can be an open WinForms menu (ToolStripDropDown): WinForms class, no title. The caller confirms the role.
+    public static bool WinFormsMenuCandidate(string cls, string title) =>
+        (cls ?? "").StartsWith("WindowsForms10.Window.", StringComparison.Ordinal) && string.IsNullOrEmpty(title);
+
     /// Menu entry as the user reads it: without the "&" accelerator marker ("&&" is a literal "&").
     public static string MenuText(string s) => (s ?? "").Replace("&&", "\u0001").Replace("&", "").Replace("\u0001", "&");
 

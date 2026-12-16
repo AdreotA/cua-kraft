@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.5 (2026-12-16)
+
+### Fixed
+- `menu` with `context` recognizes the context menus of WinForms programs (ContextMenuStrip) and their submenus: they are untitled windows
+  of a WinForms class, so the open menu was reported as `menu_not_opened`. A path that ends at a submenu lists its entries.
+- `menu` with `context` in a WinForms list, table or tree selects the row first, as the only one, also when `context` is a text cell of it.
+  If that fails, no menu is opened, because the command could act on other rows.
+- The fallback right click on a row wider than its control hits the visible part of the row.
+
 ## 0.9.4 (2026-12-16)
 
 ### Fixed

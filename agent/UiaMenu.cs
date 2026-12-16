@@ -11,7 +11,11 @@ static partial class Uia
 {
     // ------------------------------------------------------------ Tool: menu (menu bar and context menu)
 
-    static List<Win> Popups(int pid) => Wins.All().Where(x => x.Pid == pid && (x.IsMenu || IsXamlMenu(x))).ToList();
+    static List<Win> Popups(int pid) => Wins.All().Where(x => x.Pid == pid && (x.IsMenu || IsXamlMenu(x) || IsWinFormsMenu(x))).ToList();
+
+    /// Set while a context menu is opened and used. Menu bars of WinForms programs keep the way through the UIA children of
+    /// the menu bar entry (UiaMenuPath).
+    [ThreadStatic] static bool winFormsMenus;
 
     /// XAML popup windows (WinUI 3, system XAML): menus of Notepad's menu bar and the Windows 11 context menu in File
     /// Explorer open in such a window instead of #32768. Tooltips use the same class, so only windows that hold a
@@ -36,6 +40,38 @@ static partial class Uia
             xamlMenuCache[x.H] = (m, Environment.TickCount64);
         }
         return m;
+    }
+
+    /// Menus of WinForms programs (ContextMenuStrip, MenuStrip drop-downs) are untitled top-level windows of a WinForms class, not
+    /// #32768 (real case: the context menu of a list was open, kraft reported "menu_not_opened"). Only a window whose root
+    /// element is a Menu counts; a form without a title is a Window or Pane.
+    static bool IsWinFormsMenu(Win x)
+    {
+        if (!winFormsMenus || !Decide.WinFormsMenuCandidate(x.Cls, x.Title)) return false;
+        lock (xamlMenuCache)
+            if (xamlMenuCache.TryGetValue(x.H, out var c) && (c.menu || Environment.TickCount64 - c.tick < 2000)) return c.menu;
+        bool m;
+        try { m = Role(auto.ElementFromHandleBuildCache(x.H, cr)) == "Menu"; }
+        catch (COMException) { return false; }   // window going or program busy: ask again next time
+        lock (xamlMenuCache)
+        {
+            if (xamlMenuCache.Count > 200) xamlMenuCache.Clear();
+            xamlMenuCache[x.H] = (m, Environment.TickCount64);
+        }
+        return m;
+    }
+
+    /// Entries of an open WinForms submenu, read below the entry that opened it.
+    static List<(IUIAutomationElement e, string name, bool enabled)> SubItems(IUIAutomationElement parent)
+    {
+        var dl = new Deadline(1000);
+        while (true)
+        {
+            var l = Walk(Cached(parent), 200, 4, 100, 0, new Deadline(800), out _).Skip(1).Where(n => Role(n.E) == "MenuItem")
+                .Select(n => (n.E, S(n.E, P_Name), !(Get(n.E, P_Enabled) is bool b) || b)).ToList();
+            if (l.Count > 0 || dl.Over) return l;
+            Thread.Sleep(80);
+        }
     }
 
     static Win WaitPopup(int pid, HashSet<IntPtr> known, int ms)
@@ -92,6 +128,13 @@ static partial class Uia
     public static JsonObject Menu(JsonObject a)
     {
         menuFired = false;
+        winFormsMenus = a["context"] != null;
+        try { return MenuRetry(a); }
+        finally { winFormsMenus = false; }
+    }
+
+    static JsonObject MenuRetry(JsonObject a)
+    {
         try { return MenuOnce(a); }
         catch (Exception ex) when (!menuFired && (ex is COMException || ex is ToolError { Code: "element_gone" or "uia_error" }))
         {
@@ -269,6 +312,7 @@ static partial class Uia
             }
         }
 
+        IUIAutomationElement parentItem = null;
         for (int i = start; i < path.Count; i++)
         {
             known.Add(popup.H);
@@ -334,6 +378,8 @@ static partial class Uia
             }
             // Path 2: UIA (e.g. menus without HMENU)
             var items = MenuItems(popup.H);
+            // WinForms: the window of a submenu shows no entries of its own, they are children of the entry that opened it
+            if (items.Count == 0 && parentItem != null && !popup.IsMenu) items = SubItems(parentItem);
             var pick = PickItem(items, path[i]);
             if (pick == null)
             {
@@ -360,6 +406,7 @@ static partial class Uia
                     throw new ToolError("bad_args", "Menu item \"" + it.name + "\" is a command, not a submenu, but the path continues after it; nothing was executed",
                         new JsonObject { ["steps"] = steps });
                 }
+                parentItem = it.e;
                 popup = OpenSub(it.e, w.Pid, known, steps, it.name, out bool invoked);
                 if (popup == null)
                 {
@@ -373,8 +420,17 @@ static partial class Uia
             else
             {
                 menuFired = true;
+                bool wf = IsWinFormsMenu(popup);
                 var m = DoInvoke(it.e, null);
                 steps.Add(it.name + ": " + m);
+                // The path ends at a submenu: WinForms entries do not show that beforehand (no ExpandCollapse). A command closes
+                // the menu, a submenu opens another one: list its entries like for #32768.
+                for (var sd = new Deadline(600); wf && !sd.Over; Thread.Sleep(50))
+                {
+                    var open = Popups(w.Pid);
+                    if (open.Count == 0) break;
+                    if (open.FirstOrDefault(x => !known.Contains(x.H)) is { } sub) return PopupListing(w, sub, steps, a, t0, it.e);
+                }
             }
         }
         var closedSince = new Stopwatch();
@@ -517,7 +573,7 @@ static partial class Uia
     }
 
     /// Entries of an open popup as the result of a menu call (path ends at a menu); closes it unless keep_open.
-    static JsonObject PopupListing(Win w, Win p1, JsonArray steps, JsonObject a, Stopwatch t0)
+    static JsonObject PopupListing(Win w, Win p1, JsonArray steps, JsonObject a, Stopwatch t0, IUIAutomationElement parent = null)
     {
         var items = new JsonArray();
         var ents = Native.MenuEntries(p1.H);
@@ -531,7 +587,11 @@ static partial class Uia
                     ["enabled"] = !en.Disabled, ["submenu"] = en.Sub ? true : null, ["id"] = en.Id });
             }
         else
-            foreach (var it in MenuItems(p1.H)) items.Add(new JsonObject { ["name"] = it.name, ["enabled"] = it.enabled });
+        {
+            var l = MenuItems(p1.H);
+            if (l.Count == 0 && parent != null) l = SubItems(parent);
+            foreach (var it in l) items.Add(new JsonObject { ["name"] = it.name, ["enabled"] = it.enabled });
+        }
         bool keep = a.Bool("keep_open", false);
         if (!keep) { CloseMenus(w); steps.Add("closed again (keep_open:false)"); }
         var path = (a["path"] as JsonArray)?.Select(x => "\"" + x.GetValue<string>() + "\"") ?? Enumerable.Empty<string>();
@@ -604,6 +664,15 @@ static partial class Uia
             if (p0 != null) return p0;
             if (RightClick(w, e, hc, known, steps) is Win rc) return rc;
         }
+        // WinForms: the menu opens without selecting the row, its command would then act on the row selected before (or none).
+        // A text cell is not selectable itself, its row is.
+        if (Native.Class(NativeAncestor(e)).StartsWith("WindowsForms10.", StringComparison.Ordinal) && RowOf(e) is { } row)
+        {
+            if (!SelectOnly(row))
+                throw new ToolError("menu_not_opened", "The row could not be selected as the only one; its menu could act on other rows. Nothing was opened or executed",
+                    new JsonObject { ["steps"] = steps });
+            steps.Add("Select row");
+        }
         try
         {
             var e3 = (IUIAutomationElement3)e;
@@ -625,6 +694,44 @@ static partial class Uia
         return RightClick(w, e, h, known, steps);
     }
 
+    /// The list, table or tree row an element is, or is a cell of (up to 3 levels up). Null: not part of a row.
+    static IUIAutomationElement RowOf(IUIAutomationElement e)
+    {
+        var x = e;
+        IUIAutomationElement row = null, below = null;
+        for (int i = 0; i < 5 && x != null; i++, x = walker.GetParentElement(x))
+        {
+            var c = Cached(x);
+            var r = Role(c);
+            if (r is "ListItem" or "TreeItem") return c;
+            if (r == "DataItem") row = c;   // a cell can be a DataItem as well: keep the outermost
+            // rows of some tables have another role (Custom): the child of the table is the row, except its header
+            else if (r is "List" or "Tree" or "Table" or "DataGrid") return row ?? (below != null && Role(below) != "Header" ? below : null);
+            else if (r == "Window") break;
+            below = c;
+        }
+        return row;
+    }
+
+    /// Select a row and confirm that it is the only selected one: with more rows selected the command would act on all of them.
+    static bool SelectOnly(IUIAutomationElement row)
+    {
+        try
+        {
+            if (Pat<IUIAutomationSelectionItemPattern>(row, PT_SelItem) is not { } sp) return false;
+            Fire(() => sp.Select());   // also when it is selected already: removes the others
+            for (var dl = new Deadline(1500); !dl.Over; Thread.Sleep(60))
+            {
+                if (sp.CurrentIsSelected == 0) continue;
+                var box = sp.CurrentSelectionContainer;
+                if (box == null || box.GetCurrentPattern(10001 /* Selection */) is not IUIAutomationSelectionPattern all) return true;
+                if (all.GetCurrentSelection() is { Length: 1 }) return true;
+            }
+        }
+        catch (Exception ex) when (ex is COMException or ToolError or InvalidOperationException or UnauthorizedAccessException or ArgumentException) { }
+        return false;
+    }
+
     /// Control and client point to click an element at: list view rows and tree items natively (exact item rectangle),
     /// otherwise the center of the UIA rectangle of a control with its own window. Null: no window or no rectangle.
     static (IntPtr ctl, Native.POINT pt)? RowPoint(IUIAutomationElement e)
@@ -635,7 +742,15 @@ static partial class Uia
         if (item != IntPtr.Zero) return Native.TreeItemClient(tree, item) is Native.POINT q ? (tree, q) : null;
         var ctl = NativeAncestor(e);
         if (ctl == IntPtr.Zero || Get(Cached(e), P_Rect) is not double[] r || r.Length != 4 || r[2] <= 0) return null;
-        return (ctl, Native.ClientPoint(ctl, (int)(r[0] + r[2] / 2), (int)(r[1] + r[3] / 2)));
+        // A row can be wider than its control (scrolled list): the point must lie in the visible part
+        double x1 = r[0], x2 = r[0] + r[2], y1 = r[1], y2 = r[1] + r[3];
+        if (Native.GetWindowRect(ctl, out var cw))
+        {
+            double a1 = Math.Max(x1, cw.Left), a2 = Math.Min(x2, cw.Right), b1 = Math.Max(y1, cw.Top), b2 = Math.Min(y2, cw.Bottom);
+            if (a2 <= a1 || b2 <= b1) return null;
+            (x1, x2, y1, y2) = (a1, a2, b1, b2);
+        }
+        return (ctl, Native.ClientPoint(ctl, (int)((x1 + x2) / 2), (int)((y1 + y2) / 2)));
     }
 
     /// Right click on the element in the background (button down/up posted to its control): programs that open the

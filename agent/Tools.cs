@@ -116,12 +116,12 @@ static partial class Tools
         Tool("menu", "Menu path in ONE call: menu bar (path[0] = menu) or context menu of an element (context). Example path [\"Action\",\"All Tasks\",\"Export...\"] (labels in the UI language). " +
             "Only a menu name: effect menu_opened with its items (closed again unless keep_open). A command that starts another program: " +
             "window_opened (its window) or process_started. Error blocked (with blocking_windows) if a message box or dialog of the program is open. " +
-            "A path ending at a submenu lists its items. Win32 menu bars open natively by their mnemonic (method:\"uia\" forces UIA); " +
+            "A path ending at a submenu lists its items. Win32 menu bars open natively with the keyboard (method:\"uia\" forces UIA); " +
             "context menus fall back to a right click on the element in the background.",
             Obj(("window", Any(WinDesc)), ("path", T("array", "menu items, '&' and '...' are ignored")),
                 ("context", Any("open the context menu of this element (" + SelDesc + ")")), ("verify_ms", T("integer", "default 2500")),
                 ("keep_open", T("boolean", "path ending at a menu: leave it open (default false)")),
-                ("method", T("string", "uia: open the menu bar via UIA instead of the mnemonic"))), "window", "path"),
+                ("method", T("string", "uia: open the menu bar via UIA instead of the keyboard"))), "window", "path"),
         Tool("wait", "Wait on the machine (polling every 250 ms) until a window or element appears or disappears.",
             Obj(("window", Any(WinDesc)), ("element", Any(SelDesc)), ("gone", T("boolean", "wait for disappearance")),
                 ("timeout_ms", T("integer", "default 10000, max 60000"))), "window"),

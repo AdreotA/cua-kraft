@@ -1147,6 +1147,7 @@ static partial class Uia
             Thread.Sleep(80);
             var now = Wins.All();
             WinDiff(before, now, out var opened, out var closed);
+            opened.RemoveAll(IsWinFormsMenu);   // an open context menu is no effect (like #32768 below)
             if (opened.Count > 0)
             {
                 // also windows of a program that w's process started (menu "Configure ..." runs a separate EXE)
@@ -1171,6 +1172,7 @@ static partial class Uia
                     {
                         Thread.Sleep(100);
                         WinDiff(before, Wins.All(), out var op2, out var cl2);
+                        op2.RemoveAll(IsWinFormsMenu);
                         if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
                         var pp2 = Native.ParentPids(op2.Where(x => x.Pid != w.Pid).Select(x => x.Pid));
                         var o2 = op2.Where(x => (x.Pid == w.Pid || x.Owner == w.H || (pp2.TryGetValue(x.Pid, out var q2) && q2 == w.Pid)) && (expectMenu || !x.IsMenu)).ToList();

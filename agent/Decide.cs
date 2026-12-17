@@ -744,6 +744,45 @@ static class Decide
     public static bool SkipPostTargetRefresh(string verifyMode, string effect, bool pendingCall) =>
         pendingCall || verifyMode == "none" || effect == "window_closed";
 
+    /// Container roles whose direct children can safely be fetched in one FindAllBuildCache(TreeScope_Children) COM call
+    /// instead of N+1 GetFirstChild/GetNextSibling calls. Excludes potentially large containers (List, DataGrid, Table,
+    /// Tree, TreeItem, Document, Custom) so bounded traversal caps are always respected.
+    public static bool BatchChildrenRole(string role) => role is
+        "Window" or "Pane" or "Group" or "Tab" or "MenuBar" or "TitleBar" or "ToolBar"
+        or "ComboBox" or "StatusBar" or "Header" or "ScrollBar" or "Menu";
+
+    /// Elements guaranteed to have no meaningful child controls in UIA (avoids wasted GetFirstChild COM calls).
+    /// Covers universal UIA leaf roles and classic Win32/WinForms leaf classes (never WPF/Web buttons or TabItems).
+    public static bool IsLeafElement(string role, string cls)
+    {
+        if (role is "Text" or "Image" or "Thumb" or "Separator" or "ProgressBar") return true;
+        if (string.IsNullOrEmpty(cls)) return false;
+        if (cls.Equals("Static", StringComparison.OrdinalIgnoreCase)
+            || cls.Equals("Edit", StringComparison.OrdinalIgnoreCase)
+            || cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (role is "Button" or "CheckBox" or "RadioButton" && IsButtonClass(cls))
+            return true;
+        return false;
+    }
+
+    /// Whether a top-level window class uses Win32 dialog control IDs as UIA AutomationIds.
+    /// Excludes Chromium, WinForms, WPF and UWP frames where numeric AutomationIds are not Win32 control IDs.
+    public static bool AllowsWin32AidFastPath(string winClass) =>
+        !string.IsNullOrEmpty(winClass)
+        && winClass != "Chrome_WidgetWin_1"
+        && !winClass.StartsWith("WindowsForms10.", StringComparison.OrdinalIgnoreCase)
+        && !winClass.StartsWith("HwndWrapper[", StringComparison.OrdinalIgnoreCase)
+        && !winClass.StartsWith("ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase);
+
+    /// Parses a positive canonical Win32 dialog control ID (1..65535) from a selector's aid string.
+    public static bool TryParseWin32ControlId(string aid, out int id)
+    {
+        id = 0;
+        return !string.IsNullOrEmpty(aid) && aid.Length <= 5 && int.TryParse(aid, out id)
+            && id > 0 && id <= 65535 && id.ToString() == aid;
+    }
+
     /// Minimum gap (ms) between full window signature walks inside WaitEffect.
     public static int SigIntervalMs(long elapsedMs, string verifyMode) =>
         verifyMode == "fast" ? (elapsedMs < 600 ? 120 : 200) : (elapsedMs < 600 ? 180 : 320);

@@ -171,4 +171,54 @@ public class FastGuiTests
         Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false, action: "invoke"));
         Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false, nextUsesOpened: true, action: "set_value"));
     }
+
+    [Fact]
+    public void Walk_batching_leaf_skip_and_win32_aid_fastpath_rules_stay_safe()
+    {
+        // BatchChildrenRole: safe small containers only; never large/virtualized lists, grids, trees, documents or custom controls.
+        Assert.True(Decide.BatchChildrenRole("Window"));
+        Assert.True(Decide.BatchChildrenRole("Pane"));
+        Assert.True(Decide.BatchChildrenRole("Tab"));
+        Assert.True(Decide.BatchChildrenRole("ComboBox"));
+        Assert.True(Decide.BatchChildrenRole("MenuBar"));
+        Assert.False(Decide.BatchChildrenRole("List"));
+        Assert.False(Decide.BatchChildrenRole("DataGrid"));
+        Assert.False(Decide.BatchChildrenRole("Table"));
+        Assert.False(Decide.BatchChildrenRole("Tree"));
+        Assert.False(Decide.BatchChildrenRole("TreeItem"));
+        Assert.False(Decide.BatchChildrenRole("Document"));
+        Assert.False(Decide.BatchChildrenRole("Custom"));
+
+        // IsLeafElement: universal leaves and Win32/WinForms leaf classes; never GroupBox (role Group, class Button) or WPF/Web Button (empty class).
+        Assert.True(Decide.IsLeafElement("Text", ""));
+        Assert.True(Decide.IsLeafElement("Image", ""));
+        Assert.True(Decide.IsLeafElement("Thumb", ""));
+        Assert.True(Decide.IsLeafElement("Button", "Button"));
+        Assert.True(Decide.IsLeafElement("CheckBox", "WindowsForms10.BUTTON.app.0.141b42a_r6_ad1"));
+        Assert.True(Decide.IsLeafElement("Edit", "Edit"));
+        Assert.True(Decide.IsLeafElement("Document", "RICHEDIT50W"));
+        Assert.False(Decide.IsLeafElement("Group", "Button"));
+        Assert.False(Decide.IsLeafElement("Button", ""));
+        Assert.False(Decide.IsLeafElement("TabItem", ""));
+        Assert.False(Decide.IsLeafElement("Document", ""));
+        Assert.False(Decide.IsLeafElement("ComboBox", "ComboBox"));
+
+        // Win32 numeric aid fast-path excludes Chromium, WinForms, WPF and UWP frames.
+        Assert.True(Decide.AllowsWin32AidFastPath("#32770"));
+        Assert.True(Decide.AllowsWin32AidFastPath("MMCMainFrame"));
+        Assert.False(Decide.AllowsWin32AidFastPath("Chrome_WidgetWin_1"));
+        Assert.False(Decide.AllowsWin32AidFastPath("WindowsForms10.Window.8.app.0.141b42a_r6_ad1"));
+        Assert.False(Decide.AllowsWin32AidFastPath("HwndWrapper[App;;1234]"));
+        Assert.False(Decide.AllowsWin32AidFastPath("ApplicationFrameWindow"));
+        Assert.False(Decide.AllowsWin32AidFastPath(""));
+
+        Assert.True(Decide.TryParseWin32ControlId("1152", out int id1) && id1 == 1152);
+        Assert.True(Decide.TryParseWin32ControlId("65535", out int id2) && id2 == 65535);
+        Assert.False(Decide.TryParseWin32ControlId("0", out _));
+        Assert.False(Decide.TryParseWin32ControlId("-1", out _));
+        Assert.False(Decide.TryParseWin32ControlId("01152", out _));
+        Assert.False(Decide.TryParseWin32ControlId("65536", out _));
+        Assert.False(Decide.TryParseWin32ControlId("ListViewItem-0", out _));
+        Assert.False(Decide.TryParseWin32ControlId(null, out _));
+    }
 }

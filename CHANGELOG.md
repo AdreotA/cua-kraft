@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.2 (2026-12-17)
+
+Dialog notification, read-only field, blank capture and menu wait fixes.
+
+### Fixed
+- Win32 and WinForms combo box selection (`select`/`set_value`) now posts `CBN_SELENDOK` and `CBN_CLOSEUP` after `CBN_SELCHANGE` so dialogs relying on `ON_CBN_SELENDOK` or WinForms `SelectionChangeCommitted` enable dependent fields and update their state.
+- `set_value` and `type` now reject read-only Win32/WinForms edit and rich-edit controls (`ES_READONLY`) and read-only `ValuePattern` controls with `read_only` instead of overwriting them via `WM_SETTEXT` or reporting `no_pattern`.
+- Full-window `printwindow` captures now detect white (e.g. WPF in a disconnected session) and arbitrary solid-color client areas in addition to black ones (`complete: false`), fixing BGR channel ordering when reporting uniform colors.
+- Menu verification now checks menu-owner responsiveness even when popup dismissal consumes most of the initial verification window, and extends busy-owner waiting and child-process tracking to UIA menu bar commands (`UiaMenuPath`).
+- `install/deploy.sh` now fails early with a clear message when `dist/cua-kraft-<version>.zip` or its `.sha256` file has not been built yet.
+
 ## 0.10.1 (2026-12-17)
 
 Hot-path UI Automation, window-polling, menu, multi-selector and capture performance improvements.

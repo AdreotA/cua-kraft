@@ -133,6 +133,11 @@ public class FastGuiTests
         Assert.False(Decide.IsButtonClass("Edit"));
         Assert.True(Decide.IsComboBoxClass("ComboBox"));
         Assert.True(Decide.IsComboBoxClass("WindowsForms10.COMBOBOX.app.0.141b42a_r6_ad1"));
+        Assert.True(Decide.IsReadOnlyEdit("Edit", 0x50010800));
+        Assert.True(Decide.IsReadOnlyEdit("WindowsForms10.EDIT.app.0.141b42a_r6_ad1", 0x800));
+        Assert.True(Decide.IsReadOnlyEdit("RICHEDIT50W", 0x804));
+        Assert.False(Decide.IsReadOnlyEdit("Edit", 0x50010080));
+        Assert.False(Decide.IsReadOnlyEdit("Static", 0x800));
     }
 
     [Fact]

@@ -447,7 +447,7 @@ static partial class Native
 
     public const uint CB_GETCOUNT = 0x0146, CB_GETCURSEL = 0x0147, CB_GETLBTEXT = 0x0148, CB_GETLBTEXTLEN = 0x0149,
         CB_SETCURSEL = 0x014E, CB_SHOWDROPDOWN = 0x014F, CB_FINDSTRINGEXACT = 0x0158, CB_GETDROPPEDSTATE = 0x0157;
-    public const int CBN_SELCHANGE = 1, CBS_DROPDOWNLIST = 3;
+    public const int CBN_SELCHANGE = 1, CBN_CLOSEUP = 8, CBN_SELENDOK = 9, CBS_DROPDOWNLIST = 3;
 
     public static int ComboCount(IntPtr cb) => (int)(long)Send(cb, CB_GETCOUNT, 0, 0, 2000);
     public static int ComboCurSel(IntPtr cb) => (int)(long)Send(cb, CB_GETCURSEL, 0, 0, 2000);

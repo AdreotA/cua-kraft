@@ -338,6 +338,8 @@ static partial class Uia
                     method = a.Bool("notify", true) ? SetTextNotify(cbh, text) : SetText(cbh, text);
                     if (!secret) want = () => Decide.SameText(Native.GetText(cbh), text);
                 }
+                else if (cbh != IntPtr.Zero && Decide.IsReadOnlyEdit(cbc, (long)Native.GetWindowLongPtr(cbh, -16)))
+                    throw new ToolError("read_only", role + " is read-only");
                 else if (B(e, P_HasValue) && Pat<IUIAutomationValuePattern>(e, PT_Value) is { } vp && vp.CurrentIsReadOnly == 0)
                 {
                     if (!secret) value0 = vp.CurrentValue;
@@ -347,7 +349,9 @@ static partial class Uia
                 }
                 else
                 {
-                    if (cbh == IntPtr.Zero || !(cbc == "Edit" || cbc.StartsWith("RichEdit") || cbc.StartsWith("RICHEDIT")))
+                    if (B(e, P_HasValue) && Pat<IUIAutomationValuePattern>(e, PT_Value) is { } vpr && vpr.CurrentIsReadOnly != 0)
+                        throw new ToolError("read_only", role + " is read-only");
+                    if (cbh == IntPtr.Zero || !(Decide.IsEditClass(cbc) || IsRichEdit(cbc)))
                         throw new ToolError("no_pattern", role + " has no writable Value pattern and is not a Win32 edit field");
                     if (!secret) value0 = Native.GetText(cbh);
                     wantImmediate = true;
@@ -365,13 +369,19 @@ static partial class Uia
                 if (secret && RidKey(e) is string sk) lock (secretFields) secretFields.Add(sk);
                 var chars = TextInput.Chars(text);
                 var eh = Win32Edit(e, singleLineOnly: false);
-                if (eh == IntPtr.Zero && NativeHwnd(e) is var rh && rh != IntPtr.Zero && Native.Class(rh).StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) eh = rh;
+                var th = NativeHwnd(e);
+                string tc = th != IntPtr.Zero ? Native.Class(th) : "";
+                if (eh == IntPtr.Zero && th != IntPtr.Zero && IsRichEdit(tc) && !Decide.IsReadOnlyEdit(tc, (long)Native.GetWindowLongPtr(th, -16))) eh = th;
                 if (eh == IntPtr.Zero)
+                {
+                    if (th != IntPtr.Zero && Decide.IsReadOnlyEdit(tc, (long)Native.GetWindowLongPtr(th, -16)))
+                        throw new ToolError("read_only", role + " is read-only");
                     // Web content (Chromium) is not possible in the background: any focus change (UIA SetFocus, LegacyIAccessible)
                     // activates the browser window, and WM_CHAR without it is lost while the window is inactive
                     // (measured with Edge on Windows 11). Value.SetValue works in the background.
                     throw new ToolError("no_pattern", "type works only for Win32 edit fields; for web content and other fields use set_value " +
                         "(background, Value pattern)");
+                }
                 excl = RidKey(e);
                 if (verifyMode == "full") sigNV0 = Signature(w.H, values: false, excludeRid: excl);
                 win32Input = true;
@@ -508,7 +518,7 @@ static partial class Uia
                 // disabled): effect value_set.
                 if (v.Effect == "value_set") res["value_set"] = true;
                 res["hint"] = method != null && method.StartsWith("CB_SETCURSEL")
-                    ? "Entry chosen and the program notified (CBN_SELCHANGE), but nothing else in the window changed. Fine if nothing depends on it; otherwise check with read"
+                    ? "Entry chosen and the program notified (CBN_SELCHANGE/CBN_SELENDOK), but nothing else in the window changed. Fine if nothing depends on it; otherwise check with read"
                     : "Text is in the field, but the dialog did not react (no button enabled, no text changed). " +
                       "Fine if nothing depends on it; otherwise check with read" + (action == "set_value" ? ", try action type" : "");
             }
@@ -1115,10 +1125,10 @@ static partial class Uia
         return IntPtr.Zero;
     }
 
-    /// Choose an entry of a Win32 combo box like the keyboard does: CB_SETCURSEL, then CBN_SELCHANGE to the parent
-    /// (WM_COMMAND). CB_SETCURSEL alone changes only the display; the program keeps the old entry (real case 25.11.2026:
-    /// group 11 shown, program still on group 10). Exact match first (case-insensitive), then exact after normalizing
-    /// whitespace; no prefix match, a wrong entry is worse than an error.
+    /// Choose an entry of a Win32 combo box like a user selection does: CB_SETCURSEL, then CBN_SELCHANGE, CBN_SELENDOK,
+    /// and CBN_CLOSEUP to the parent (WM_COMMAND). CB_SETCURSEL alone changes only the display; CBN_SELCHANGE alone misses
+    /// MFC ON_CBN_SELENDOK and WinForms SelectionChangeCommitted handlers. Exact match first (case-insensitive), then exact
+    /// after normalizing whitespace; no prefix match, a wrong entry is worse than an error.
     static string ComboChoose(IntPtr cb, string text, out int idx, List<string> preloadedItems = null, int preloadedCount = -1)
     {
         int n = preloadedCount >= 0 ? preloadedCount : Native.ComboCount(cb);
@@ -1139,9 +1149,11 @@ static partial class Uia
         }
         Native.Send(cb, Native.CB_SETCURSEL, idx, 0, 2000);
         var parent = Native.GetParent(cb);
-        int ctl = Native.GetDlgCtrlID(cb);
-        Native.PostMessage(parent, Native.WM_COMMAND, (IntPtr)((Native.CBN_SELCHANGE << 16) | (ctl & 0xFFFF)), cb);
-        return "CB_SETCURSEL(" + idx + ") + CBN_SELCHANGE";
+        int id = Native.GetDlgCtrlID(cb) & 0xFFFF;
+        Native.PostMessage(parent, Native.WM_COMMAND, (IntPtr)((Native.CBN_SELCHANGE << 16) | id), cb);
+        Native.PostMessage(parent, Native.WM_COMMAND, (IntPtr)((Native.CBN_SELENDOK << 16) | id), cb);
+        Native.PostMessage(parent, Native.WM_COMMAND, (IntPtr)((Native.CBN_CLOSEUP << 16) | id), cb);
+        return "CB_SETCURSEL(" + idx + ") + CBN_SELCHANGE + CBN_SELENDOK";
     }
 
     static int TabIndex(IUIAutomationElement e)

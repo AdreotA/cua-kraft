@@ -282,10 +282,10 @@ static partial class Capture
         }
         var finalBuf = Bytes(bmp);
         if (Uniform(finalBuf, bmp.Width, bmp.Height)) { complete = false; check = "image is uniform" + (used == "screen" ? " (display off or locked?)" : ""); }
-        else if (complete && used == "printwindow" && region == null && ClientIsBlack(win.H, rc, finalBuf, bmp.Width, bmp.Height))
+        else if (complete && used == "printwindow" && region == null && ClientIsUniform(win.H, rc, finalBuf, bmp.Width, bmp.Height, out int clientRgb))
         {
             complete = false;
-            check = "Sampled client area is black; window content may be missing";
+            check = Decide.UniformClientCheck(clientRgb);
         }
         // Extension point: capture filters (e.g. redaction) at full resolution, before downscaling and encoding.
         // An error in a filter discards the image (no unfiltered image leaves the machine).
@@ -310,18 +310,20 @@ static partial class Capture
         return r;
     }
 
-    static bool ClientIsBlack(IntPtr hwnd, Native.RECT frame, byte[] buf, int width, int height)
+    static bool ClientIsUniform(IntPtr hwnd, Native.RECT frame, byte[] buf, int width, int height, out int color)
     {
+        color = 0;
         var origin = new Native.POINT();
         if (!GetClientRect(hwnd, out var client) || !Native.ClientToScreen(hwnd, ref origin)) return false;
         int x = origin.X - frame.Left, y = origin.Y - frame.Top;
         if (x < 0 || y < 0 || x + client.Right > width || y + client.Bottom > height) return false;
         int stride = buf.Length / height;
-        return Decide.BlackClient(client.Right, client.Bottom, (i, j) =>
+        return Decide.UniformClient(client.Right, client.Bottom, (i, j) =>
         {
             int o = (y + j) * stride + (x + i) * 3;
-            return buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
-        });
+            // Format24bppRgb stores channels in B, G, R byte order.
+            return (buf[o + 2] << 16) | (buf[o + 1] << 8) | buf[o];
+        }, out color);
     }
 
     static bool Empty(Native.RECT r) => r.Right <= r.Left || r.Bottom <= r.Top;

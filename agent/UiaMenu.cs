@@ -486,6 +486,12 @@ static partial class Uia
         }
         var watch = Stopwatch.StartNew();
         var v = WaitEffect(w, before, Math.Max(verifyMs, quietMs + 300), MenuSettled, null);
+        // If popup dismissal consumed most of the initial window, MenuSettled may not have reached its responsiveness probe yet.
+        if (autoWait && !busy && v.Effect == "unchanged" && Popups(w.Pid).Count == 0 && !Native.Responsive(w.H, 100))
+        {
+            steps.Add("waiting for busy menu owner");
+            busy = true;
+        }
         int remaining = 12000 - (int)watch.ElapsedMilliseconds;
         if (busy && v.Effect == "unchanged" && remaining > 0)
             v = WaitEffect(w, before, remaining, MenuSettled, null);
@@ -535,6 +541,7 @@ static partial class Uia
     {
         var cur = top;
         var bh = before.Select(x => x.H).ToHashSet();
+        var kids0 = Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet();
         string sig0 = null;
         for (int i = 1; i < path.Count; i++)
         {
@@ -600,11 +607,50 @@ static partial class Uia
         // Enable the same role check as for context menus only during verification.
         bool previous = winFormsMenus;
         winFormsMenus = true;
+        bool autoWait = a["verify_ms"] == null, busy = false;
+        var watch = Stopwatch.StartNew();
         Verify v;
-        try { v = WaitEffect(w, before, verifyMs, null, sig0); }
+        try
+        {
+            v = WaitEffect(w, before, verifyMs, null, sig0);
+            if (autoWait && v.Effect == "unchanged" && !Native.Responsive(w.H, 100))
+            {
+                steps.Add("waiting for busy menu owner");
+                busy = true;
+                var settledSince = new Stopwatch();
+                bool? UiaSettled()
+                {
+                    if (!Native.Responsive(w.H, 100)) { settledSince.Reset(); return false; }
+                    if (!settledSince.IsRunning) settledSince.Start();
+                    return settledSince.ElapsedMilliseconds > 250;
+                }
+                int remaining = 12000 - (int)watch.ElapsedMilliseconds;
+                if (remaining > 0)
+                {
+                    v = WaitEffect(w, before, remaining, UiaSettled, sig0);
+                    if (Native.Responsive(w.H, 100)) busy = false;
+                }
+            }
+            if (v.Effect != "window_opened" && v.Effect != "window_closed")
+            {
+                var kids = Native.ChildProcesses(w.Pid).Where(x => !kids0.Contains(x.pid)).ToList();
+                if (kids.Count > 0)
+                {
+                    var kp = kids.Select(x => x.pid).ToHashSet();
+                    var kdl = new Deadline(Math.Max(verifyMs, 12000));
+                    List<Win> kw = new();
+                    while (!kdl.Over && (kw = Wins.All().Where(x => kp.Contains(x.Pid)).ToList()).Count == 0) Thread.Sleep(200);
+                    if (kw.Count > 0) { v.Effect = "window_opened"; v.Opened = kw; }
+                    else v.Effect = "process_started";
+                    steps.Add("started " + string.Join(", ", kids.Select(x => x.exe)));
+                }
+            }
+        }
         finally { winFormsMenus = previous; }
         var res = new JsonObject { ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = v.Effect, ["ms"] = t0.ElapsedMilliseconds };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
+        if (busy && v.Effect == "unchanged")
+            res["hint"] = "The menu owner is still busy. Check for a delayed window before repeating the command.";
         HiddenOpened(before, res, v.AllOpened);
         return res;
     }

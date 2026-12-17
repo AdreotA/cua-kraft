@@ -20,7 +20,9 @@ W="$BD\\$I"; F="${W//\\//}"
 K=(-o BatchMode=yes -o ConnectTimeout=20 -o LogLevel=ERROR "$@")
 [ -n "${KRAFT_SSH_KEY:-}" ] && K=(-i "$KRAFT_SSH_KEY" -o IdentitiesOnly=yes "${K[@]}")
 V=$(grep -o '<Version>[^<]*' agent/Kraft.csproj | cut -d'>' -f2)
-Z=dist/cua-kraft-$V.zip; S=$(cat dist/cua-kraft-$V.sha256)
+Z=dist/cua-kraft-$V.zip
+[ -f "$Z" ] && [ -f "dist/cua-kraft-$V.sha256" ] || { echo "deploy: missing package $Z or dist/cua-kraft-$V.sha256 (build first with install/build-remote.sh)" >&2; exit 2; }
+S=$(cat dist/cua-kraft-$V.sha256)
 enc() { python3 -c 'import base64,sys; print(base64.b64encode(sys.stdin.read().encode("utf-16-le")).decode())'; }
 # Next steps for "Base folder unsafe: <path>: <account> <rights>; ...": nothing is changed automatically.
 # Same ACL as install/safe-base.ps1 and CUSTOMIZING.md: owner Administrators, Administrators + SYSTEM full control,

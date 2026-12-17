@@ -18,7 +18,7 @@
 #   ListBox #1700 with 2000 entries "0001".."2000": LBN_SELCHANGE -> "lb = <text>"
 #   Buttons "Start" #1800 (timer 2.5 s, then enables) and "Delayed OK" #1801 (disabled at start; click -> "delayed ok", disables again)
 #   Button "Late window" #1802: second process with -Late, shows "Late child window" after 4 s
-#   Menu "Extras": "Slow dialog..." (modal box "Slow dialog" after 1.5 s)
+#   Menu "Extras": "Slow dialog..." (modal box "Slow dialog" after 4.3 s)
 # Added for the findings of 30.11. to 04.12.2026:
 #   Button "Copy" #1803: writes "kraft clipboard test" to the clipboard, nothing else changes in the window
 #   Button "Busy" #1804: 3 s after the click the window does not answer for 6 s (Sleep on the UI thread), then "busy done"
@@ -230,7 +230,7 @@ public static class KraftTestWindow
             else if (id == 2002)
                 Process.Start(Process.GetCurrentProcess().MainModule.FileName, "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + "\" -Child");
             else if (id == 2003) MessageBoxW(h, "Info box of the test window", "Information", 0x40);
-            else if (id == 2010) { System.Threading.Thread.Sleep(1500); MessageBoxW(h, "Slow dialog box of the test window", "Slow dialog", 0x40); }
+            else if (id == 2010) { System.Threading.Thread.Sleep(4300); MessageBoxW(h, "Slow dialog box of the test window", "Slow dialog", 0x40); }
             else if (id == 1500 && code == 1 /* CBN_SELCHANGE */) { lastSel1500 = ComboSel(l); React("combo1500 sel = " + lastSel1500); }
             else if (id == 1500 && code == 5 /* CBN_EDITCHANGE */)
             {

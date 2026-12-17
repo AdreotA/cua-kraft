@@ -191,9 +191,9 @@ for _ in range(10):   # fallback for the cleanup if the window opened later than
 close_titled("Late child window")
 
 # ---- menu right after a closed dialog
-r = call("menu", {"window": main, "path": ["Extras", "Slow dialog..."], "verify_ms": 6000})
+r = call("menu", {"window": main, "path": ["Extras", "Slow dialog..."]})
 box = next((o for o in r.get("opened", []) if o.get("title") == "Slow dialog"), None)
-check("menu after dialog: Extras > Slow dialog... opens the box", r.get("effect") == "window_opened" and box is not None, short(r, "effect", "code", "error", "opened"))
+check("busy menu owner: default verification detects the delayed dialog", r.get("effect") == "window_opened" and box is not None, short(r, "effect", "code", "error", "opened"))
 if box:
     c = call("close", {"window": box["hwnd"]})
     if c.get("_isError"):

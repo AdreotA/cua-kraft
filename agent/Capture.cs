@@ -35,6 +35,7 @@ static partial class Capture
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Native.RECT rect);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
@@ -181,7 +182,12 @@ static partial class Capture
             if (w.Min) throw new ToolError("minimized", "Window is minimized; minimized windows do not paint (PrintWindow then returns only the title bar). " +
                 "screenshot with restore:true restores it without activating, takes the image and minimizes it again");
             bmp = null; rc = frame; used = null; check = null;
-            if (method == "screen" || (method == "auto" && canScreen))
+            if (canScreen && Decide.PreferWindowCapture(method, Native.SessionConnectState()))
+            {
+                res["method_fallback"] = "printwindow";
+                res["method_fallback_reason"] = "Session disconnected";
+            }
+            else if (method == "screen" || (method == "auto" && canScreen))
             {
                 ScreenAvailable();
                 try { bmp = Screen(frame); }
@@ -231,6 +237,11 @@ static partial class Capture
             }
         }
         if (Uniform(bmp)) { complete = false; check = "image is uniform" + (used == "screen" ? " (display off or locked?)" : ""); }
+        else if (complete && used == "printwindow" && region == null && ClientIsBlack(win.H, rc, bmp))
+        {
+            complete = false;
+            check = "Sampled client area is black; window content may be missing";
+        }
         // Extension point: capture filters (e.g. redaction) at full resolution, before downscaling and encoding.
         // An error in a filter discards the image (no unfiltered image leaves the machine).
         if (Extensions.CaptureFilters.Count > 0)
@@ -281,6 +292,15 @@ static partial class Capture
         if (Native.DwmGetWindowRect(h, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out Native.RECT r, Marshal.SizeOf<Native.RECT>()) == 0 && !Empty(r)) return r;
         Native.GetWindowRect(h, out r);
         return r;
+    }
+
+    static bool ClientIsBlack(IntPtr hwnd, Native.RECT frame, Bitmap image)
+    {
+        var origin = new Native.POINT();
+        if (!GetClientRect(hwnd, out var client) || !Native.ClientToScreen(hwnd, ref origin)) return false;
+        int x = origin.X - frame.Left, y = origin.Y - frame.Top;
+        if (x < 0 || y < 0 || x + client.Right > image.Width || y + client.Bottom > image.Height) return false;
+        return Decide.BlackClient(client.Right, client.Bottom, (i, j) => image.GetPixel(x + i, y + j).ToArgb());
     }
 
     static bool Empty(Native.RECT r) => r.Right <= r.Left || r.Bottom <= r.Top;

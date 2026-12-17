@@ -18,13 +18,15 @@ class Win
     public uint Dpi;
     public bool IsMenu => Cls == "#32768";
 
+    public bool CannotOperate => DecideWins.IsForeign(!Foreign, Foreign ? -1 : Native.Integrity(Pid), Native.OwnIntegrity());
+
     public JsonObject ToJson() => new()
     {
         ["hwnd"] = (long)H, ["pid"] = Pid, ["process"] = Proc, ["title"] = Title, ["class"] = Cls,
         ["rect"] = new JsonArray(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top),
         ["owner"] = Owner == IntPtr.Zero ? null : (long)Owner,
         ["menu"] = IsMenu ? true : null, ["minimized"] = Min ? true : null, ["hung"] = Hung ? true : null,
-        ["foreground"] = Fg ? true : null, ["foreign"] = Foreign ? true : null, ["dpi"] = Dpi, ["monitor_dpi"] = Native.MonitorDpi(H),
+        ["foreground"] = Fg ? true : null, ["foreign"] = CannotOperate ? true : null, ["dpi"] = Dpi, ["monitor_dpi"] = Native.MonitorDpi(H),
         ["dpi_awareness"] = Native.Awareness(H) switch { 0 => "unaware", 1 => "system", 2 => "per_monitor", _ => "?" },
     };
 }
@@ -144,7 +146,7 @@ static partial class Wins
         }
         // allowed, but another account or a higher integrity level (e.g. an installer's custom action running as SYSTEM):
         // Windows blocks input and UI Automation from the agent (UIPI); say so instead of failing with unclear errors
-        if (DecideWins.IsForeign(!w.Foreign, w.Foreign ? -1 : Native.Integrity(w.Pid), Native.OwnIntegrity()))
+        if (w.CannotOperate)
             throw new ToolError("foreign_integrity", "Process " + w.Proc + " runs as another account or at a higher integrity level than the agent " +
                 "(e.g. SYSTEM): Windows blocks input and UI Automation from the agent, allowing it does not help. Answer the window at the console",
                 new JsonObject { ["process"] = w.Proc, ["reason"] = DecideWins.ReasonForeign });

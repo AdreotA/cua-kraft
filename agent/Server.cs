@@ -356,7 +356,8 @@ static class Server
                 throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch", new JsonObject
                 { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
         }
-        var before = Wins.All().Select(x => x.H).ToHashSet();
+        var beforeWins = Wins.All();
+        var before = beforeWins.Select(x => x.H).ToHashSet();
         // Working folder: the program's own folder (older programs write next to their EXE: an MFC program said
         // "no write access to path %s" when started in System32, 26.11.2026); never kraft's folder (the program would
         // block updating bin), otherwise System32.
@@ -378,8 +379,9 @@ static class Server
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
         while (!dl.Over)
         {
-            Thread.Sleep(200);
-            var fresh = Wins.All().Where(x => !before.Contains(x.H) && !x.IsMenu).ToList();
+            Thread.Sleep(Decide.WaitPollMs(dl.Ms));
+            Wins.PollDiff(beforeWins, before, out var opened, out _);
+            var fresh = opened.Where(x => !x.IsMenu).ToList();
             bool exited;
             try { exited = p.HasExited; } catch (InvalidOperationException) { exited = true; }
             int i = Decide.LaunchPick(fresh.Select(x => new Decide.LaunchCand(x.Pid, x.Owner != IntPtr.Zero, x.Title != "",
@@ -389,8 +391,8 @@ static class Server
             // optional: wait until the window title contains a text (a browser shows "Untitled" until the page has loaded)
             if (a.Str("wait_title") is string wt && wt.Length > 0)
             {
-                while (!Native.Text(w.H).Contains(wt, StringComparison.OrdinalIgnoreCase) && !dl.Over && Native.IsWindow(w.H)) Thread.Sleep(250);
-                var now = Wins.All().FirstOrDefault(x => x.H == w.H) ?? w;
+                while (!Native.Text(w.H).Contains(wt, StringComparison.OrdinalIgnoreCase) && !dl.Over && Native.IsWindow(w.H)) Thread.Sleep(Decide.WaitPollMs(dl.Ms));
+                var now = Wins.TryFromHwnd(w.H) ?? w;
                 var tr = new JsonObject { ["pid"] = p.Id, ["window"] = now.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
                 if (!now.Title.Contains(wt, StringComparison.OrdinalIgnoreCase))
                 {

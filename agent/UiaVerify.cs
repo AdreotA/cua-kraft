@@ -72,23 +72,29 @@ static partial class Uia
         Get(e, P_Focus) is bool f ? (bool?)f : null);
 
     /// What the element of a check looks like now. special: the question cannot be answered (ambiguous, search cut off).
-    static (Decide.CheckActual actual, string special) LookupForCheck(Win w, JsonNode sel, Deadline dl)
+    static (Decide.CheckActual actual, string special) LookupForCheck(Win w, JsonNode sel, Deadline dl,
+        (List<(IUIAutomationElement e, int depth)> found, string trunc)? pre = null)
     {
+        bool isRef = IsRefSelector(sel);
         int index = (sel as JsonObject)?.Int("index", -1) ?? -1;
         List<(IUIAutomationElement e, int depth)> found;
         string trunc;
-        try { found = Search(w, sel, dl, index >= 0 ? index + 1 : 2, out trunc); }
-        catch (ToolError te) when (te.Code is "not_found" or "stale_ref")
+        if (pre != null) { found = pre.Value.found; trunc = pre.Value.trunc; }
+        else
         {
-            if (te.Extra?["unconfirmed"] != null) return (null, "search_truncated");
-            if (te.Extra?["native_row_only"] == null) return (Missing(), null);
-            found = new();   // row only natively: NativeRow below
-            trunc = null;
+            try { found = Search(w, sel, dl, index >= 0 ? index + 1 : 2, out trunc); }
+            catch (ToolError te) when (te.Code is "not_found" or "stale_ref")
+            {
+                if (te.Extra?["unconfirmed"] != null) return (null, "search_truncated");
+                if (te.Extra?["native_row_only"] == null) return (Missing(), null);
+                found = new();   // row only natively: NativeRow below
+                trunc = null;
+            }
+            catch (ToolError te) when (te.Code is "ambiguous_within" or "ambiguous_target") { return (null, "ambiguous_target"); }
+            catch (COMException ex) { throw Com(ex, "verify"); }
         }
-        catch (ToolError te) when (te.Code is "ambiguous_within" or "ambiguous_target") { return (null, "ambiguous_target"); }
-        catch (COMException ex) { throw Com(ex, "verify"); }
-        if (index >= 0) { if (found.Count > index) return (ActualOf(found[index].e), null); }
-        else if (found.Count == 1) return (ActualOf(found[0].e), null);
+        if (index >= 0) { if (found.Count > index) return (ActualOf(isRef ? found[index].e : Cached(found[index].e)), null); }
+        else if (found.Count == 1) return (ActualOf(isRef ? found[0].e : Cached(found[0].e)), null);
         else if (found.Count > 1) return (null, "ambiguous_target");
         try
         {
@@ -103,13 +109,14 @@ static partial class Uia
 
     static Decide.CheckActual Missing() => new(false, false, null, null, null, null, null, null);
 
-    static int CountWindows(JsonObject f)
+    static int CountWindows(List<Win> all, JsonObject f)
     {
         var title = f.Str("title"); var tc = f.Str("title_contains"); var proc = f.Str("process");
-        return Wins.All().Count(x => x.Allowed && !x.IsMenu
+        return all.Count(x => !x.IsMenu
+            && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase))
             && (title == null || Wins.Norm(x.Title) == Wins.Norm(title))
             && (tc == null || x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase))
-            && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase)));
+            && x.Allowed);
     }
 
     static JsonNode Typed(string kind, string s)
@@ -126,6 +133,7 @@ static partial class Uia
         var wait = new Deadline(waitMs);
         var hard = new Deadline(waitMs + 12000);
         bool needWin = checks.Any(c => c.Element != null);
+        bool needWinList = checks.Any(c => c.Filter != null);
         if (needWin && a["window"] == null) throw new ToolError("bad_args", "window missing (needed for checks on elements)");
         Win w = null;
         var outcomes = new Decide.CheckOutcome[checks.Count];
@@ -140,11 +148,33 @@ static partial class Uia
                 try { w = Wins.Resolve(a["window"]); Guard(w); }
                 catch (ToolError te) when (te.Code == "window_not_found") { winErr = "window_not_found"; }
             }
+            List<Win> allWins = needWinList ? Wins.All() : null;
+            // Batch multiple independent element selectors on w into a single UIA walk instead of N walks.
+            Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> batched = null;
+            if (w != null && !hard.Over)
+            {
+                var queries = new List<(string key, JsonObject sel, int need)>();
+                var seenKeys = new HashSet<string>();
+                foreach (var c in checks)
+                {
+                    if (c.Element == null || !CanBatchSearch(c.Element)) continue;
+                    var k = c.Element.ToJsonString();
+                    if (!seenKeys.Add(k)) continue;
+                    var so = (JsonObject)c.Element;
+                    int idx = so.Int("index", -1);
+                    queries.Add((k, so, idx >= 0 ? idx + 1 : 2));
+                }
+                if (queries.Count >= 2)
+                {
+                    try { batched = MultiSearch(w, queries, new Deadline(Math.Min(4000, Math.Max(1500, (int)hard.Left)))); }
+                    catch (COMException ex) { throw Com(ex, "verify"); }
+                }
+            }
             var memo = new Dictionary<string, (Decide.CheckActual actual, string special)>();
             for (int i = 0; i < checks.Count; i++)
             {
                 var c = checks[i];
-                if (c.Filter != null) { outcomes[i] = Decide.EvalWindowCheck(c.Kind == "window_open", CountWindows(c.Filter)); continue; }
+                if (c.Filter != null) { outcomes[i] = Decide.EvalWindowCheck(c.Kind == "window_open", CountWindows(allWins, c.Filter)); continue; }
                 if (winErr != null)
                 {
                     // the whole window is gone, and with it every element
@@ -153,11 +183,16 @@ static partial class Uia
                 }
                 if (hard.Over) { outcomes[i] = new(false, null, c.Expected, "timeout"); continue; }
                 var key = c.Element.ToJsonString();
-                if (!memo.TryGetValue(key, out var look)) memo[key] = look = LookupForCheck(w, c.Element, new Deadline(2500));
+                if (!memo.TryGetValue(key, out var look))
+                {
+                    memo[key] = look = batched != null && batched.TryGetValue(key, out var b)
+                        ? LookupForCheck(w, c.Element, new Deadline(2500), b)
+                        : LookupForCheck(w, c.Element, new Deadline(2500));
+                }
                 outcomes[i] = look.special != null ? new(false, null, c.Expected, look.special) : Decide.EvalCheck(c.Kind, c.Expected, look.actual);
             }
             if (outcomes.All(o => o.Ok) || wait.Over || hard.Over) break;
-            Thread.Sleep(250);
+            Thread.Sleep(Decide.WaitPollMs(wait.Ms));
         }
         var arr = new JsonArray();
         for (int i = 0; i < checks.Count; i++)

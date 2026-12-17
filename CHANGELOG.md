@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Lean UI Automation cache requests for searches (6 properties), signatures (7–9 properties) and layout labels (4 properties) instead of fetching all 25 properties on every visited node; removed unused `HasLegacy` property from the full cache and read cached `NativeWindowHandle`/`RuntimeId` and `HasInvoke` instead of redundant live COM calls.
+- `Search` no longer descends into lists/tables on the first pass for `Edit`, `CheckBox`, `Text`, `Image` or `Hyperlink` targets (only `ListItem`, `DataItem`, `HeaderItem` skip stage 1; stage 2 still searches inside lists when stage 1 finds nothing), and `NativeRow` reads only column 0 (`cols: 1`).
+- Direct HWND lookup in `Wins.Resolve`, per-process `Wins.ForPid` for popups/blocking checks, incremental `Wins.PollDiff` inside `WaitEffect`/`wait.any`/`launch`, cheap metadata filtering before `Allowed` evaluation, and a shared 500 ms process-tree snapshot cache for `allow_children` / `ParentPids`.
+- Lower per-action overhead in `act` and `batch`: skipped unused child-process snapshots on input/toggle/select steps, skipped `Wins.All()`/target cache refresh in `verify: "none"`, immediate state checks in `WaitEffect` for synchronous/already-polled Win32 controls, lazy window tracking between `batch` steps, fast mode for trailing `set_value`/`type` in `fast: true` batches, and single-read combo box selection.
+- Single-pass multi-selector UIA walks in `verify` and `wait.any` (avoiding N full tree traversals per poll), faster `menu` opening on WinForms/WPF menu bars (handing off to UIA navigation as soon as expanded instead of waiting for classic `#32768` popups, plus window-signature verification in `UiaMenuPath`), scroll-percent checks in `read collect`, and direct in-memory bitmap capture for `record` (avoiding PNG/Base64 encode/decode roundtrips) with `LockBits` black-client sampling.
+
 ## 0.10.0 (2026-12-17)
 
 Faster multi-step GUI operation with fewer roundtrips and lower per-action overhead.

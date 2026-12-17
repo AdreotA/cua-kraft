@@ -52,10 +52,10 @@ static partial class Uia
                 try { f = Search(w, a["element"], new Deadline(1500), 1, out trunc); } catch (ToolError) { }
                 if (!gone && f?.Count > 0)
                 {
-                    var el = Cached(f[0].e);
+                    var el = IsRefSelector(a["element"]) ? f[0].e : Cached(f[0].e);
                     if (wantEnabled == null || Enabled(el) == wantEnabled.Value)
                     {
-                        var r = new JsonObject { ["met"] = true, ["window"] = w.ToJson(), ["element"] = Describe(el, NewRef(f[0].e, (long)w.H)), ["ms"] = dl.Ms, ["polls"] = polls };
+                        var r = new JsonObject { ["met"] = true, ["window"] = w.ToJson(), ["element"] = Describe(el, NewRef(el, (long)w.H)), ["ms"] = dl.Ms, ["polls"] = polls };
                         if (afterRead != null) AttachAfterRead(r, w, afterRead, afterCompact);
                         return r;
                     }
@@ -118,9 +118,22 @@ static partial class Uia
             conds.Add((i, kind, c));
         }
         var beforeWins = needBefore ? Wins.All() : null;
+        var beforeSet = beforeWins?.Select(x => x.H).ToHashSet();
         Win w0 = null;
         if (a["window"] != null) { try { w0 = Wins.Resolve(a["window"]); } catch (ToolError) { } }
         string sig0 = needSig && w0 != null && Native.Responsive(w0.H, 500) ? Signature(w0.H) : null;
+        // Pre-compute element selectors on the shared window that can be resolved in one MultiSearch walk per poll.
+        var batchQueries = new List<(string key, JsonObject sel, int need)>();
+        var batchSeen = new HashSet<string>();
+        foreach (var (_, kind, c) in conds)
+        {
+            if (kind != "element" || c["window"] != null || !CanBatchSearch(c["element"])) continue;
+            var k = c["element"].ToJsonString();
+            if (!batchSeen.Add(k)) continue;
+            var so = (JsonObject)c["element"];
+            int eidx = so.Int("index", -1);
+            batchQueries.Add((k, so, eidx >= 0 ? eidx + 1 : 1));
+        }
         var dl = new Deadline(tmo);
         long lastSig = -1000;
         int polls = 0;
@@ -129,12 +142,20 @@ static partial class Uia
             polls++;
             Win w = null;
             ToolError werr = null;
+            bool wResponsive = false;
             if (a["window"] != null)
             {
                 try { w = Wins.Resolve(a["window"]); } catch (ToolError te) { werr = te; }
-                if (sig0 == null && needSig && w != null && Native.Responsive(w.H, 500)) sig0 = Signature(w.H);
+                if (w != null) wResponsive = Native.Responsive(w.H, 500);
+                if (sig0 == null && needSig && w != null && wResponsive) sig0 = Signature(w.H);
             }
-            List<Win> nowWins = needBefore ? Wins.All() : null;
+            List<Win> openedNow = null;
+            if (needBefore) Wins.PollDiff(beforeWins, beforeSet, out openedNow, out _);
+            Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> batched = null;
+            if (w != null && wResponsive && batchQueries.Count >= 2)
+            {
+                try { batched = MultiSearch(w, batchQueries, new Deadline(1500)); } catch (ToolError) { }
+            }
             foreach (var (idx, kind, c) in conds)
             {
                 if (kind == "window_closed")
@@ -151,8 +172,7 @@ static partial class Uia
                 }
                 else if (kind == "window_opened")
                 {
-                    WinDiff(beforeWins, nowWins, out var opened, out _);
-                    opened = opened.Where(x => x.Allowed && !x.IsMenu && !IsWinFormsMenu(x)).ToList();
+                    var opened = openedNow.Where(x => !x.IsMenu && !IsWinFormsMenu(x) && x.Allowed).ToList();
                     if (c["window_opened"] is JsonObject wf)
                         opened = opened.Where(x => MatchesWindowFilter(x, wf)).ToList();
                     else if (w0 != null && opened.Count > 0)
@@ -173,7 +193,7 @@ static partial class Uia
                 }
                 else if (kind == "changed")
                 {
-                    if (w != null && sig0 != null && dl.Ms - lastSig >= 250 && Native.Responsive(w.H, 500))
+                    if (w != null && sig0 != null && dl.Ms - lastSig >= 250 && wResponsive)
                     {
                         lastSig = dl.Ms;
                         var s1 = Signature(w.H);
@@ -193,7 +213,13 @@ static partial class Uia
                 {
                     Win ew = w;
                     ToolError eerr = werr;
-                    if (c["window"] != null) { ew = null; eerr = null; try { ew = Wins.Resolve(c["window"]); } catch (ToolError te) { eerr = te; } }
+                    bool resp = wResponsive;
+                    if (c["window"] != null)
+                    {
+                        ew = null; eerr = null;
+                        try { ew = Wins.Resolve(c["window"]); } catch (ToolError te) { eerr = te; }
+                        resp = ew != null && Native.Responsive(ew.H, 500);
+                    }
                     bool egone = c.Bool("gone", false);
                     bool? wantEn = c["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) ? eb : null;
                     if (egone && eerr?.Code == "window_not_found")
@@ -204,20 +230,29 @@ static partial class Uia
                             ["ms"] = dl.Ms, ["polls"] = polls,
                         };
                     }
-                    if (ew != null && Native.Responsive(ew.H, 500))
+                    if (ew != null && resp)
                     {
                         List<(IUIAutomationElement e, int depth)> f = null;
                         string trunc = null;
-                        try { f = Search(ew, c["element"], new Deadline(1200), 1, out trunc); } catch (ToolError) { }
-                        if (!egone && f?.Count > 0)
+                        int eidx = (c["element"] as JsonObject)?.Int("index", -1) ?? -1;
+                        if (c["window"] == null && batched != null && batched.TryGetValue(c["element"].ToJsonString(), out var b))
                         {
-                            var el = Cached(f[0].e);
+                            f = b.found; trunc = b.trunc;
+                        }
+                        else
+                        {
+                            try { f = Search(ew, c["element"], new Deadline(1200), eidx >= 0 ? eidx + 1 : 1, out trunc); } catch (ToolError) { }
+                        }
+                        int pickIdx = eidx >= 0 ? eidx : 0;
+                        if (!egone && f != null && f.Count > pickIdx)
+                        {
+                            var el = IsRefSelector(c["element"]) ? f[pickIdx].e : Cached(f[pickIdx].e);
                             if (wantEn == null || Enabled(el) == wantEn.Value)
                             {
                                 var r = new JsonObject
                                 {
                                     ["met"] = true, ["matched"] = new JsonObject { ["index"] = idx, ["kind"] = kind },
-                                    ["window"] = ew.ToJson(), ["element"] = Describe(el, NewRef(f[0].e, (long)ew.H)),
+                                    ["window"] = ew.ToJson(), ["element"] = Describe(el, NewRef(el, (long)ew.H)),
                                     ["ms"] = dl.Ms, ["polls"] = polls,
                                 };
                                 if (afterRead != null) AttachAfterRead(r, ew, afterRead, afterCompact);
@@ -268,7 +303,7 @@ static partial class Uia
             var btns = new JsonArray();
             try
             {
-                foreach (var n in Walk(Cached(Root(w)), 60, 2, 30, 0, new Deadline(800), out _).Skip(1))
+                foreach (var n in Walk(Root(w, crSearch), 60, 2, 30, 0, new Deadline(800), out _, cache: crSearch).Skip(1))
                     if (Role(n.E) == "Button" && I(n.E, P_Ctl) == 50000 && S(n.E, P_Aid) is var id && id != "Close" && S(n.E, P_Name) != "")
                         btns.Add((JsonNode)S(n.E, P_Name));
             }

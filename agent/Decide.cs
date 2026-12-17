@@ -720,10 +720,29 @@ static class Decide
     public static int CloseGraceMs(string verifyMode) => verifyMode == "fast" ? 0 : 350;
 
     /// Whether set_value/type polls for a reaction outside the field (up to 800 ms).
-    public static bool CheckReaction(string verifyMode) => verifyMode != "fast";
+    public static bool CheckReaction(string verifyMode) => verifyMode == "full";
 
     /// Adaptive sleep (ms) inside WaitEffect: starts quick for snappy Win32 dialogs, backs off for slow ones.
-    public static int EffectPollMs(long elapsedMs) => elapsedMs < 250 ? 30 : elapsedMs < 1000 ? 60 : 100;
+    public static int EffectPollMs(long elapsedMs) => elapsedMs < 120 ? 15 : elapsedMs < 350 ? 30 : elapsedMs < 1000 ? 60 : 100;
+
+    /// Adaptive sleep (ms) for short native Win32 state polls (BM_CLICK, list selection, popup appearance).
+    public static int FastPollMs(long elapsedMs) => elapsedMs < 150 ? 15 : 40;
+
+    /// Roles that only live inside lists/tables/headers and should skip the list-skipping first pass of Search().
+    /// General control roles (Edit, CheckBox, Text, ...) search outside lists first so a dialog with a large list
+    /// does not walk thousands of list rows just to check uniqueness; stage 2 still descends into lists if needed.
+    public static bool DirectListSearchRole(string role) =>
+        string.Equals(role, "ListItem", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "DataItem", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "HeaderItem", StringComparison.OrdinalIgnoreCase);
+
+    /// Whether act needs a before-action child-process snapshot (only used when invoke/click/extension finds no effect).
+    public static bool NeedsChildProcessSnapshot(string action, string verifyMode, bool isExtension) =>
+        verifyMode != "none" && (action is "invoke" or "click" || isExtension);
+
+    /// Whether act can skip the post-action BuildUpdatedCache refresh on the target element.
+    public static bool SkipPostTargetRefresh(string verifyMode, string effect, bool pendingCall) =>
+        pendingCall || verifyMode == "none" || effect == "window_closed";
 
     /// Minimum gap (ms) between full window signature walks inside WaitEffect.
     public static int SigIntervalMs(long elapsedMs, string verifyMode) =>
@@ -790,9 +809,12 @@ static class Decide
 
     /// Default verify mode for a batch step: when batch fast:true is set, intermediate act steps (before the last act)
     /// default to "fast" unless the step explicitly set verify or the next step targets window:"opened" (which needs
-    /// the post-change grace window to catch a newly opened modal dialog).
-    public static string BatchStepVerify(string tool, bool batchFast, int stepIndex, int lastActIndex, bool stepHasVerify, bool nextUsesOpened = false) =>
-        batchFast && tool == "act" && !stepHasVerify && !nextUsesOpened && stepIndex < lastActIndex ? "fast" : null;
+    /// the post-change grace window to catch a newly opened modal dialog). A trailing set_value/type step also uses
+    /// "fast" in fast batches to skip the 800 ms outside-field reaction polling.
+    public static string BatchStepVerify(string tool, bool batchFast, int stepIndex, int lastActIndex, bool stepHasVerify,
+                                         bool nextUsesOpened = false, string action = null) =>
+        batchFast && tool == "act" && !stepHasVerify && !nextUsesOpened
+        && (stepIndex < lastActIndex || (stepIndex == lastActIndex && action is "set_value" or "type")) ? "fast" : null;
 
     /// Total time budget (ms) for a batch: sum of step budgets, clamped to [10000, maxMs].
     public static int BatchBudget(IEnumerable<int> stepBudgets, int maxMs = 300_000)

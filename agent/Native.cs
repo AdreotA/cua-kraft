@@ -525,40 +525,25 @@ static partial class Native
         return l;
     }
 
-    /// Parent process IDs of the given processes (one snapshot). Used to attribute windows of a program that another
-    /// program started (menu command "Configure ..." starts a separate EXE).
+    /// Parent process IDs of the given processes (reuses the short-lived process snapshot). Used to attribute windows of
+    /// a program that another program started (menu command "Configure ..." starts a separate EXE).
     public static Dictionary<int, int> ParentPids(IEnumerable<int> pids)
     {
         var want = pids.ToHashSet();
         var d = new Dictionary<int, int>();
         if (want.Count == 0) return d;
-        var snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
-        if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return d;
-        try
-        {
-            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
-                if (want.Contains((int)e.th32ProcessID)) d[(int)e.th32ProcessID] = (int)e.th32ParentProcessID;
-        }
-        finally { CloseHandle(snap); }
+        var map = ProcessSnapshotFor(want);
+        foreach (var pid in want)
+            if (map.TryGetValue(pid, out var info)) d[pid] = info.parent;
         return d;
     }
 
-    /// Parent, grandparent, ... (up to maxDepth) of a process from one process snapshot, with cycle guard.
+    /// Parent, grandparent, ... (up to maxDepth) of a process from the short-lived process snapshot, with cycle guard.
     public static List<(int pid, string exe)> AncestorChain(int pid, int maxDepth = 4)
     {
         var chain = new List<(int, string)>();
         if (pid <= 0 || maxDepth <= 0) return chain;
-        var map = new Dictionary<int, (int parent, string exe)>();
-        var snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
-        if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return chain;
-        try
-        {
-            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
-                map[(int)e.th32ProcessID] = ((int)e.th32ParentProcessID, e.szExeFile ?? "");
-        }
-        finally { CloseHandle(snap); }
+        var map = ProcessSnapshotFor(pid);
         var seen = new HashSet<int> { pid };
         int cur = pid;
         for (int i = 0; i < maxDepth && map.TryGetValue(cur, out var info); i++)
@@ -730,40 +715,57 @@ static partial class Native
         finally { CloseHandle(h); }
     }
 
-    // Snapshot only built when OpenProcess failed; reused for a short time so one Wins.All() pass costs one snapshot.
-    static Dictionary<int, string> snapNames;
+    // Process snapshot (pid -> parent + exe) reused for 500 ms so Wins.All(), allow_children ancestor checks and
+    // ParentPids share a single kernel snapshot instead of taking one per window.
+    static Dictionary<int, (int parent, string exe)> snapProcs;
     static long snapTick;
     static readonly object snapLock = new();
 
-    static Dictionary<int, string> TakeSnapshot()
+    static Dictionary<int, (int parent, string exe)> TakeProcessSnapshot()
     {
-        var d = new Dictionary<int, string>();
+        var d = new Dictionary<int, (int, string)>();
         var s = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
         if (s == IntPtr.Zero || s == (IntPtr)(-1)) return d;
         try
         {
             var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            for (bool ok = Process32FirstW(s, ref e); ok; ok = Process32NextW(s, ref e)) d[(int)e.th32ProcessID] = e.szExeFile;
+            for (bool ok = Process32FirstW(s, ref e); ok; ok = Process32NextW(s, ref e))
+                d[(int)e.th32ProcessID] = ((int)e.th32ParentProcessID, e.szExeFile ?? "");
         }
         finally { CloseHandle(s); }
         return d;
     }
 
-    /// Executable name from the snapshot (works without opening the process); null = pid not running.
-    /// A cached snapshot (younger than 500 ms) that does not know the pid is refreshed once.
-    static string SnapshotName(int pid)
+    static Dictionary<int, (int parent, string exe)> ProcessSnapshotFor(int needPid)
     {
         lock (snapLock)
         {
             long now = Environment.TickCount64;
-            bool fresh = snapNames != null && now - snapTick < 500;
-            if (!fresh) { snapNames = TakeSnapshot(); snapTick = now; }
-            if (snapNames.TryGetValue(pid, out var n)) return n;
-            if (!fresh) return null;   // just taken: the pid is gone
-            snapNames = TakeSnapshot(); snapTick = now;
-            return snapNames.TryGetValue(pid, out n) ? n : null;
+            bool reused = snapProcs != null && now - snapTick < 500;
+            if (!reused) { snapProcs = TakeProcessSnapshot(); snapTick = now; }
+            if (needPid <= 0 || snapProcs.ContainsKey(needPid) || !reused) return snapProcs;
+            snapProcs = TakeProcessSnapshot(); snapTick = now;
+            return snapProcs;
         }
     }
+
+    static Dictionary<int, (int parent, string exe)> ProcessSnapshotFor(HashSet<int> needPids)
+    {
+        lock (snapLock)
+        {
+            long now = Environment.TickCount64;
+            bool reused = snapProcs != null && now - snapTick < 500;
+            if (!reused) { snapProcs = TakeProcessSnapshot(); snapTick = now; }
+            if (!reused || needPids.All(snapProcs.ContainsKey)) return snapProcs;
+            snapProcs = TakeProcessSnapshot(); snapTick = now;
+            return snapProcs;
+        }
+    }
+
+    /// Executable name from the snapshot (works without opening the process); null = pid not running.
+    /// A cached snapshot (younger than 500 ms) that does not know the pid is refreshed once.
+    static string SnapshotName(int pid) =>
+        ProcessSnapshotFor(pid).TryGetValue(pid, out var info) && info.exe != "" ? info.exe : null;
 
     static int ownIntegrity = int.MinValue;
     public static int OwnIntegrity() => ownIntegrity != int.MinValue ? ownIntegrity : (ownIntegrity = Integrity(Environment.ProcessId));

@@ -17,7 +17,7 @@ static partial class Uia
         var role = a.Str("collect") ?? throw new ToolError("bad_args", "collect: role of the rows, e.g. \"ListItem\"");
         if (a["within"] == null) throw new ToolError("bad_args", "collect needs within: the list (ID from read/find or selector)");
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
-        var list = Cached(One(w, a["within"], new Deadline((int)Math.Min(dl.Left, 8000)), out _));
+        var list = One(w, a["within"], new Deadline((int)Math.Min(dl.Left, 8000)), out _);
         List<(IUIAutomationElement e, string rid, string text)> visible()
         {
             var nodes = Walk(list, 3000, 40, 400, 0, dl, out _);
@@ -63,7 +63,11 @@ static partial class Uia
         if (now.Count == 0)
             throw new ToolError("not_found", "no " + role + " inside the within element", new JsonObject { ["within"] = Describe(list) });
         int rounds = 0, gaps = 0;
-        while (!dl.Over && step(now, false) is { } v) { now = v; rounds++; }
+        bool atTop = false;
+        if (CurB(list, P_HasScroll) && Pat<IUIAutomationScrollPattern>(list, PT_Scroll) is { } listScroll)
+            try { atTop = listScroll.CurrentVerticallyScrollable != 0 && listScroll.CurrentVerticalScrollPercent is >= 0.0 and <= 0.01; } catch { }
+        if (!atTop)
+            while (!dl.Over && step(now, false) is { } v) { now = v; rounds++; }
         bool fromTop = !dl.Over;
         var rows = now.Select(x => (x.rid, x.text)).ToList();
         while (!dl.Over && step(now, true) is { } v)

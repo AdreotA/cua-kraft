@@ -95,7 +95,7 @@ static partial class Uia
         var t0 = Stopwatch.StartNew();
         var defaultWin = a["window"]?.DeepClone();
         long? lastOpenedHwnd = null;
-        Win lastWin = null;
+        JsonNode lastWinSpec = null;
         bool lastClosed = false;
         var results = new JsonArray();
         int completed = 0;
@@ -108,10 +108,12 @@ static partial class Uia
             bool usedDefaultWin = false;
             if (stepArgs["window"] is JsonValue wv && wv.TryGetValue<string>(out var ws) && string.Equals(ws, "opened", StringComparison.OrdinalIgnoreCase))
             {
-                if (lastOpenedHwnd == null && lastWin != null)
+                if (lastOpenedHwnd == null && lastWinSpec != null)
                 {
                     // A fast click may have returned "changed" right as the owner became disabled and its modal dialog appeared.
-                    var blk = Blocking(lastWin, ownedToo: true);
+                    Win lw = null;
+                    try { lw = Wins.Resolve(lastWinSpec); } catch (ToolError) { }
+                    var blk = lw != null ? Blocking(lw, ownedToo: true) : null;
                     if (blk != null && blk.Count > 0 && blk[0]?["hwnd"] is JsonValue bhv && bhv.TryGetValue<long>(out var bh))
                         lastOpenedHwnd = bh;
                 }
@@ -134,7 +136,7 @@ static partial class Uia
 
             bool nextUsesOpened = i + 1 < parsed.Count && parsed[i + 1].args["window"] is JsonValue nwv
                 && nwv.TryGetValue<string>(out var nws) && string.Equals(nws, "opened", StringComparison.OrdinalIgnoreCase);
-            if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened) is string vm)
+            if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened, stepArgs.Str("action")) is string vm)
                 stepArgs["verify"] = vm;
 
             var stepT = Stopwatch.StartNew();
@@ -183,25 +185,25 @@ static partial class Uia
                 continue;
             }
 
-            // Track window state across steps for "window":"opened" and final after_read.
+            // Track window handle/selector across steps lazily (avoids extra Wins.Resolve/All calls between steps).
             lastClosed = stepRes.Str("effect") == "window_closed";
             if (stepRes["opened"] is JsonArray oa && oa.Count > 0 && oa[0]?["hwnd"] is JsonValue ohv && ohv.TryGetValue<long>(out var oh))
             {
                 lastOpenedHwnd = oh;
-                try { lastWin = Wins.Resolve(oh); } catch (ToolError) { }
+                lastWinSpec = JsonValue.Create(oh);
             }
             else if (tool == "launch" && stepRes["window"]?["hwnd"] is JsonValue lhv && lhv.TryGetValue<long>(out var lh))
             {
                 lastOpenedHwnd = lh;
-                try { lastWin = Wins.Resolve(lh); } catch (ToolError) { }
+                lastWinSpec = JsonValue.Create(lh);
             }
             else if (stepRes["window"]?["hwnd"] is JsonValue whv && whv.TryGetValue<long>(out var wh))
             {
-                try { lastWin = Wins.Resolve(wh); } catch (ToolError) { }
+                lastWinSpec = JsonValue.Create(wh);
             }
             else if (stepArgs["window"] != null)
             {
-                try { lastWin = Wins.Resolve(stepArgs["window"]); } catch (ToolError) { }
+                lastWinSpec = stepArgs["window"].DeepClone();
             }
 
             bool verifyFailed = tool == "verify" && stepRes["ok"] is JsonValue ov && ov.TryGetValue<bool>(out var ob) && !ob;
@@ -232,7 +234,9 @@ static partial class Uia
         if (failedStep >= 0) res["failed_step"] = failedStep;
         if (afterRead != null)
         {
-            if (lastWin == null && defaultWin != null) { try { lastWin = Wins.Resolve(defaultWin); } catch (ToolError) { } }
+            Win lastWin = null;
+            var spec = lastWinSpec ?? defaultWin;
+            if (spec != null) { try { lastWin = Wins.Resolve(spec); } catch (ToolError) { } }
             AttachAfterRead(res, lastWin, afterRead, compact, closed: lastClosed, openedHwndHint: lastOpenedHwnd);
         }
         if (failedStep >= 0 && stopOnError)

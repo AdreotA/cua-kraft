@@ -108,6 +108,13 @@ static partial class Uia
             bool usedDefaultWin = false;
             if (stepArgs["window"] is JsonValue wv && wv.TryGetValue<string>(out var ws) && string.Equals(ws, "opened", StringComparison.OrdinalIgnoreCase))
             {
+                if (lastOpenedHwnd == null && lastWin != null)
+                {
+                    // A fast click may have returned "changed" right as the owner became disabled and its modal dialog appeared.
+                    var blk = Blocking(lastWin, ownedToo: true);
+                    if (blk != null && blk.Count > 0 && blk[0]?["hwnd"] is JsonValue bhv && bhv.TryGetValue<long>(out var bh))
+                        lastOpenedHwnd = bh;
+                }
                 if (lastOpenedHwnd == null)
                 {
                     failCode = "window_not_found";
@@ -125,7 +132,9 @@ static partial class Uia
                 usedDefaultWin = true;
             }
 
-            if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null) is string vm)
+            bool nextUsesOpened = i + 1 < parsed.Count && parsed[i + 1].args["window"] is JsonValue nwv
+                && nwv.TryGetValue<string>(out var nws) && string.Equals(nws, "opened", StringComparison.OrdinalIgnoreCase);
+            if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened) is string vm)
                 stepArgs["verify"] = vm;
 
             var stepT = Stopwatch.StartNew();

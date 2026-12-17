@@ -18,6 +18,7 @@ Faster multi-step GUI operation with fewer roundtrips and lower per-action overh
 
 ### Changed
 - Adaptive polling intervals in `WaitEffect`, `Ready` and `wait` start faster for responsive Win32 dialogs and back off gradually; the post-change close-grace window is shortened from 600 ms to 350 ms in full mode (0 ms in fast mode).
+- WinForms edit fields (`WindowsForms10.EDIT.*`), combo boxes (`WindowsForms10.COMBOBOX.*`) and check/radio buttons (`WindowsForms10.BUTTON.*`) now use the fast native Win32 message paths (`WM_SETTEXT`/`WM_CHAR`, `CB_SETCURSEL`, `BM_CLICK`) instead of slow 1–2 s UI Automation pattern calls.
 - MCP server instructions now recommend `read`/`after_read`, `batch` and `wait` over screenshot loops.
 
 ## 0.9.8 (2026-12-17)

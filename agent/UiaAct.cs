@@ -283,7 +283,7 @@ static partial class Uia
                     }
                     break;
                 }
-                if (cbc == "ComboBox" && !Native.IsDropDownList(cbh) && Native.ComboCount(cbh) > 0)
+                if (IsComboClass(cbc) && !Native.IsDropDownList(cbh) && Native.ComboCount(cbh) > 0)
                 {
                     // Combo box with an edit field: text equal to an entry chooses the entry (CBN_SELCHANGE, like the
                     // keyboard); before 0.6.2 only the text was written and the program kept the old entry.
@@ -303,7 +303,7 @@ static partial class Uia
                     res["in_list"] = false;
                     res["items_count"] = n;
                 }
-                if (cbh != IntPtr.Zero && cbc == "ComboBox" && Native.IsDropDownList(cbh))
+                if (cbh != IntPtr.Zero && IsComboClass(cbc) && Native.IsDropDownList(cbh))
                 {
                     // Win32 selection list (no edit part): choose the entry, the program gets CBN_SELCHANGE.
                     // Value.SetValue only changed the display there (real case 25.11.2026).
@@ -717,17 +717,19 @@ static partial class Uia
 
     const uint WM_CHAR = 0x0102, EM_SETSEL = 0x00B1;
 
-    /// Win32 edit control of an element: the element itself (class Edit) or the edit part of an editable combo box
-    /// (ComboBox, ComboBoxEx32). Drop-down list combo boxes have no edit part.
+    /// Win32 or WinForms edit control of an element: the element itself (Edit / WindowsForms10.EDIT.*) or the edit
+    /// part of an editable combo box. Drop-down list combo boxes and read-only fields return IntPtr.Zero.
     static IntPtr Win32Edit(IUIAutomationElement e, bool singleLineOnly = true)
     {
         var h = NativeHwnd(e);
         if (h == IntPtr.Zero) return IntPtr.Zero;
         var c = Native.Class(h);
-        if (c == "ComboBox" || c == "ComboBoxEx32") h = Native.ChildrenOfClass(h, "Edit").FirstOrDefault();
-        else if (c != "Edit") return IntPtr.Zero;
+        if (IsComboClass(c)) h = Native.Children(h).FirstOrDefault(ch => Decide.IsEditClass(Native.Class(ch)));
+        else if (!Decide.IsEditClass(c)) return IntPtr.Zero;
         if (h == IntPtr.Zero) return IntPtr.Zero;
-        bool multi = ((long)Native.GetWindowLongPtr(h, -16) & 0x4 /* ES_MULTILINE */) != 0;
+        long style = (long)Native.GetWindowLongPtr(h, -16);
+        if ((style & 0x800 /* ES_READONLY */) != 0) return IntPtr.Zero;
+        bool multi = (style & 0x4 /* ES_MULTILINE */) != 0;
         return singleLineOnly && multi ? IntPtr.Zero : h;
     }
 
@@ -1018,7 +1020,7 @@ static partial class Uia
     static bool? BmClick(IUIAutomationElement e, Func<bool> done, int ms = 800)
     {
         var h = NativeHwnd(e);
-        if (h == IntPtr.Zero || Native.Class(h) != "Button") return null;
+        if (h == IntPtr.Zero || !Decide.IsButtonClass(Native.Class(h))) return null;
         Native.PostMessage(h, Native.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
         var dl = new Deadline(ms);
         while (!dl.Over) { if (done()) return true; Thread.Sleep(40); }
@@ -1027,7 +1029,7 @@ static partial class Uia
 
     static string DoSelect(IUIAutomationElement e, string role, string value, out Func<bool?> want)
     {
-        if (role == "ComboBox" && value != null && NativeHwnd(e) is var cbw && cbw != IntPtr.Zero && Native.Class(cbw) == "ComboBox")
+        if (role == "ComboBox" && value != null && NativeHwnd(e) is var cbw && cbw != IntPtr.Zero && IsComboClass(Native.Class(cbw)))
         {
             // Win32 combo box (no SelectionItem pattern, e.g. the NSIS language dialog): same path as set_value
             if (Native.ComboCount(cbw) > 0 && Native.Send(cbw, Native.CB_GETDROPPEDSTATE, 0, 0, 1000) != IntPtr.Zero)

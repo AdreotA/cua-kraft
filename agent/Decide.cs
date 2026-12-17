@@ -789,9 +789,10 @@ static class Decide
         { "read", "find", "act", "menu", "wait", "verify", "close" };
 
     /// Default verify mode for a batch step: when batch fast:true is set, intermediate act steps (before the last act)
-    /// default to "fast" unless the step explicitly set verify.
-    public static string BatchStepVerify(string tool, bool batchFast, int stepIndex, int lastActIndex, bool stepHasVerify) =>
-        batchFast && tool == "act" && !stepHasVerify && stepIndex < lastActIndex ? "fast" : null;
+    /// default to "fast" unless the step explicitly set verify or the next step targets window:"opened" (which needs
+    /// the post-change grace window to catch a newly opened modal dialog).
+    public static string BatchStepVerify(string tool, bool batchFast, int stepIndex, int lastActIndex, bool stepHasVerify, bool nextUsesOpened = false) =>
+        batchFast && tool == "act" && !stepHasVerify && !nextUsesOpened && stepIndex < lastActIndex ? "fast" : null;
 
     /// Total time budget (ms) for a batch: sum of step budgets, clamped to [10000, maxMs].
     public static int BatchBudget(IEnumerable<int> stepBudgets, int maxMs = 300_000)
@@ -854,4 +855,16 @@ static class Decide
         }
         return true;
     }
+
+    /// Win32 or WinForms native edit / button / combo box class names (avoid 1-2 s UIA COM fallbacks on WinForms controls).
+    public static bool IsEditClass(string cls) =>
+        string.Equals(cls, "Edit", StringComparison.OrdinalIgnoreCase) ||
+        (cls != null && cls.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsButtonClass(string cls) =>
+        string.Equals(cls, "Button", StringComparison.OrdinalIgnoreCase) ||
+        (cls != null && cls.StartsWith("WindowsForms10.BUTTON.", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsComboBoxClass(string cls) =>
+        cls != null && cls.Contains("ComboBox", StringComparison.OrdinalIgnoreCase);
 }

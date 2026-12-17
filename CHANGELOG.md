@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 (2026-12-17)
+
+Hot-path UI Automation, window-polling, menu, multi-selector and capture performance improvements.
 
 ### Changed
 - Lean UI Automation cache requests for searches (6 properties), signatures (8–10 properties) and layout labels (4 properties) instead of fetching all 25 properties on every visited node; removed unused `HasLegacy` property from the full cache and read cached `NativeWindowHandle`/`RuntimeId` and `HasInvoke` instead of redundant live COM calls.

@@ -93,12 +93,6 @@ static partial class Uia
             }
         }
         long hungMs = tHung.ElapsedMilliseconds > 1000 ? tHung.ElapsedMilliseconds : 0;
-        // The program answers messages (Guard) but not UIA at all (a modal dialog from a click of an earlier agent
-        // process, which kraft does not know as pending_call): a dialog button by name natively at once instead of
-        // searching until the time limit (real case 01.12.2026: 13.4 s, search 11.2 s).
-        if (a.Str("action") == "invoke" && a.Str("method") == null && a["target"] is JsonObject pt
-            && pt.All(kv => kv.Key is "name" or "name_contains" or "aid" or "role") && !UiaAnswers(w.H, 1500)
-            && NativeInvoke(w, a, "uia_not_answering") is JsonObject nq) return nq;
         var action = a.Str("action") ?? throw new ToolError("bad_args", "action missing");
         // A modal box of the program is open (the window is disabled): input to the window would go nowhere or fail with
         // an unclear UIA error (real case 30.11.2026: invoke "Exit" after a checkbox had opened a confirmation gave
@@ -144,10 +138,13 @@ static partial class Uia
         finally { if (ownMemo) scopeMemo = null; }
         long searchMs = t0.ElapsedMilliseconds;
         var role = Role(e);
-        var before = Wins.All();
-        var kids0 = Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet();
+        var before = verifyMode == "none" ? null : Wins.All();
+        var kids0 = Decide.NeedsChildProcessSnapshot(action, verifyMode, ext != null)
+            ? Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet()
+            : null;
         string method = null;
         Func<bool?> want = null;
+        bool wantImmediate = verifyMode == "fast";
         string sig0 = null;
         bool unverifiable = false;
         string sigNV0 = null, value0 = null;   // set_value/type: window without values, value before
@@ -192,7 +189,11 @@ static partial class Uia
                 int target = action == "toggle" ? (st0 == 1 ? 0 : 1) : (a["state"] is JsonValue sb0 && sb0.TryGetValue<bool>(out var bst) ? (bst ? "on" : "off") : a.Str("state") ?? a.Str("value")) switch
                     { "on" or "an" or "true" => 1, "off" or "aus" or "false" => 0, _ => throw new ToolError("bad_args", "state: on|off") };
                 if (st0 == target) { res["unchanged_reason"] = "was already " + (target == 1 ? "on" : "off"); method = "none"; want = () => true; break; }
-                if (BmClick(e, () => (int)tp.CurrentToggleState == target) is bool) method = "BM_CLICK";
+                if (BmClick(e, () => (int)tp.CurrentToggleState == target, wait: verifyMode != "none") is bool bmOk)
+                {
+                    method = "BM_CLICK";
+                    if (bmOk) wantImmediate = true;
+                }
                 else
                 {
                     // One Toggle at a time, then wait for the state to move: Chromium applies it asynchronously, and the
@@ -239,7 +240,8 @@ static partial class Uia
                 break;
             }
             case "select":
-                method = DoSelect(e, role, a.Str("value") ?? a.Str("text"), out want);
+                method = DoSelect(e, role, a.Str("value") ?? a.Str("text"), out want, verifyMode != "none", out bool selImm);
+                if (selImm) wantImmediate = true;
                 break;
             case "click":
                 // Mouse messages to the window under the element's centre (Win32 buttons that ignore BN_CLICKED, custom-drawn UIs)
@@ -251,7 +253,6 @@ static partial class Uia
                 var text = a.Str("text") ?? throw new ToolError("bad_args", "text missing");
                 bool secret = a.Bool("secret", false) || B(e, P_Pw);
                 if (secret && RidKey(e) is string sk) lock (secretFields) secretFields.Add(sk);
-                var vp = Pat<IUIAutomationValuePattern>(e, PT_Value);
                 var eh = Win32Edit(e);
                 excl = RidKey(e);
                 if (verifyMode == "full") sigNV0 = Signature(w.H, values: false, excludeRid: excl);
@@ -266,6 +267,7 @@ static partial class Uia
                     var dt = Decide.DateTimeValue(text, cur ?? new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second))
                         ?? throw new ToolError("bad_args", "text is not a date/time: yyyy-MM-dd or dd.MM.yyyy, optionally with HH:mm[:ss], or only HH:mm[:ss]");
                     win32Input = true;
+                    wantImmediate = true;
                     want = () => Native.DtpGet(cbh) is DateTime g && g == dt;
                     res["date_value"] = dt.ToString("yyyy-MM-dd HH:mm:ss");
                     if (cur == dt) { method = "none"; res["unchanged_reason"] = "value was already set"; break; }
@@ -283,18 +285,17 @@ static partial class Uia
                     }
                     break;
                 }
-                if (IsComboClass(cbc) && !Native.IsDropDownList(cbh) && Native.ComboCount(cbh) > 0)
+                if (IsComboClass(cbc) && !Native.IsDropDownList(cbh) && Native.ComboCount(cbh) is int n && n > 0)
                 {
                     // Combo box with an edit field: text equal to an entry chooses the entry (CBN_SELCHANGE, like the
                     // keyboard); before 0.6.2 only the text was written and the program kept the old entry.
-                    int n = Native.ComboCount(cbh);
                     var items = Enumerable.Range(0, Math.Min(n, 2000)).Select(i => Native.ComboItem(cbh, i)).ToList();
                     int hit = Decide.ComboIndex(items, text);
                     if (hit != -1)
                     {
                         if (!secret) value0 = Native.GetText(cbh);
                         if (Native.Send(cbh, Native.CB_GETDROPPEDSTATE, 0, 0, 1000) != IntPtr.Zero) Native.Send(cbh, Native.CB_SHOWDROPDOWN, 0, 0, 2000);
-                        method = ComboChoose(cbh, text, out var ci2);
+                        method = ComboChoose(cbh, text, out var ci2, items, n);
                         win32Input = true;
                         res["in_list"] = true;
                         want = () => Native.ComboCurSel(cbh) == ci2;
@@ -320,22 +321,24 @@ static partial class Uia
                     // Win32 edit field (also the edit part of a combo box): like a keystroke, so that the dialog notices the input
                     if (!secret) value0 = Native.GetText(eh);
                     win32Input = true;
+                    wantImmediate = true;
                     method = a.Bool("notify", true) ? SetTextNotify(eh, text) : SetText(eh, text);
                     if (!secret && Native.GetText(eh) != text) { SetText(eh, text); method += " + WM_SETTEXT (autocomplete corrected)"; }
                     if (!secret) want = () => Native.GetText(eh) == text;
                 }
-                else if (NativeHwnd(e) is var rh && rh != IntPtr.Zero && IsRichEdit(Native.Class(rh))
-                         && ((long)Native.GetWindowLongPtr(rh, -16) & 0x800 /* ES_READONLY */) == 0)
+                else if (cbh != IntPtr.Zero && IsRichEdit(cbc)
+                         && ((long)Native.GetWindowLongPtr(cbh, -16) & 0x800 /* ES_READONLY */) == 0)
                 {
                     // Rich edit control: like a keystroke and read back with WM_GETTEXT. Value.SetValue set the text but
                     // activated the window, and the Value property kept the old text (RichEdit 1.0), so kraft reported
                     // "unchanged" (real case 30.11.2026).
-                    if (!secret) value0 = Native.GetText(rh);
+                    if (!secret) value0 = Native.GetText(cbh);
                     win32Input = true;
-                    method = a.Bool("notify", true) ? SetTextNotify(rh, text) : SetText(rh, text);
-                    if (!secret) want = () => Decide.SameText(Native.GetText(rh), text);
+                    wantImmediate = true;
+                    method = a.Bool("notify", true) ? SetTextNotify(cbh, text) : SetText(cbh, text);
+                    if (!secret) want = () => Decide.SameText(Native.GetText(cbh), text);
                 }
-                else if (vp != null && vp.CurrentIsReadOnly == 0)
+                else if (B(e, P_HasValue) && Pat<IUIAutomationValuePattern>(e, PT_Value) is { } vp && vp.CurrentIsReadOnly == 0)
                 {
                     if (!secret) value0 = vp.CurrentValue;
                     Fire(() => vp.SetValue(text), 1000);
@@ -344,13 +347,12 @@ static partial class Uia
                 }
                 else
                 {
-                    var h = NativeHwnd(e);
-                    var hc = h == IntPtr.Zero ? "" : Native.Class(h);
-                    if (h == IntPtr.Zero || !(hc == "Edit" || hc.StartsWith("RichEdit") || hc.StartsWith("RICHEDIT")))
+                    if (cbh == IntPtr.Zero || !(cbc == "Edit" || cbc.StartsWith("RichEdit") || cbc.StartsWith("RICHEDIT")))
                         throw new ToolError("no_pattern", role + " has no writable Value pattern and is not a Win32 edit field");
-                    if (!secret) value0 = Native.GetText(h);
-                    method = SetText(h, text);
-                    if (!secret) want = () => Native.GetText(h) == text;
+                    if (!secret) value0 = Native.GetText(cbh);
+                    wantImmediate = true;
+                    method = SetText(cbh, text);
+                    if (!secret) want = () => Native.GetText(cbh) == text;
                 }
                 if (secret) { unverifiable = true; res["value_check"] = "not read (password field/secret)"; }
                 break;
@@ -373,6 +375,7 @@ static partial class Uia
                 excl = RidKey(e);
                 if (verifyMode == "full") sigNV0 = Signature(w.H, values: false, excludeRid: excl);
                 win32Input = true;
+                wantImmediate = true;
                 Func<string> read = () => Native.GetText(eh);
                 if (!secret) value0 = read();
                 // clear: select everything, the typed text replaces it; otherwise caret to the end
@@ -421,7 +424,7 @@ static partial class Uia
         var v = method == "none" ? new Verify { Effect = "already" }
               : verifyMode == "none" ? new Verify { Effect = "sent" }
               : unverifiable ? new Verify { Effect = "unverifiable" }
-              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode);
+              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());
@@ -435,7 +438,7 @@ static partial class Uia
                 v = WaitEffect(w, before, verifyMs, null, sig0, verifyMode: verifyMode);
             }
         }
-        if (verifyMode != "none" && v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
+        if (kids0 != null && verifyMode != "none" && v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
         {
             // The button started another program whose window takes seconds (real case: "Monitor" in a setup program,
             // window after 5 to 10 s). Wait for it instead of reporting "unchanged".
@@ -474,7 +477,7 @@ static partial class Uia
                 res["hint"] = "A dialog opened in the page (confirmation?): answer it with act invoke on one of dialog.buttons";
             }
         }
-        HiddenOpened(before, res);
+        if (verifyMode != "none") HiddenOpened(before, res, v.AllOpened);
         if (action == "set_value" && v.Effect == "unchanged" && method == "Value.SetValue" && sigNV0 != null
             && Decide.SignatureDiffers(sigNV0, Signature(w.H, values: false, excludeRid: excl)))
         {
@@ -514,7 +517,7 @@ static partial class Uia
         }
         // Background check: kraft never activates windows on purpose; some providers do it themselves (Chromium on SetFocus)
         if (Native.GetForegroundWindow() is var fg1 && fg1 != fg0 && fg1 != IntPtr.Zero)
-            res["foreground_changed"] = Wins.All().FirstOrDefault(x => x.H == fg1) is Win fw && fw.Allowed ? (JsonNode)fw.Title : (JsonNode)true;
+            res["foreground_changed"] = Wins.TryFromHwnd(fg1) is Win fw && fw.Allowed ? (JsonNode)fw.Title : (JsonNode)true;
         long verifyDone = t0.ElapsedMilliseconds;
         res["action"] = action;
         res["method"] = method;
@@ -526,7 +529,7 @@ static partial class Uia
             try { res["list"] = ListState(slv); } catch { }
         res["target"] = Describe(e, id);
         if (LastOneUnconfirmed) res["target"]["unique"] = "not confirmed (search truncated by time; another match may exist)";
-        if (!pend) try
+        if (!Decide.SkipPostTargetRefresh(verifyMode, v.Effect, pend)) try
         {
             var st = States(Cached(e));
             if (!st.ContainsKey("value") && res["target"] is JsonObject t0v) t0v.Remove("value");   // value now empty
@@ -550,12 +553,18 @@ static partial class Uia
     /// program, an editor started by "Show log"): kraft cannot see or operate them, but must say that they are there.
     /// Real case 27.11.2026: a hidden "Save Print Output As" dialog, five print jobs hung for two hours and test cases
     /// were rated as failed. Only process names and counts, never titles.
-    static void HiddenOpened(List<Win> before, JsonObject res)
+    static void HiddenOpened(List<Win> before, JsonObject res, List<Win> openedHint = null)
     {
         try
         {
-            var b = before.Select(x => x.H).ToHashSet();
-            var hid = Wins.All().Where(x => !b.Contains(x.H) && !x.IsMenu && !x.Allowed).ToList();
+            List<Win> hid;
+            if (openedHint != null)
+                hid = openedHint.Where(x => !x.IsMenu && !x.Allowed).ToList();
+            else
+            {
+                var b = before.Select(x => x.H).ToHashSet();
+                hid = Wins.All().Where(x => !b.Contains(x.H) && !x.IsMenu && !x.Allowed).ToList();
+            }
             if (hid.Count == 0) return;
             res["hidden_opened"] = new JsonArray(hid.GroupBy(x => x.Proc, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key)
                 .Select(g => (JsonNode)new JsonObject { ["process"] = g.Key, ["windows"] = g.Count() }).ToArray());
@@ -735,19 +744,6 @@ static partial class Uia
 
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
-    /// Does the program's UIA side answer within ms (window element and its first child)? An error is an answer too.
-    static bool UiaAnswers(IntPtr h, int ms)
-    {
-        var t = new Thread(() =>
-        {
-            try { var r = auto.ElementFromHandleBuildCache(h, cr); walker.GetFirstChildElement(r); }
-            catch (Exception e) { Log.Write("UIA probe: " + e.GetType().Name + " " + e.Message); }
-        }) { IsBackground = true };
-        t.SetApartmentState(ApartmentState.MTA);
-        t.Start();
-        return t.Join(ms);
-    }
-
     /// The program really delivers its window element and first child within ms (an error or timeout does not count).
     /// Asked again until then: a program that is still starting answers the first calls with a timeout.
     public static bool UiaReady(IntPtr h, int ms)
@@ -758,8 +754,8 @@ static partial class Uia
         {
             while (!dl.Over && Native.IsWindow(h))
             {
-                try { walker.GetFirstChildElement(auto.ElementFromHandleBuildCache(h, cr)); Volatile.Write(ref ok, true); return; }
-                catch (Exception) { Thread.Sleep(200); }
+                try { walker.GetFirstChildElement(auto.ElementFromHandleBuildCache(h, crSearch)); Volatile.Write(ref ok, true); return; }
+                catch (Exception) { Thread.Sleep(Decide.ReadyPollMs(dl.Ms)); }
             }
         }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.MTA);
@@ -790,7 +786,7 @@ static partial class Uia
             // Chromium gives dialogs the control type Window (alertdialog did not match by AriaRole on Edge 2026-12)
             var cond = auto.CreateOrCondition(auto.CreatePropertyCondition(P_Ctl, 50032 /* Window */),
                 auto.CreateOrCondition(auto.CreatePropertyCondition(P_AriaRole, "dialog"), auto.CreatePropertyCondition(P_AriaRole, "alertdialog")));
-            foreach (var r in WebRoots(w, new Deadline(1500), 500))
+            foreach (var r in WebRoots(w, new Deadline(1500), 500, crSearch))
             {
                 var arr = r.FindAllBuildCache(TreeScope.TreeScope_Descendants, cond, cr);
                 for (int i = 0; arr != null && i < arr.Length && l.Count < 10; i++) l.Add(arr.GetElement(i));
@@ -881,6 +877,21 @@ static partial class Uia
             if (fallbackOnly) return null;
         }
         if (fallbackOnly) return null;
+        // Fast native path first (uses cached P_HasInvoke): avoids a live GetCurrentPattern(PT_Invoke) COM call on every Win32/WinForms button.
+        if (method != "invoke" && B(e, P_HasInvoke) && h != IntPtr.Zero && Decide.CommandButton(cls, (long)Native.GetWindowLongPtr(h, -16), Role(e)))
+        {
+            if (!ChainEnabled(h))
+                throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",
+                    Native.GetAncestor(h, 2 /* GA_ROOT */) is var rt && Wins.TryFromHwnd(rt) is Win rw && Blocking(rw) is JsonArray bw
+                        ? new JsonObject { ["blocking_windows"] = bw } : null);
+            // Win32 or WinForms button: exactly the message the dialog receives on a click (BN_CLICKED to the
+            // parent window). Works without activation and returns immediately, even if a modal dialog follows
+            // (UIA Invoke on a WinForms button blocks the program's UIA until such a dialog is closed).
+            var parent = Native.GetParent(h);
+            int ctl = Native.GetDlgCtrlID(h);
+            Native.PostMessage(parent, Native.WM_COMMAND, (IntPtr)(ctl & 0xFFFF), h);
+            return "WM_COMMAND(BN_CLICKED)";
+        }
         var ip = Pat<IUIAutomationInvokePattern>(e, PT_Invoke);
         if (ip != null)
         {
@@ -888,11 +899,8 @@ static partial class Uia
             {
                 if (!ChainEnabled(h))
                     throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",
-                        Native.GetAncestor(h, 2 /* GA_ROOT */) is var rt && Wins.All().FirstOrDefault(x => x.H == rt) is Win rw && Blocking(rw) is JsonArray bw
+                        Native.GetAncestor(h, 2 /* GA_ROOT */) is var rt && Wins.TryFromHwnd(rt) is Win rw && Blocking(rw) is JsonArray bw
                             ? new JsonObject { ["blocking_windows"] = bw } : null);
-                // Win32 or WinForms button: exactly the message the dialog receives on a click (BN_CLICKED to the
-                // parent window). Works without activation and returns immediately, even if a modal dialog follows
-                // (UIA Invoke on a WinForms button blocks the program's UIA until such a dialog is closed).
                 var parent = Native.GetParent(h);
                 int ctl = Native.GetDlgCtrlID(h);
                 Native.PostMessage(parent, Native.WM_COMMAND, (IntPtr)(ctl & 0xFFFF), h);
@@ -924,8 +932,7 @@ static partial class Uia
         var tree = NativeAncestor(e);
         if (tree == IntPtr.Zero || Native.Class(tree) != "SysTreeView32") return (IntPtr.Zero, IntPtr.Zero);
         // RuntimeId of the UIA TreeView proxy: [0x2A, hwnd, 4, HTREEITEM low, HTREEITEM high] (measured 28.10.2026)
-        int[] rid;
-        try { rid = (int[])e.GetRuntimeId(); } catch { return (IntPtr.Zero, IntPtr.Zero); }
+        var rid = RuntimeId(e);
         if (rid == null || rid.Length < 4 || rid[0] != 0x2A || (uint)rid[1] != (uint)(long)tree || rid[2] != 4) return (IntPtr.Zero, IntPtr.Zero);
         long h = (uint)rid[3] | (rid.Length > 4 ? (long)(uint)rid[4] << 32 : 0);
         var item = (IntPtr)h;
@@ -938,8 +945,7 @@ static partial class Uia
         if (Role(e) != "ListItem") return (IntPtr.Zero, -1);
         var lv = NativeAncestor(e);
         if (lv == IntPtr.Zero || Native.Class(lv) != "SysListView32") return (IntPtr.Zero, -1);
-        int[] rid;
-        try { rid = (int[])e.GetRuntimeId(); } catch { return (IntPtr.Zero, -1); }
+        var rid = RuntimeId(e);
         if (rid == null || rid.Length != 4 || rid[0] != 0x2A || (uint)rid[1] != (uint)(long)lv || rid[2] != 4) return (IntPtr.Zero, -1);
         return (lv, rid[3]);
     }
@@ -1010,25 +1016,27 @@ static partial class Uia
     static bool Poll(Func<bool?> f, int ms)
     {
         var d = new Deadline(ms);
-        while (true) { if (f() == true) return true; if (d.Over) return false; Thread.Sleep(40); }
+        while (true) { if (f() == true) return true; if (d.Over) return false; Thread.Sleep(Decide.FastPollMs(d.Ms)); }
     }
 
     /// Win32 radio button/checkbox with its own window: BM_CLICK (the control sets its state and sends
     /// BN_CLICKED to the dialog), then poll the state. UIA Select/Toggle take ~2 s there (measured 28.10.2026).
     /// Returns: null = not a Win32 button (take another path), true/false = BM_CLICK sent, state reached yes/no.
     /// After a BM_CLICK was sent, do not take a second path: a busy dialog will still process it later.
-    static bool? BmClick(IUIAutomationElement e, Func<bool> done, int ms = 800)
+    static bool? BmClick(IUIAutomationElement e, Func<bool> done, int ms = 800, bool wait = true)
     {
         var h = NativeHwnd(e);
         if (h == IntPtr.Zero || !Decide.IsButtonClass(Native.Class(h))) return null;
         Native.PostMessage(h, Native.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+        if (!wait) return true;
         var dl = new Deadline(ms);
-        while (!dl.Over) { if (done()) return true; Thread.Sleep(40); }
+        while (!dl.Over) { if (done()) return true; Thread.Sleep(Decide.FastPollMs(dl.Ms)); }
         return done();
     }
 
-    static string DoSelect(IUIAutomationElement e, string role, string value, out Func<bool?> want)
+    static string DoSelect(IUIAutomationElement e, string role, string value, out Func<bool?> want, bool waitForState, out bool immediate)
     {
+        immediate = false;
         if (role == "ComboBox" && value != null && NativeHwnd(e) is var cbw && cbw != IntPtr.Zero && IsComboClass(Native.Class(cbw)))
         {
             // Win32 combo box (no SelectionItem pattern, e.g. the NSIS language dialog): same path as set_value
@@ -1048,13 +1056,13 @@ static partial class Uia
             return m;
         }
         var nm = NativeSelect(e, out var isSel);
-        if (nm != null) { want = isSel; return nm; }
+        if (nm != null) { want = isSel; immediate = true; return nm; }
         if (role == "RadioButton" && B(e, P_HasSelItem))
         {
             var rp = Pat<IUIAutomationSelectionItemPattern>(e, PT_SelItem);
             want = () => rp.CurrentIsSelected != 0;
             if (rp.CurrentIsSelected != 0) return "none";
-            if (BmClick(e, () => rp.CurrentIsSelected != 0) is bool) return "BM_CLICK";
+            if (BmClick(e, () => rp.CurrentIsSelected != 0, wait: waitForState) is bool bmOk) { immediate = bmOk; return "BM_CLICK"; }
         }
         // Tabs in Win32 property sheets: SelectionItem.Select only sets the highlight (issue 13).
         if (role == "TabItem")
@@ -1069,6 +1077,7 @@ static partial class Uia
                 if (idx >= 0 && sheet != IntPtr.Zero && Native.GetDlgCtrlID(tabHwnd) == 0x3020 /* tab control of a property sheet */)
                 {
                     Native.Send(sheet, Native.PSM_SETCURSEL, idx, 0);
+                    immediate = true;
                     return "PSM_SETCURSEL(" + idx + ")";
                 }
                 if (idx >= 0)
@@ -1077,6 +1086,7 @@ static partial class Uia
                     // TCN_SELCHANGE to the dialog like a click (PSM_SETCURSEL only works in property sheets; real case
                     // 26.11.2026: tab highlighted, page unchanged).
                     Native.Send(tabHwnd, Native.TCM_SETCURFOCUS, idx, 0, 3000);
+                    immediate = true;
                     return "TCM_SETCURFOCUS(" + idx + ")";
                 }
             }
@@ -1099,7 +1109,7 @@ static partial class Uia
         var p = Native.GetParent(h);
         if (p != IntPtr.Zero && Native.Class(p) == "ComboBox") return p;
         int pid = Native.Pid(h);
-        foreach (var top in Wins.All().Where(x => x.Pid == pid))
+        foreach (var top in Wins.ForPid(pid))
             foreach (var cb in Native.ChildrenOfClass(top.H, "ComboBox"))
                 if (Native.ComboList(cb) == h) return cb;
         return IntPtr.Zero;
@@ -1109,10 +1119,10 @@ static partial class Uia
     /// (WM_COMMAND). CB_SETCURSEL alone changes only the display; the program keeps the old entry (real case 25.11.2026:
     /// group 11 shown, program still on group 10). Exact match first (case-insensitive), then exact after normalizing
     /// whitespace; no prefix match, a wrong entry is worse than an error.
-    static string ComboChoose(IntPtr cb, string text, out int idx)
+    static string ComboChoose(IntPtr cb, string text, out int idx, List<string> preloadedItems = null, int preloadedCount = -1)
     {
-        int n = Native.ComboCount(cb);
-        var items = Enumerable.Range(0, Math.Min(n, 2000)).Select(i => Native.ComboItem(cb, i)).ToList();
+        int n = preloadedCount >= 0 ? preloadedCount : Native.ComboCount(cb);
+        var items = preloadedItems ?? Enumerable.Range(0, Math.Min(n, 2000)).Select(i => Native.ComboItem(cb, i)).ToList();
         // CB_FINDSTRINGEXACT ignores case and returns the first hit; read the entries and decide exactly
         // more than 2000 entries or owner-drawn without texts: the system's case-insensitive search as before 0.6.1
         idx = n > 2000 || items.All(x => x == null) ? Native.ComboFindExact(cb, text) : Decide.ComboIndex(items, text);
@@ -1123,7 +1133,7 @@ static partial class Uia
         {
             // all entries (real case 27.11.2026: only 40 of 60 minutes listed, read as a bug of the program)
             var av = new JsonArray();
-            for (int i = 0; i < Math.Min(n, 500); i++) av.Add((JsonNode)(Native.ComboItem(cb, i) ?? "?"));
+            for (int i = 0; i < Math.Min(items.Count, 500); i++) av.Add((JsonNode)(items[i] ?? "?"));
             throw new ToolError("not_found", "No entry \"" + text + "\" in the selection list (" + n + " entries)",
                 new JsonObject { ["available"] = av, ["count"] = n, ["more"] = n > 500 ? n - 500 : null });
         }

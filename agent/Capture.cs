@@ -88,6 +88,16 @@ static partial class Capture
         return age;
     }
 
+    /// Direct in-process window capture for the action recorder: runs the exact same allowlist, PrintWindow, border-trim
+    /// and capture-filter pipeline as screenshot, without PNG encoding, Base64 roundtrip, and PNG decoding.
+    public static Bitmap GrabWindow(IntPtr h, out Native.RECT rc)
+    {
+        var a = new JsonObject { ["window"] = (long)h };
+        var (bmp, rect, _, _, _, _) = TakeBitmap(a);
+        rc = rect;
+        return bmp;
+    }
+
     static JsonObject Take(JsonObject a)
     {
         var dl = new Deadline(0);
@@ -96,6 +106,40 @@ static partial class Capture
         if (fmt != "jpeg" && fmt != "png") throw new ToolError("bad_args", "format: jpeg or png");
         int quality = Math.Clamp(a.Int("quality", 80), 1, 100);
         int maxDim = Math.Max(0, a.Int("max_dim", 0));
+        var (bmp, rc, res, used, complete, check) = TakeBitmap(a);
+        double scale = 1.0;
+        if (maxDim > 0 && Math.Max(bmp.Width, bmp.Height) > maxDim)
+        {
+            scale = (double)maxDim / Math.Max(bmp.Width, bmp.Height);
+            var sm = Resize(bmp, Math.Max(1, (int)Math.Round(bmp.Width * scale)), Math.Max(1, (int)Math.Round(bmp.Height * scale)));
+            bmp.Dispose();
+            bmp = sm;
+        }
+        byte[] data;
+        using (bmp)
+        {
+            res["width"] = bmp.Width; res["height"] = bmp.Height;
+            data = Encode(bmp, fmt, quality);
+        }
+        res["rect"] = new JsonArray(rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
+        res["scale"] = Math.Round(scale, 6);
+        res["method"] = used;
+        res["complete"] = complete;
+        res["complete_check"] = check;
+        res["format"] = fmt;
+        res["bytes"] = data.Length;
+        res["ms"] = dl.Ms;
+        if (scale != 1.0)
+        {
+            var dh = "Image downscaled: screen point = rect[0..1] + image point / scale (kraft never converts on its own)";
+            res["hint"] = res["hint"] is JsonNode oh ? (string)oh + ". " + dh : dh;
+        }
+        res["_image"] = new JsonObject { ["mimeType"] = "image/" + fmt, ["data"] = Convert.ToBase64String(data) };
+        return res;
+    }
+
+    static (Bitmap bmp, Native.RECT rc, JsonObject res, string used, bool complete, string check) TakeBitmap(JsonObject a)
+    {
         var method = (a.Str("method") ?? "auto").ToLowerInvariant();
         if (method != "auto" && method != "screen" && method != "printwindow") throw new ToolError("bad_args", "method: auto, screen or printwindow");
         int[] region = null;
@@ -236,8 +280,9 @@ static partial class Capture
                 bmp = cut;
             }
         }
-        if (Uniform(bmp)) { complete = false; check = "image is uniform" + (used == "screen" ? " (display off or locked?)" : ""); }
-        else if (complete && used == "printwindow" && region == null && ClientIsBlack(win.H, rc, bmp))
+        var finalBuf = Bytes(bmp);
+        if (Uniform(finalBuf, bmp.Width, bmp.Height)) { complete = false; check = "image is uniform" + (used == "screen" ? " (display off or locked?)" : ""); }
+        else if (complete && used == "printwindow" && region == null && ClientIsBlack(win.H, rc, finalBuf, bmp.Width, bmp.Height))
         {
             complete = false;
             check = "Sampled client area is black; window content may be missing";
@@ -252,36 +297,7 @@ static partial class Capture
             catch { bmp.Dispose(); throw; }
             bmp = cc.Image;
         }
-
-        double scale = 1.0;
-        if (maxDim > 0 && Math.Max(bmp.Width, bmp.Height) > maxDim)
-        {
-            scale = (double)maxDim / Math.Max(bmp.Width, bmp.Height);
-            var sm = Resize(bmp, Math.Max(1, (int)Math.Round(bmp.Width * scale)), Math.Max(1, (int)Math.Round(bmp.Height * scale)));
-            bmp.Dispose();
-            bmp = sm;
-        }
-        byte[] data;
-        using (bmp)
-        {
-            res["width"] = bmp.Width; res["height"] = bmp.Height;
-            data = Encode(bmp, fmt, quality);
-        }
-        res["rect"] = new JsonArray(rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
-        res["scale"] = Math.Round(scale, 6);
-        res["method"] = used;
-        res["complete"] = complete;
-        res["complete_check"] = check;
-        res["format"] = fmt;
-        res["bytes"] = data.Length;
-        res["ms"] = dl.Ms;
-        if (scale != 1.0)
-        {
-            var dh = "Image downscaled: screen point = rect[0..1] + image point / scale (kraft never converts on its own)";
-            res["hint"] = res["hint"] is JsonNode oh ? (string)oh + ". " + dh : dh;
-        }
-        res["_image"] = new JsonObject { ["mimeType"] = "image/" + fmt, ["data"] = Convert.ToBase64String(data) };
-        return res;
+        return (bmp, rc, res, used, complete, check);
     }
 
     // ------------------------------------------------------------ Geometry
@@ -294,13 +310,18 @@ static partial class Capture
         return r;
     }
 
-    static bool ClientIsBlack(IntPtr hwnd, Native.RECT frame, Bitmap image)
+    static bool ClientIsBlack(IntPtr hwnd, Native.RECT frame, byte[] buf, int width, int height)
     {
         var origin = new Native.POINT();
         if (!GetClientRect(hwnd, out var client) || !Native.ClientToScreen(hwnd, ref origin)) return false;
         int x = origin.X - frame.Left, y = origin.Y - frame.Top;
-        if (x < 0 || y < 0 || x + client.Right > image.Width || y + client.Bottom > image.Height) return false;
-        return Decide.BlackClient(client.Right, client.Bottom, (i, j) => image.GetPixel(x + i, y + j).ToArgb());
+        if (x < 0 || y < 0 || x + client.Right > width || y + client.Bottom > height) return false;
+        int stride = buf.Length / height;
+        return Decide.BlackClient(client.Right, client.Bottom, (i, j) =>
+        {
+            int o = (y + j) * stride + (x + i) * 3;
+            return buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
+        });
     }
 
     static bool Empty(Native.RECT r) => r.Right <= r.Left || r.Bottom <= r.Top;
@@ -529,15 +550,16 @@ static partial class Capture
     }
 
     /// All samples (40x40 grid) equal -> blank image
-    static bool Uniform(Bitmap b)
+    static bool Uniform(Bitmap b) => Uniform(Bytes(b), b.Width, b.Height);
+
+    static bool Uniform(byte[] buf, int width, int height)
     {
-        var buf = Bytes(b);
-        int stride = buf.Length / b.Height;
+        int stride = buf.Length / height;
         int first = -1;
         for (int i = 0; i < 40; i++)
             for (int j = 0; j < 40; j++)
             {
-                int x = (int)((long)b.Width * j / 40), y = (int)((long)b.Height * i / 40);
+                int x = (int)((long)width * j / 40), y = (int)((long)height * i / 40);
                 int o = y * stride + x * 3;
                 int v = buf[o] | buf[o + 1] << 8 | buf[o + 2] << 16;
                 if (first < 0) first = v;

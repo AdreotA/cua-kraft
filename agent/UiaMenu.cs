@@ -11,7 +11,7 @@ static partial class Uia
 {
     // ------------------------------------------------------------ Tool: menu (menu bar and context menu)
 
-    static List<Win> Popups(int pid) => Wins.All().Where(x => x.Pid == pid && (x.IsMenu || IsXamlMenu(x) || IsWinFormsMenu(x))).ToList();
+    static List<Win> Popups(int pid) => Wins.ForPid(pid).Where(x => x.IsMenu || IsXamlMenu(x) || IsWinFormsMenu(x)).ToList();
 
     /// Set while a context menu is opened and used. Menu bars of WinForms programs keep the way through the UIA children of
     /// the menu bar entry (UiaMenuPath).
@@ -30,7 +30,7 @@ static partial class Uia
         bool m = false;
         try
         {
-            m = Walk(auto.ElementFromHandleBuildCache(x.H, cr), 80, 8, 40, 0, new Deadline(400), out _)
+            m = Walk(auto.ElementFromHandleBuildCache(x.H, crSearch), 80, 8, 40, 0, new Deadline(400), out _, cache: crSearch)
                 .Any(n => Role(n.E) is "Menu" or "MenuItem");
         }
         catch { }
@@ -53,11 +53,11 @@ static partial class Uia
         bool m;
         try
         {
-            var root = auto.ElementFromHandleBuildCache(x.H, cr);
+            var root = auto.ElementFromHandleBuildCache(x.H, crSearch);
             m = Role(root) == "Menu";
             if (!m && Role(root) == "ToolBar")
             {
-                m = Walk(root, 20, 1, 20, 0, new Deadline(400), out _).Any(n => Role(n.E) == "MenuItem");
+                m = Walk(root, 20, 1, 20, 0, new Deadline(400), out _, cache: crSearch).Any(n => Role(n.E) == "MenuItem");
                 if (!m) return false;   // entries may still be missing: ask again next time
             }
         }
@@ -89,8 +89,8 @@ static partial class Uia
         while (!dl.Over)
         {
             var p = Popups(pid).FirstOrDefault(x => !known.Contains(x.H));
-            if (p != null) { Thread.Sleep(60); return p; }
-            Thread.Sleep(50);
+            if (p != null) { Thread.Sleep(30); return p; }
+            Thread.Sleep(Decide.FastPollMs(dl.Ms));
         }
         return null;
     }
@@ -260,7 +260,7 @@ static partial class Uia
                 try
                 {
                     var f = Search(w, new JsonObject { ["name"] = path[0] }, new Deadline(Math.Max(1000, 8000)), 6, out _);
-                    top = f.Select(x => x.e).FirstOrDefault(x => (Role(x) == "Button" || Role(x) == "SplitButton" || Role(x) == "MenuItem") && B(x, P_HasExpand));
+                    top = f.Select(x => Cached(x.e)).FirstOrDefault(x => (Role(x) == "Button" || Role(x) == "SplitButton" || Role(x) == "MenuItem") && B(x, P_HasExpand));
                     popupButton = top != null && Role(top) != "MenuItem";
                 }
                 catch (ToolError) { }
@@ -288,7 +288,7 @@ static partial class Uia
                 {
                     // Expand, if needed Invoke (a Win32 menu bar item does not always open on Expand). If OpenSub had to
                     // invoke and no menu appeared, the item was a command: verify that, never invoke a second time.
-                    var p1 = OpenTop(w, top, known, steps, path[0], out bool invoked);
+                    var p1 = OpenTop(w, top, known, before, steps, path[0], out bool invoked);
                     if (p1 == null && invoked)
                     {
                         // A menu bar entry with ExpandCollapse is a menu, Invoke only opens it: nothing was executed
@@ -320,7 +320,7 @@ static partial class Uia
                 var v1 = WaitEffect(w, before, verifyMs, null, Signature(w.H));
                 return new JsonObject { ["path"] = a["path"].DeepClone(), ["method"] = m, ["effect"] = v1.Effect, ["ms"] = t0.ElapsedMilliseconds };
             }
-            popup = B(top, P_HasExpand) ? OpenTop(w, top, known, steps, path[0], out _) : OpenSub(top, w.Pid, known, steps, path[0]);
+            popup = B(top, P_HasExpand) ? OpenTop(w, top, known, before, steps, path[0], out _) : OpenSub(top, w.Pid, known, steps, path[0]);
             start = 1;
             if (popup == null)
             {
@@ -504,24 +504,25 @@ static partial class Uia
         }
         // The command ran, but a menu window is still shown (real case: a configuration program opened, an empty popup of the caller stayed
         // visible): it is a leftover, close it.
-        if (Popups(w.Pid).Count > 0)
+        bool menuOpen = Popups(w.Pid).Count > 0;
+        if (menuOpen)
         {
             CloseMenus(w);
             var cd2 = new Deadline(800);
-            while (Popups(w.Pid).Count > 0 && !cd2.Over) Thread.Sleep(50);
+            while ((menuOpen = Popups(w.Pid).Count > 0) && !cd2.Over) Thread.Sleep(50);
             steps.Add("closed leftover menu window");
         }
         var res = new JsonObject
         {
             ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = v.Effect,
-            ["menu_open"] = Popups(w.Pid).Count > 0, ["ms"] = t0.ElapsedMilliseconds,
+            ["menu_open"] = menuOpen, ["ms"] = t0.ElapsedMilliseconds,
         };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
         if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => !x.IsMenu).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
-        if ((v.Effect == "changed" || v.Effect == "unchanged") && !(bool)res["menu_open"]) res["effect"] = "menu_closed";
+        if ((v.Effect == "changed" || v.Effect == "unchanged") && !menuOpen) res["effect"] = "menu_closed";
         if (busy && v.Effect == "unchanged")
             res["hint"] = "The menu owner is still busy. Check for a delayed window before repeating the command.";
-        HiddenOpened(before, res);
+        HiddenOpened(before, res, v.AllOpened);
         return res;
     }
 
@@ -530,6 +531,8 @@ static partial class Uia
                                   int verifyMs, Stopwatch t0, JsonObject a)
     {
         var cur = top;
+        var bh = before.Select(x => x.H).ToHashSet();
+        string sig0 = null;
         for (int i = 1; i < path.Count; i++)
         {
             IUIAutomationElement next = null;
@@ -538,13 +541,12 @@ static partial class Uia
             {
                 var cands = Walk(Cached(cur), 200, 4, 100, 0, new Deadline(800), out _).Skip(1).Select(n => n.E).ToList();
                 // WPF popups are separate top-level windows of the same process (not #32768)
-                var bh = before.Select(x => x.H).ToHashSet();
-                foreach (var pw in Wins.All().Where(x => x.Pid == w.Pid && !bh.Contains(x.H)))
+                foreach (var pw in Wins.ForPid(w.Pid).Where(x => !bh.Contains(x.H)))
                     try { cands.AddRange(Walk(auto.ElementFromHandleBuildCache(pw.H, cr), 300, 12, 100, 0, new Deadline(1500), out _).Select(n => n.E)); } catch { }
                 bool item(IUIAutomationElement x) => Role(x) == "MenuItem" || Role(x) == "Button" || Role(x) == "Hyperlink";
                 next = cands.FirstOrDefault(x => item(x) && Wins.Norm(S(x, P_Name)) == Wins.Norm(path[i]))
                     ?? cands.FirstOrDefault(x => item(x) && Wins.Norm(S(x, P_Name)).StartsWith(Wins.Norm(path[i])));
-                if (next == null) Thread.Sleep(100);
+                if (next == null) Thread.Sleep(Decide.FastPollMs(dl.Ms));
             }
             if (next == null)
             {
@@ -553,12 +555,11 @@ static partial class Uia
                 var names = new List<string>();
                 try
                 {
-                    var bh2 = before.Select(x => x.H).ToHashSet();
-                    foreach (var pw in Wins.All().Where(x => x.Pid == w.Pid && !bh2.Contains(x.H)))
-                        names.AddRange(Walk(auto.ElementFromHandleBuildCache(pw.H, cr), 300, 12, 100, 0, new Deadline(1000), out _)
+                    foreach (var pw in Wins.ForPid(w.Pid).Where(x => !bh.Contains(x.H)))
+                        names.AddRange(Walk(auto.ElementFromHandleBuildCache(pw.H, crSearch), 300, 12, 100, 0, new Deadline(1000), out _, cache: crSearch)
                             .Where(n => Role(n.E) == "MenuItem").Select(n => S(n.E, P_Name)));
                     if (names.Count == 0)
-                        names.AddRange(Walk(Cached(cur), 200, 4, 100, 0, new Deadline(800), out _).Skip(1).Where(n => Role(n.E) == "MenuItem").Select(n => S(n.E, P_Name)));
+                        names.AddRange(Walk(Cached(cur, crSearch), 200, 4, 100, 0, new Deadline(800), out _, cache: crSearch).Skip(1).Where(n => Role(n.E) == "MenuItem").Select(n => S(n.E, P_Name)));
                 }
                 catch { }
                 if (names.Count > 0)
@@ -577,7 +578,12 @@ static partial class Uia
                 else { menuFired = true; steps.Add(S(next, P_Name) + ": " + DoInvoke(next, null)); }
                 cur = next;
             }
-            else { menuFired = true; steps.Add(S(next, P_Name) + ": " + DoInvoke(next, null) + " (UIA)"); }
+            else
+            {
+                sig0 = Signature(w.H);
+                menuFired = true;
+                steps.Add(S(next, P_Name) + ": " + DoInvoke(next, null) + " (UIA)");
+            }
         }
         // A WinForms menu bar uses UIA children for navigation. Its drop-downs are
         // still visible while Invoke is pending and must not count as new dialogs.
@@ -585,10 +591,11 @@ static partial class Uia
         bool previous = winFormsMenus;
         winFormsMenus = true;
         Verify v;
-        try { v = WaitEffect(w, before, verifyMs, null, null); }
+        try { v = WaitEffect(w, before, verifyMs, null, sig0); }
         finally { winFormsMenus = previous; }
         var res = new JsonObject { ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = v.Effect, ["ms"] = t0.ElapsedMilliseconds };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
+        HiddenOpened(before, res, v.AllOpened);
         return res;
     }
 
@@ -657,31 +664,58 @@ static partial class Uia
     /// Open a menu of the menu bar, a second time if the first try showed nothing. Opening executes no command (the entry
     /// has ExpandCollapse = it is a menu). Win32 menu bars of windows in the background did not always open on the first
     /// Expand/Invoke (measured 26.11.2026 with a 32-bit test window and in 0.5.0 as well).
-    static Win OpenTop(Win w, IUIAutomationElement top, HashSet<IntPtr> known, JsonArray steps, string name, out bool invoked)
+    static Win OpenTop(Win w, IUIAutomationElement top, HashSet<IntPtr> known, List<Win> before, JsonArray steps, string name, out bool invoked)
     {
-        var p = OpenSub(top, w.Pid, known, steps, name, out invoked);
-        if (p != null) return p;
+        var beforeSet = before.Select(x => x.H).ToHashSet();
+        var p = OpenSub(top, w.Pid, known, steps, name, out invoked, beforeSet, out bool uiaOpened);
+        if (p != null || uiaOpened) return p;
         CloseMenus(w);
         Thread.Sleep(300);
         steps.Add(name + ": second attempt");
-        p = OpenSub(Cached(top), w.Pid, known, steps, name, out var inv2);
+        p = OpenSub(Cached(top), w.Pid, known, steps, name, out var inv2, beforeSet, out _);
         invoked |= inv2;
         return p;
     }
 
     static Win OpenSub(IUIAutomationElement item, int pid, HashSet<IntPtr> known, JsonArray steps, string name) =>
-        OpenSub(item, pid, known, steps, name, out _);
+        OpenSub(item, pid, known, steps, name, out _, null, out _);
 
-    static Win OpenSub(IUIAutomationElement item, int pid, HashSet<IntPtr> known, JsonArray steps, string name, out bool invoked)
+    static Win OpenSub(IUIAutomationElement item, int pid, HashSet<IntPtr> known, JsonArray steps, string name, out bool invoked) =>
+        OpenSub(item, pid, known, steps, name, out invoked, null, out _);
+
+    static Win OpenSub(IUIAutomationElement item, int pid, HashSet<IntPtr> known, JsonArray steps, string name, out bool invoked,
+                       HashSet<IntPtr> beforeWins, out bool uiaOpened)
     {
         invoked = false;
+        uiaOpened = false;
         var ep = Pat<IUIAutomationExpandCollapsePattern>(item, PT_Expand);
         if (ep != null)
         {
             try { Fire(() => ep.Expand()); steps.Add(name + ": Expand"); }
             catch (Exception ex) { steps.Add(name + ": Expand " + ex.GetType().Name); }
-            var p = WaitPopup(pid, known, 1500);
-            if (p != null) return p;
+            var dl = new Deadline(1500);
+            while (!dl.Over)
+            {
+                var p = Popups(pid).FirstOrDefault(x => !known.Contains(x.H));
+                if (p != null) { Thread.Sleep(30); return p; }
+                // WPF and WinForms MenuStrip drop-downs open via UIA (not #32768): once Expanded with UIA MenuItem
+                // children or a new non-#32768 window of the process, hand off to UiaMenuPath immediately instead of
+                // burning 6+ seconds waiting for a classic popup and retrying.
+                if (beforeWins != null && dl.Ms >= 60)
+                {
+                    try
+                    {
+                        if ((int)ep.CurrentExpandCollapseState == 1 /* Expanded */)
+                        {
+                            bool hasChild = walker.GetFirstChildElementBuildCache(item, crSearch) is { } fc && Role(fc) is "MenuItem" or "Menu" or "Button";
+                            bool hasNewWin = !hasChild && Wins.ForPid(pid).Any(x => !beforeWins.Contains(x.H) && !known.Contains(x.H));
+                            if (hasChild || hasNewWin) { uiaOpened = true; return null; }
+                        }
+                    }
+                    catch { }
+                }
+                Thread.Sleep(Decide.FastPollMs(dl.Ms));
+            }
         }
         invoked = true;
         try { var m = DoInvoke(item, null); steps.Add(name + ": " + m); }
@@ -832,7 +866,7 @@ static partial class Uia
     public static JsonObject Probe(JsonObject a)
     {
         var w = Wins.Resolve(a["window"]);
-        var e = Cached(One(w, a["target"], new Deadline(5000), out var id));
+        var e = One(w, a["target"], new Deadline(5000), out var id);
         var arr = new JsonArray();
         for (int i = 0; i < 3; i++)
         {

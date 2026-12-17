@@ -398,13 +398,19 @@ static class Log
         return text;
     }
 
+    static readonly JsonSerializerOptions RedactJsonOpt = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+    };
+
     /// Arguments for the log: texts, values and secret fields only as their length; in an object marked
     /// "secret": true every string except tool/action; every occurrence of such a secret value anywhere else too.
     public static string Redact(JsonNode args)
     {
         if (args == null) return "{}";
         var secrets = SecretValues(args);
-        var c = JsonNode.Parse(args.ToJsonString());
+        var c = args.DeepClone();
         void walk(JsonNode n)
         {
             if (n is JsonObject o)
@@ -426,6 +432,6 @@ static class Log
                     else walk(a[i]);
         }
         walk(c);
-        return Scrub(c.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() }), secrets);
+        return Scrub(c.ToJsonString(RedactJsonOpt), secrets);
     }
 }

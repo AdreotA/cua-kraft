@@ -43,25 +43,42 @@ static partial class Wins
       "Progman", "WorkerW", "Windows.UI.Core.CoreWindow" };
     static readonly HashSet<string> HelperTitles = new() { "OLEChannelWnd", "Default IME", "MSCTFIME UI", "GDI+ Window" };
 
+    static Win TryBuildWin(IntPtr h, IntPtr fg)
+    {
+        if (!Native.IsWindowVisible(h) || Native.Cloaked(h)) return null;
+        Native.GetWindowRect(h, out var r);
+        if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return null;
+        var cls = Native.Class(h);
+        var title = Native.Text(h);
+        if (HelperClasses.Contains(cls) || HelperTitles.Contains(title)) return null;
+        var pid = Native.Pid(h);
+        return new Win
+        {
+            H = h, Pid = pid, Proc = Native.ProcName(pid, out var opened, out var image), Image = image, Foreign = !opened, Title = title, Cls = cls, R = r,
+            Owner = Native.GetWindow(h, Native.GW_OWNER), Min = Native.IsIconic(h), Hung = Native.IsHungAppWindow(h),
+            Fg = h == fg, Dpi = Native.GetDpiForWindow(h),
+        };
+    }
+
+    /// Direct lookup for a numeric top-level hwnd without enumerating every window on the desktop.
+    public static Win TryFromHwnd(IntPtr h)
+    {
+        if (h == IntPtr.Zero || !Native.IsWindow(h)) return null;
+        if (((long)Native.GetWindowLongPtr(h, -16) & 0x40000000L /* WS_CHILD */) != 0) return null;
+        if (Native.GetAncestor(h, 2 /* GA_ROOT */) != h) return null;
+        var w = TryBuildWin(h, Native.GetForegroundWindow());
+        if (w != null)
+            lock (seen) { if (seen.Count > 4000) seen.Clear(); seen[(long)w.H] = (w.Proc, w.Title); }
+        return w;
+    }
+
     public static List<Win> All()
     {
         var list = new List<Win>();
         var fg = Native.GetForegroundWindow();
         Native.EnumWindows((h, _) =>
         {
-            if (!Native.IsWindowVisible(h) || Native.Cloaked(h)) return true;
-            Native.GetWindowRect(h, out var r);
-            if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return true;
-            var cls = Native.Class(h);
-            var title = Native.Text(h);
-            if (HelperClasses.Contains(cls) || HelperTitles.Contains(title)) return true;
-            var pid = Native.Pid(h);
-            list.Add(new Win
-            {
-                H = h, Pid = pid, Proc = Native.ProcName(pid, out var opened, out var image), Image = image, Foreign = !opened, Title = title, Cls = cls, R = r,
-                Owner = Native.GetWindow(h, Native.GW_OWNER), Min = Native.IsIconic(h), Hung = Native.IsHungAppWindow(h),
-                Fg = h == fg, Dpi = Native.GetDpiForWindow(h),
-            });
+            if (TryBuildWin(h, fg) is Win w) list.Add(w);
             return true;
         }, IntPtr.Zero);
         lock (seen)
@@ -70,6 +87,56 @@ static partial class Wins
             foreach (var x in list) seen[(long)x.H] = (x.Proc, x.Title);
         }
         return list;
+    }
+
+    /// Visible top-level windows of a single process (skips other processes before DWM/text/OpenProcess queries).
+    public static List<Win> ForPid(int pid)
+    {
+        var list = new List<Win>();
+        var fg = Native.GetForegroundWindow();
+        Native.EnumWindows((h, _) =>
+        {
+            if (!Native.IsWindowVisible(h) || Native.Pid(h) != pid) return true;
+            if (TryBuildWin(h, fg) is Win w) list.Add(w);
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    /// Incremental diff against a prior Wins.All() snapshot: avoids DWM/text/class/OpenProcess work on already-known
+    /// windows and only builds Win metadata for newly appeared handles.
+    public static void PollDiff(List<Win> before, HashSet<IntPtr> beforeSet, out List<Win> opened, out List<Win> closed)
+    {
+        var op = new List<Win>();
+        var present = new HashSet<IntPtr>();
+        var fg = Native.GetForegroundWindow();
+        Native.EnumWindows((h, _) =>
+        {
+            if (!Native.IsWindowVisible(h)) return true;
+            if (beforeSet.Contains(h))
+            {
+                if (!Native.Cloaked(h))
+                {
+                    Native.GetWindowRect(h, out var r);
+                    if (r.Right - r.Left > 0 && r.Bottom - r.Top > 0) present.Add(h);
+                }
+                return true;
+            }
+            if (TryBuildWin(h, fg) is Win w)
+            {
+                op.Add(w);
+                present.Add(h);
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (op.Count > 0)
+            lock (seen)
+            {
+                if (seen.Count > 4000) seen.Clear();
+                foreach (var x in op) seen[(long)x.H] = (x.Proc, x.Title);
+            }
+        opened = op;
+        closed = before.Where(x => !present.Contains(x.H)).ToList();
     }
 
     /// Process and title of windows seen earlier: when a program replaces its window (closes it and opens a new one with
@@ -81,47 +148,48 @@ static partial class Wins
         return Decide.Norm(s);
     }
 
+    static Win ResolveHwnd(long hv)
+    {
+        if (TryFromHwnd((IntPtr)hv) is Win fast) return Check(fast);
+        var all = All();
+        var w = all.FirstOrDefault(x => (long)x.H == hv);
+        if (w != null) return Check(w);
+        var extra = new JsonObject { ["windows_now"] = Listing(all, 12) };
+        var msg = "Window " + hv + " not found (anymore)";
+        (string Proc, string Title) old;
+        bool known;
+        lock (seen) known = seen.TryGetValue(hv, out old);
+        if (known)
+        {
+            var same = all.Where(x => !x.IsMenu && string.Equals(x.Proc, old.Proc, StringComparison.OrdinalIgnoreCase) && x.Title == old.Title && x.Allowed).ToList();
+            if (same.Count > 0)
+            {
+                extra["replaced_by"] = new JsonArray(same.Select(x => (JsonNode)(long)x.H).ToArray());
+                extra["selector"] = new JsonObject { ["process"] = old.Proc, ["title"] = old.Title };
+                msg += "; the program replaced it with a new window of the same title (" + string.Join(", ", same.Select(x => (long)x.H)) +
+                       "): address it as window {\"process\":\"" + old.Proc + "\",\"title\":\"" + old.Title + "\"}, which is resolved again on every call";
+            }
+        }
+        throw new ToolError("window_not_found", msg, extra);
+    }
+
     /// Window from args.window (number = hwnd, or object with hwnd/title/title_contains/process/class/pid).
     public static Win Resolve(JsonNode spec)
     {
         if (spec == null) throw new ToolError("bad_args", "window missing (hwnd or {title|title_contains|process|class|pid})");
-        var all = All();
-        if (spec is JsonValue v)
-        {
-            long hv = v.GetValue<long>();
-            var w = all.FirstOrDefault(x => (long)x.H == hv);
-            if (w == null)
-            {
-                var extra = new JsonObject { ["windows_now"] = Listing(all, 12) };
-                var msg = "Window " + hv + " not found (anymore)";
-                (string Proc, string Title) old;
-                bool known;
-                lock (seen) known = seen.TryGetValue(hv, out old);
-                if (known)
-                {
-                    var same = all.Where(x => x.Allowed && !x.IsMenu && string.Equals(x.Proc, old.Proc, StringComparison.OrdinalIgnoreCase) && x.Title == old.Title).ToList();
-                    if (same.Count > 0)
-                    {
-                        extra["replaced_by"] = new JsonArray(same.Select(x => (JsonNode)(long)x.H).ToArray());
-                        extra["selector"] = new JsonObject { ["process"] = old.Proc, ["title"] = old.Title };
-                        msg += "; the program replaced it with a new window of the same title (" + string.Join(", ", same.Select(x => (long)x.H)) +
-                               "): address it as window {\"process\":\"" + old.Proc + "\",\"title\":\"" + old.Title + "\"}, which is resolved again on every call";
-                    }
-                }
-                throw new ToolError("window_not_found", msg, extra);
-            }
-            return Check(w);
-        }
+        if (spec is JsonValue v) return ResolveHwnd(v.GetValue<long>());
         var o = spec.AsObject();
-        if (o["hwnd"] != null) return Resolve(o["hwnd"].DeepClone());
-        IEnumerable<Win> c = all.Where(x => x.Allowed);
+        if (o["hwnd"] != null) return ResolveHwnd(o["hwnd"].GetValue<long>());
+        var all = All();
+        // Filter by cheap metadata fields before evaluating x.Allowed (which may check allow_paths ACLs or allow_children process trees).
+        IEnumerable<Win> c = all;
         string title = (string)o["title"], tc = (string)o["title_contains"], proc = (string)o["process"], cls = (string)o["class"];
-        if (title != null) c = c.Where(x => Norm(x.Title) == Norm(title));
-        if (tc != null) c = c.Where(x => x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
+        if (o["pid"] != null) { int pid = (int)o["pid"]; c = c.Where(x => x.Pid == pid); }
         if (proc != null) c = c.Where(x => string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase));
         if (cls != null) c = c.Where(x => x.Cls == cls);
-        if (o["pid"] != null) { int pid = (int)o["pid"]; c = c.Where(x => x.Pid == pid); }
-        var m = c.Where(x => !x.IsMenu).ToList();
+        if (title != null) c = c.Where(x => Norm(x.Title) == Norm(title));
+        if (tc != null) c = c.Where(x => x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
+        var m = c.Where(x => !x.IsMenu && x.Allowed).ToList();
         if (m.Count == 1) return Check(m[0]);
         if (m.Count == 0)
         {

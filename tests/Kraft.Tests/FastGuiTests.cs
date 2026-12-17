@@ -23,6 +23,7 @@ public class FastGuiTests
         Assert.Equal(0, Decide.CloseGraceMs("fast"));
         Assert.True(Decide.CloseGraceMs("full") > 0);
         Assert.False(Decide.CheckReaction("fast"));
+        Assert.False(Decide.CheckReaction("none"));
         Assert.True(Decide.CheckReaction("full"));
     }
 
@@ -31,6 +32,7 @@ public class FastGuiTests
     {
         Assert.True(Decide.EffectPollMs(0) < Decide.EffectPollMs(500));
         Assert.True(Decide.EffectPollMs(500) < Decide.EffectPollMs(1500));
+        Assert.True(Decide.FastPollMs(0) < Decide.FastPollMs(300));
         Assert.True(Decide.SigIntervalMs(100, "fast") < Decide.SigIntervalMs(100, "full"));
         Assert.True(Decide.ReadyPollMs(0) < Decide.ReadyPollMs(1000));
         Assert.True(Decide.ReadyPollMs(1000) < Decide.ReadyPollMs(3000));
@@ -131,5 +133,42 @@ public class FastGuiTests
         Assert.False(Decide.IsButtonClass("Edit"));
         Assert.True(Decide.IsComboBoxClass("ComboBox"));
         Assert.True(Decide.IsComboBoxClass("WindowsForms10.COMBOBOX.app.0.141b42a_r6_ad1"));
+    }
+
+    [Fact]
+    public void Hotpath_decisions_avoid_redundant_work()
+    {
+        // Only list-specific roles skip the list-skipping first search stage.
+        Assert.True(Decide.DirectListSearchRole("ListItem"));
+        Assert.True(Decide.DirectListSearchRole("DataItem"));
+        Assert.True(Decide.DirectListSearchRole("HeaderItem"));
+        Assert.False(Decide.DirectListSearchRole("Edit"));
+        Assert.False(Decide.DirectListSearchRole("CheckBox"));
+        Assert.False(Decide.DirectListSearchRole("Text"));
+        Assert.False(Decide.DirectListSearchRole("Button"));
+        Assert.False(Decide.DirectListSearchRole(null));
+
+        // Child process snapshots are only needed for invoke/click/extensions when verification is enabled.
+        Assert.True(Decide.NeedsChildProcessSnapshot("invoke", "full", false));
+        Assert.True(Decide.NeedsChildProcessSnapshot("click", "fast", false));
+        Assert.True(Decide.NeedsChildProcessSnapshot("custom_ext", "full", true));
+        Assert.False(Decide.NeedsChildProcessSnapshot("set_value", "full", false));
+        Assert.False(Decide.NeedsChildProcessSnapshot("type", "full", false));
+        Assert.False(Decide.NeedsChildProcessSnapshot("toggle", "full", false));
+        Assert.False(Decide.NeedsChildProcessSnapshot("select", "full", false));
+        Assert.False(Decide.NeedsChildProcessSnapshot("invoke", "none", false));
+
+        // Post-action target refresh is skipped for none, closed windows, and pending calls.
+        Assert.True(Decide.SkipPostTargetRefresh("none", "sent", false));
+        Assert.True(Decide.SkipPostTargetRefresh("full", "window_closed", false));
+        Assert.True(Decide.SkipPostTargetRefresh("full", "window_opened", true));
+        Assert.False(Decide.SkipPostTargetRefresh("full", "changed", false));
+        Assert.False(Decide.SkipPostTargetRefresh("fast", "changed", false));
+
+        // Trailing set_value/type in a fast batch uses fast verify; trailing invoke stays full.
+        Assert.Equal("fast", Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false, action: "set_value"));
+        Assert.Equal("fast", Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false, action: "type"));
+        Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false, action: "invoke"));
+        Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false, nextUsesOpened: true, action: "set_value"));
     }
 }

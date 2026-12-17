@@ -322,13 +322,7 @@ static class Recorder
         rc = default;
         try
         {
-            var r = Capture.Run(new JsonObject { ["window"] = (long)h, ["format"] = "png" });
-            var data = Convert.FromBase64String((string)r["_image"]["data"]);
-            var rr = r["rect"].AsArray();
-            rc = new Native.RECT { Left = (int)rr[0], Top = (int)rr[1], Right = (int)rr[0] + (int)rr[2], Bottom = (int)rr[1] + (int)rr[3] };
-            using var ms = new MemoryStream(data);
-            using var img = Image.FromStream(ms);
-            return new Bitmap(img);
+            return Capture.GrabWindow(h, out rc);
         }
         catch (ToolError e)
         {

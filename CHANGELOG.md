@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0 (2026-12-17)
+
+Faster multi-step GUI operation with fewer roundtrips and lower per-action overhead.
+
+### Added
+- Native MCP tool `batch`: executes 1 to 50 core steps (`act`, `wait`, `verify`, `menu`, `read`, `find`, `close`, `launch`, `kill`, `windows`) in one call on the machine with a shared default `window`, `"window": "opened"` for newly opened dialogs, `follow_window` (default `true`) for wizards that replace their HWND (`replaced_by`), `fast: true` for intermediate `act` steps, and optional `after_read`. Active `record` sessions continue to record each step individually; `kraft-call.py <host> batch '{...}'` invokes this tool in one RPC while `batch '[...]'` keeps the client-side multi-RPC mode.
+- `after_read` (`"auto"` | `"diff"` | `"tree"` | `"compact"`) on `act`, `menu`, `launch`, `wait` and `batch`: returns the post-action window state (or newly opened dialog) with fresh IDs directly in `after` (or `windows_after` when the window closed). `"auto"` returns a diff for small updates and automatically switches to a full tree on major page turns (>= 60 % new/changed nodes).
+- `read` option `compact: true`: omits empty layout containers (`Pane`, `Group`, `Image`, `TitleBar`, ...) and flattens depth while keeping interactive controls, values, layout labels and non-empty `Text`.
+- `act` option `verify` (`"full"` | `"fast"` | `"none"`): `"fast"` skips the post-change close-grace pause and outside-field `reacted` polling on `set_value`/`type`; `"none"` fires and returns immediately (`effect: "sent"`).
+- `wait` options `any` (1 to 20 conditions: `element` with optional `gone`/`enabled`, `window_opened`, `window_closed`, `changed`) and `enabled` on single-element waits, eliminating polling loops on progress screens and wizards.
+
+### Changed
+- Adaptive polling intervals in `WaitEffect`, `Ready` and `wait` start faster for responsive Win32 dialogs and back off gradually; the post-change close-grace window is shortened from 600 ms to 350 ms in full mode (0 ms in fast mode).
+- MCP server instructions now recommend `read`/`after_read`, `batch` and `wait` over screenshot loops.
+
 ## 0.9.8 (2026-12-17)
 
 ### Fixed

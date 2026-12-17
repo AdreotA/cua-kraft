@@ -34,14 +34,14 @@ static partial class Uia
                 .GroupBy(c => c.pid).Select(g => g.First()).ToList();
             // processes on the same console host share one input buffer: one candidate per host (an allowed one, the last)
             cands = cands.GroupBy(c => Native.ConsoleHost(c.pid))
-                .Select(g => g.Where(c => Config.Allowed(Native.ProcName(c.pid, out _, out var im), im)).DefaultIfEmpty(g.Last()).Last())
+                .Select(g => g.Where(c => Config.AllowedPid(c.pid, Native.ProcName(c.pid, out _, out var im), im)).DefaultIfEmpty(g.Last()).Last())
                 .ToList();
         }
         int? want = a["pid"] != null ? a.Int("pid", 0) : null;
         // several consoles without pid: input only ever goes to allowed programs, so a single allowed one is the target
         if (want == null && cands.Count > 1)
         {
-            var ok = cands.Where(c => Config.Allowed(Native.ProcName(c.pid, out _, out var im), im)).ToList();
+            var ok = cands.Where(c => Config.AllowedPid(c.pid, Native.ProcName(c.pid, out _, out var im), im)).ToList();
             if (ok.Count == 1) want = ok[0].pid;
         }
         var (pid, err) = Decide.PickConsoleClient(cands, want);
@@ -50,7 +50,7 @@ static partial class Uia
         if (err == "ambiguous") throw new ToolError("ambiguous", "Several programs run in this terminal (tabs): pass pid", new JsonObject { ["candidates"] = list });
         if (err == "bad_pid") throw new ToolError("bad_args", "pid is not a program of this console window", new JsonObject { ["candidates"] = list });
         var proc = Native.ProcName(pid, out _, out var image);
-        if (!Config.Allowed(proc, image))
+        if (!Config.AllowedPid(pid, proc, image))
             throw new ToolError("not_allowed", "Program in the console is not in the allowlist: " + proc, new JsonObject { ["pid"] = pid, ["process"] = proc });
         var chars = TextInput.Chars(text).ToList();
         var screen = Native.ConsoleWrite(pid, chars, !secret, out var n);

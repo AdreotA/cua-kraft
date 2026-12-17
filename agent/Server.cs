@@ -53,6 +53,8 @@ static class Server
         Config.StemCheck = PathGuard.CheckStem;
         Config.FileCheck = PathGuard.Check;
         Config.ImagePath = Native.ProcImage;
+        Config.Ancestors = pid => Native.AncestorChain(pid, 4);
+        Config.IsLaunchedPid = IsLaunchedPid;
         try { Config.Load(); }
         catch (Exception e) { Log.Init(); Log.Write("config.json unreadable: " + e.Message + ", exiting"); return 1; }
         using var mutex = new Mutex(true, "Local\\" + Config.TaskName, out bool created);
@@ -72,7 +74,7 @@ static class Server
         var risky = Environment.GetEnvironmentVariables().Keys.Cast<string>()
             .Where(k => new[] { "CORECLR_", "COR_", "COMPLUS_", "DOTNET_" }.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(k => k).ToList();
-        Log.Write($"start pid={Environment.ProcessId} v{Version} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={elevated} allow={string.Join(",", Config.Allow)} allow_paths={Config.AllowPaths.Count}{(Config.AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", Config.AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "")} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
+        Log.Write($"start pid={Environment.ProcessId} v{Version} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={elevated} allow={string.Join(",", Config.Allow.Concat(Config.AllowPatterns))}{(Config.AllowAll ? " allow_all=true" : "")}{(Config.AllowChildren ? " allow_children=true" : "")}{(Config.Deny.Count + Config.DenyPatterns.Count > 0 ? " deny=" + string.Join(",", Config.Deny.Concat(Config.DenyPatterns)) : "")} allow_paths={Config.AllowPaths.Count}{(Config.AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", Config.AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "")} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
 
         new Thread(() =>
         {
@@ -459,6 +461,13 @@ static class Server
     static bool Exited(Process p)
     {
         try { return p.HasExited; } catch (InvalidOperationException) { return true; }
+    }
+
+    /// Whether pid is a currently running process started by kraft's launch tool (for allow_children).
+    public static bool IsLaunchedPid(int pid)
+    {
+        lock (launched)
+            return launched.TryGetValue(pid, out var e) && !Exited(e.P);
     }
 
     public static JsonObject Kill(JsonObject a)

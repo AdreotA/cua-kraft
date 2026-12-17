@@ -9,7 +9,8 @@ class Win
     public string Proc, Title, Cls;
     /// Full executable path (null for foreign processes), for path rules.
     public string Image;
-    public bool Allowed => Config.Allowed(Proc, Image);
+    bool? allowed;
+    public bool Allowed => allowed ??= Config.AllowedPid(Pid, Proc, Image);
     public Native.RECT R;
     public IntPtr Owner;
     public bool Min, Hung, Fg;
@@ -141,8 +142,11 @@ static partial class Wins
         if (!w.Allowed)
         {
             var one = HiddenDetail(new List<Win> { w }, null);
-            throw new ToolError("not_allowed", "Process " + w.Proc + " is not in the allowlist. " + AllowHint(one),
-                new JsonObject { ["process"] = w.Proc, ["reason"] = one.Count > 0 ? (string)one[0]["reason"] : DecideWins.ReasonNotAllowed });
+            var reason = one.Count > 0 ? (string)one[0]["reason"] : (Config.IsDenied(w.Proc) ? DecideWins.ReasonDenied : DecideWins.ReasonNotAllowed);
+            var msg = reason == DecideWins.ReasonDenied
+                ? "Process " + w.Proc + " is blocked by \"deny\" in the kraft configuration on the machine"
+                : "Process " + w.Proc + " is not in the allowlist. " + AllowHint(one);
+            throw new ToolError("not_allowed", msg, new JsonObject { ["process"] = w.Proc, ["reason"] = reason });
         }
         // allowed, but another account or a higher integrity level (e.g. an installer's custom action running as SYSTEM):
         // Windows blocks input and UI Automation from the agent (UIPI); say so instead of failing with unclear errors
@@ -162,7 +166,7 @@ static partial class Wins
     {
         int own = Native.OwnIntegrity();
         var ws = all.Where(x => !x.Allowed && !x.IsMenu && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase)))
-            .Select(x => new DecideWins.HiddenWin(x.Proc, !x.Foreign, x.Foreign ? -1 : Native.Integrity(x.Pid)));
+            .Select(x => new DecideWins.HiddenWin(x.Proc, !x.Foreign, x.Foreign ? -1 : Native.Integrity(x.Pid), Config.IsDenied(x.Proc)));
         return new JsonArray(DecideWins.GroupHidden(ws, own, max)
             .Select(g => (JsonNode)new JsonObject { ["process"] = g.Proc, ["windows"] = g.Windows, ["reason"] = g.Reason }).ToArray());
     }
@@ -170,10 +174,11 @@ static partial class Wins
     public static string AllowHint(JsonArray hid)
     {
         var names = string.Join(", ", hid.Select(x => "\"" + (string)x["process"] + "\""));
-        var hint = "add " + names + " to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
-               "(only changeable elevated; read again on the next call, no restart), or an allow_paths rule for programs in a folder " +
-               "normal users cannot write to. The agent runs elevated, so elevated programs " +
-               "(installers) can be operated once they are allowed";
+        var hint = hid.All(x => (string)x["reason"] == DecideWins.ReasonDenied)
+            ? names + " is explicitly blocked by \"deny\" in config.json or a profile config.d\\*.json on the machine"
+            : "add " + names + " (or a wildcard like \"*setup*.exe\") to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
+               "(only changeable elevated; read again on the next call, no restart), or enable allow_children/allow_all in config.json, or add an allow_paths rule. " +
+               "The agent runs elevated, so elevated programs (installers) can be operated once they are allowed";
         if (hid.Any(x => (string)x["reason"] == DecideWins.ReasonForeign))
             hint += ". Note: a process marked other_account_or_higher_integrity runs as another account or at a higher integrity " +
                     "level than the agent (e.g. SYSTEM); allowing it does not help, kraft cannot operate it (UIPI)";

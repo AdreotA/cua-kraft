@@ -143,7 +143,8 @@ static partial class Uia
                 {
                     // Wizard replaced its window with a new HWND between steps: follow it once automatically.
                     if (attempt == 0 && followWindow && te.Code == "window_not_found" && tool != "close"
-                        && te.Extra?["replaced_by"]?["hwnd"] is JsonValue rhv && rhv.TryGetValue<long>(out var repHwnd))
+                        && te.Extra?["replaced_by"] is JsonArray ra && ra.Count == 1
+                        && ra[0] is JsonValue rhv && rhv.TryGetValue<long>(out var repHwnd))
                     {
                         stepArgs["window"] = repHwnd;
                         if (usedDefaultWin) defaultWin = repHwnd;

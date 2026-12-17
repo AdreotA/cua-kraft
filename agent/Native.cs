@@ -544,6 +544,33 @@ static partial class Native
         return d;
     }
 
+    /// Parent, grandparent, ... (up to maxDepth) of a process from one process snapshot, with cycle guard.
+    public static List<(int pid, string exe)> AncestorChain(int pid, int maxDepth = 4)
+    {
+        var chain = new List<(int, string)>();
+        if (pid <= 0 || maxDepth <= 0) return chain;
+        var map = new Dictionary<int, (int parent, string exe)>();
+        var snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
+        if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return chain;
+        try
+        {
+            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+                map[(int)e.th32ProcessID] = ((int)e.th32ParentProcessID, e.szExeFile ?? "");
+        }
+        finally { CloseHandle(snap); }
+        var seen = new HashSet<int> { pid };
+        int cur = pid;
+        for (int i = 0; i < maxDepth && map.TryGetValue(cur, out var info); i++)
+        {
+            int ppid = info.parent;
+            if (ppid <= 0 || !seen.Add(ppid) || !map.TryGetValue(ppid, out var pinfo)) break;
+            chain.Add((ppid, pinfo.exe));
+            cur = ppid;
+        }
+        return chain;
+    }
+
     /// Screen center (indented from the left) of a row of a foreign SysListView32
     public static POINT? ListViewItemPoint(IntPtr lv, int idx)
     {

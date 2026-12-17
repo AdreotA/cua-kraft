@@ -119,7 +119,7 @@ static partial class Tools
             "A path ending at a submenu lists its items. Win32 menu bars open natively with the keyboard (method:\"uia\" forces UIA); " +
             "context menus fall back to a right click on the element in the background.",
             Obj(("window", Any(WinDesc)), ("path", T("array", "menu items, '&' and '...' are ignored")),
-                ("context", Any("open the context menu of this element (" + SelDesc + ")")), ("verify_ms", T("integer", "default 2500")),
+                ("context", Any("open the context menu of this element (" + SelDesc + ")")), ("verify_ms", T("integer", "default 2500, up to 12000 for a busy native menu owner when omitted")),
                 ("keep_open", T("boolean", "path ending at a menu: leave it open (default false)")),
                 ("method", T("string", "uia: open the menu bar via UIA instead of the keyboard"))), "window", "path"),
         Tool("wait", "Wait on the machine (polling every 250 ms) until a window or element appears or disappears.",

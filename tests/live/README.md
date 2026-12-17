@@ -44,7 +44,7 @@ notification codes list view #1600 sent (diagnostics). Controls: date/time picke
 child), editable combo box #1500, minute list #1501 (60 entries), list view #1600 that reacts to user input only (a
 selection after `LVN_KEYDOWN`, `NM_CLICK`; context menu on `NM_RCLICK`, `WM_CONTEXTMENU`/Shift+F10 deliberately not
 handled), list box #1700 (2000 entries), buttons "Start" #1800 / "Delayed OK" #1801 (enabled 2.5 s after Start) /
-"Late window" #1802 (second process, window after 4 s), menu "Extras" > "Slow dialog..." (box after 1.5 s). Start the
+"Late window" #1802 (second process, window after 4 s), menu "Extras" > "Slow dialog..." (box after 4.3 s). Start the
 window as above (the script takes `-Late` for the late process), then:
 
 ```
@@ -54,7 +54,7 @@ tests/live/befunde_062.py <kraft-host>
 17 checks: `set_value` on date/time pickers (the program receives `DTN_DATETIMECHANGE`) and `bad_args`, tab selection,
 editable combo (`in_list`), minute list (`not_found` with all 60 entries, `items_count`), list view selection that the
 program sees as a key press, list box row 1950 of 2000 in under 5 s, wait for a disabled button (`disabled` before Start,
-success after), `window_opened` for a late window, a dialog that appears 1.5 s after the menu command, five `menu` calls
+success after), `window_opened` for a late window, a dialog that appears 4.3 s after the menu command, five `menu` calls
 in a row after a closed dialog. The context menu of list view #1600 is reported as INFO when it does not open: this list
 does not receive posted right clicks (measured 27.11.2026, also from a separate process), while the alarm list of a real
 MFC program opened its context menu that way. Exit code = number of failed checks; child and late windows are closed.

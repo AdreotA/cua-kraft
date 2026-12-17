@@ -447,12 +447,33 @@ static partial class Uia
         // 26.11.2026: "element_gone"/no dialog on the first call, the window came later). Default 1.5 s, with an explicit
         // verify_ms up to that time (before 0.6.2: 0.7 s, then "menu_closed").
         int quietMs = a["verify_ms"] != null ? Math.Max(700, verifyMs - 300) : 1500;
-        var v = WaitEffect(w, before, Math.Max(verifyMs, quietMs + 300), () =>
+        // A disappearing popup does not mean the command handler has returned. Probe only
+        // after the normal quiet period, and never repeat the command. Respect explicit budgets.
+        bool autoWait = a["verify_ms"] == null, busy = false;
+        bool? MenuSettled()
         {
             if (Popups(w.Pid).Count > 0) { closedSince.Reset(); return false; }
             if (!closedSince.IsRunning) closedSince.Start();
-            return closedSince.ElapsedMilliseconds > quietMs ? true : false;
-        }, null);
+            if (closedSince.ElapsedMilliseconds <= quietMs) return false;
+            if (!autoWait) return true;
+            if (!Native.Responsive(w.H, 100))
+            {
+                if (!busy) steps.Add("waiting for busy menu owner");
+                busy = true;
+                return false;
+            }
+            if (!busy) return true;
+            // A dialog can start pumping messages during the probe. Check windows again.
+            busy = false;
+            quietMs = 250;
+            closedSince.Restart();
+            return false;
+        }
+        var watch = Stopwatch.StartNew();
+        var v = WaitEffect(w, before, Math.Max(verifyMs, quietMs + 300), MenuSettled, null);
+        int remaining = 12000 - (int)watch.ElapsedMilliseconds;
+        if (busy && v.Effect == "unchanged" && remaining > 0)
+            v = WaitEffect(w, before, remaining, MenuSettled, null);
         // The command started another program (separate EXE): its window can take seconds (real case: "Configure"
         // started a separate configuration program, kraft reported "unchanged"). Wait for it instead of reporting "menu_closed".
         if (v.Effect != "window_opened" && v.Effect != "window_closed")
@@ -486,6 +507,8 @@ static partial class Uia
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
         if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => !x.IsMenu).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
         if ((v.Effect == "changed" || v.Effect == "unchanged") && !(bool)res["menu_open"]) res["effect"] = "menu_closed";
+        if (busy && v.Effect == "unchanged")
+            res["hint"] = "The menu owner is still busy. Check for a delayed window before repeating the command.";
         HiddenOpened(before, res);
         return res;
     }

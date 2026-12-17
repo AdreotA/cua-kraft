@@ -4,10 +4,11 @@ namespace Kraft;
 static class DecideWins
 {
     public const string ReasonNotAllowed = "not_in_allowlist";
+    public const string ReasonDenied = "denied";
     public const string ReasonForeign = "other_account_or_higher_integrity";
     public const string NameExited = "?(exited)";
 
-    public record HiddenWin(string Proc, bool Opened, int Integrity);
+    public record HiddenWin(string Proc, bool Opened, int Integrity, bool Denied = false);
     public record HiddenGroup(string Proc, int Windows, string Reason);
 
     /// A process kraft cannot open, or that runs at a higher integrity level than the agent, cannot be operated
@@ -15,8 +16,8 @@ static class DecideWins
     public static bool IsForeign(bool opened, int procIntegrity, int ownIntegrity) =>
         !opened || (procIntegrity >= 0 && ownIntegrity >= 0 && procIntegrity > ownIntegrity);
 
-    public static string HiddenReason(bool opened, int procIntegrity, int ownIntegrity) =>
-        IsForeign(opened, procIntegrity, ownIntegrity) ? ReasonForeign : ReasonNotAllowed;
+    public static string HiddenReason(bool opened, int procIntegrity, int ownIntegrity, bool denied = false) =>
+        IsForeign(opened, procIntegrity, ownIntegrity) ? ReasonForeign : denied ? ReasonDenied : ReasonNotAllowed;
 
     /// Name from the process snapshot; null there = the process is gone.
     public static string FallbackName(string snapshotName) => string.IsNullOrEmpty(snapshotName) ? NameExited : snapshotName;
@@ -26,7 +27,8 @@ static class DecideWins
     {
         return ws.GroupBy(w => w.Proc, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => new HiddenGroup(g.Key, g.Count(),
-                g.Any(w => IsForeign(w.Opened, w.Integrity, ownIntegrity)) ? ReasonForeign : ReasonNotAllowed))
+                g.Any(w => IsForeign(w.Opened, w.Integrity, ownIntegrity)) ? ReasonForeign
+                : g.Any(w => w.Denied) ? ReasonDenied : ReasonNotAllowed))
             .Take(max).ToList();
     }
 

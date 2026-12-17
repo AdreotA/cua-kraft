@@ -24,7 +24,10 @@ exit) after a change. Template: [`examples/config.json`](examples/config.json).
 | Key | Default | Meaning |
 |---|---|---|
 | `instance` | `cua-kraft` | Name of pipe (`\\.\pipe\<instance>`), scheduled task (`<instance>-agent`) and folder. Must match the folder name. |
-| `allow` | `[]` | Process names (e.g. `mmc.exe`) whose windows kraft tools may read and operate. |
+| `allow` | `[]` | Process names or wildcard patterns (e.g. `mmc.exe`, `*setup*.exe`, `unins*.exe`) whose windows kraft tools may read and operate. Wildcards need at least 2 literal characters before the extension. |
+| `deny` | `[]` | Process names or wildcard patterns (e.g. `keepass.exe`, `mstsc.exe`) that are **always** blocked — overrides `allow`, `allow_paths`, `allow_children` and `allow_all`. Profiles in `config.d` may only add entries. |
+| `allow_all` | false | Blocklist mode (`config.json` only): allow all processes except those in `deny` (and UIPI-protected SYSTEM processes). Useful for lab/test VMs; `launch` stays separately restricted. |
+| `allow_children` | false | `config.json` only: automatically allow child processes (up to depth 4) spawned by an allowed or `launch`-started process (e.g. an installer unpacking a temp setup), unless in `deny`. |
 | `launch` | `{}` | Name → command line array for the `launch` tool (an entry without arguments can also be started by its full path). Nothing else can be started except by `allow_paths` rules with `launch`. |
 | `idle_minutes` | 15 | Agent exits after this idle time; the bridge restarts it on demand. |
 | `desktop_capture` | true | Allow `screenshot` with `desktop:true`. |
@@ -49,11 +52,12 @@ call and reads them again; no restart). A file that cannot be read keeps the pre
 `allow_paths` rules) and every call reports it until the file is fixed. `instance` and `upstream_pipe` still need a restart.
 
 Rules (enforced at start-up and on every reload; at start-up a violation stops the agent with a message in `logs\agent.log`):
-- `allow` entries are added to the allowlist.
+- `allow` entries (exact names or wildcard patterns) are added to the allowlist.
+- `deny` entries are **added** to the blocklist (overrides `allow`, `allow_paths`, `allow_children`, `allow_all`; a profile can only tighten it).
 - `launch` entries are added; if a name is already taken, the first definition stays and a different second one is reported
   (`launch_ignored` in `windows`, also in the log).
 - `passthrough_deny` entries are **added** to the deny list. A profile can only tighten it, never loosen it.
-- Core switches (`instance`, `upstream_*`, `passthrough`, `desktop_capture`, `recording`, `idle_minutes`, `uia_*`) are only valid
+- Core switches (`instance`, `upstream_*`, `passthrough`, `desktop_capture`, `recording`, `idle_minutes`, `uia_*`, `allow_all`, `allow_children`) are only valid
   in `config.json`.
 - Any other top-level key is a section for an extension (see below).
 

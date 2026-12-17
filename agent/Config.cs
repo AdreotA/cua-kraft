@@ -24,6 +24,16 @@ static class Config
     /// Only tests change it (tests/Kraft.Tests compiles Config.cs into its own assembly); not for extensions.
     public static string Dir { get; internal set; } = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     public static HashSet<string> Allow = new(StringComparer.OrdinalIgnoreCase);
+    /// Wildcard process name patterns from "allow" (e.g. "*setup*.exe").
+    public static List<string> AllowPatterns = new();
+    /// Explicitly blocked process names and wildcard patterns ("deny"): always take precedence over allow, allow_paths,
+    /// allow_children and allow_all. Profiles in config.d may only add entries, never remove them.
+    public static HashSet<string> Deny = new(StringComparer.OrdinalIgnoreCase);
+    public static List<string> DenyPatterns = new();
+    /// Core-only (config.json): allow all processes except those in "deny" (blocklist mode for lab/test VMs).
+    public static bool AllowAll;
+    /// Core-only (config.json): automatically allow child processes spawned by an allowed or launched process (unless denied).
+    public static bool AllowChildren;
     public static Dictionary<string, string[]> Launch = new(StringComparer.OrdinalIgnoreCase);
     /// Path rules (allow_paths) that passed parsing and the stem check, and the refused ones with their reason.
     public static List<Decide.PathRule> AllowPaths = new();
@@ -36,6 +46,10 @@ static class Config
     public static Func<int, string> ImagePath;
     /// Protection check of a matched file (set by the agent to PathGuard.Check; null in tests = refuse).
     public static Func<string, string, bool, string> FileCheck;
+    /// Ancestor chain (parent, grandparent, ...) of a pid for allow_children (set by the agent; null in tests).
+    public static Func<int, List<(int pid, string exe)>> Ancestors;
+    /// Whether a pid was started by kraft's own launch tool (set by the agent; null in tests).
+    public static Func<int, bool> IsLaunchedPid;
     public static int IdleMinutes = 15;
     public static uint UiaConnectionMs = 2000, UiaTransactionMs = 3000;
     public static string Instance = "cua-kraft";
@@ -64,7 +78,8 @@ static class Config
     /// All files read, in order (config.json first, then config.d\*.json), for Sections and the log.
     public static List<(string file, JsonObject json)> Files = new();
     static readonly string[] CoreOnly = { "instance", "upstream_pipe", "upstream_timeout_ms", "desktop_capture", "recording", "passthrough",
-                                          "upstream_path", "upstream_allow_unsigned", "idle_minutes", "uia_connection_ms", "uia_transaction_ms" };
+                                          "upstream_path", "upstream_allow_unsigned", "idle_minutes", "uia_connection_ms", "uia_transaction_ms",
+                                          "allow_all", "allow_children" };
 
     /// Reads config.json and config.d into local values first and publishes them at the end, so a call running in
     /// parallel with a reload sees either the old or the new configuration, never a mix (and a file that cannot be
@@ -78,13 +93,16 @@ static class Config
         var sig = Signature();
         var files = new List<(string file, JsonObject json)>();
         var allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var allowPatterns = new List<string>();
+        var deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var denyPatterns = new List<string>();
         var launch = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         var passDeny = new HashSet<string>(PassDenyDefault, StringComparer.OrdinalIgnoreCase);
         var allowPaths = new List<Decide.PathRule>();
         var ignored = new List<(string, string)>();
         var launchIgnored = new List<(string, string)>();
         string instance = Instance, upstreamPipe = UpstreamPipe, upstreamPath = null;
-        bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = true;
+        bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = true, allowAll = false, allowChildren = false;
         int upstreamTimeout = 180_000, idle = 15;
         uint uiaConn = 2000, uiaTrans = 3000;
         if (File.Exists(path))   // without a file nothing is allowed
@@ -125,6 +143,8 @@ static class Config
             if (j?["desktop_capture"] is JsonNode dc) desktopCapture = dc.GetValue<bool>();
             if (j?["recording"] is JsonNode rec) recording = rec.GetValue<bool>();
             if (j?["passthrough"] is JsonNode pt) passthrough = pt.GetValue<bool>();
+            if (j?["allow_all"] is JsonNode aa) allowAll = aa.GetValue<bool>();
+            if (j?["allow_children"] is JsonNode ac) allowChildren = ac.GetValue<bool>();
             if (j?["passthrough_deny"] is JsonArray pd)
             {
                 passDeny = new(StringComparer.OrdinalIgnoreCase);   // an explicit list replaces the default list (even [])
@@ -134,8 +154,23 @@ static class Config
             // profiles add to the deny list (only tighten, never loosen)
             foreach (var (_, po) in files.Skip(1))
                 if (po["passthrough_deny"] is JsonArray pdx) foreach (var d in pdx) passDeny.Add(d.GetValue<string>());
-            foreach (var (_, fo) in files)
-                foreach (var a in fo["allow"]?.AsArray() ?? new JsonArray()) allow.Add(a.GetValue<string>());
+            foreach (var (fname, fo) in files)
+                foreach (var a in fo["allow"]?.AsArray() ?? new JsonArray())
+                {
+                    var entry = a.GetValue<string>();
+                    if (!Decide.ValidAllowPattern(entry, out var perr))
+                        throw new InvalidDataException(fname + ": allow: " + perr);
+                    if (Decide.HasWildcard(entry)) allowPatterns.Add(entry);
+                    else allow.Add(entry);
+                }
+            foreach (var (fname, fo) in files)
+                foreach (var d in fo["deny"]?.AsArray() ?? new JsonArray())
+                {
+                    var entry = d.GetValue<string>();
+                    if (string.IsNullOrWhiteSpace(entry)) throw new InvalidDataException(fname + ": deny: empty entry");
+                    if (Decide.HasWildcard(entry)) denyPatterns.Add(entry);
+                    else deny.Add(entry);
+                }
             foreach (var (fname, fo) in files)
                 foreach (var r in fo["allow_paths"]?.AsArray() ?? new JsonArray())
                 {
@@ -167,7 +202,9 @@ static class Config
                     }
         }
         // publish: each field is one reference/value write; the sets are complete before they become visible
-        Files = files; Allow = allow; Launch = launch; PassDeny = passDeny; AllowPaths = allowPaths; AllowPathsIgnored = ignored; LaunchIgnored = launchIgnored;
+        Files = files; Allow = allow; AllowPatterns = allowPatterns; Deny = deny; DenyPatterns = denyPatterns;
+        AllowAll = allowAll; AllowChildren = allowChildren;
+        Launch = launch; PassDeny = passDeny; AllowPaths = allowPaths; AllowPathsIgnored = ignored; LaunchIgnored = launchIgnored;
         if (!reload) { Instance = instance; UpstreamPipe = upstreamPipe; }
         UpstreamPath = upstreamPath; UpstreamAllowUnsigned = allowUnsigned;
         UpstreamTimeoutMs = upstreamTimeout; DesktopCapture = desktopCapture; Recording = recording; Passthrough = passthrough;
@@ -180,14 +217,37 @@ static class Config
     public static IEnumerable<(string file, JsonNode value)> Sections(string key) =>
         Files.Where(f => f.json[key] != null).Select(f => (f.file, f.json[key]));
 
-    public static bool Allowed(string proc) => Allow.Contains(proc);
+    public static bool IsDenied(string proc) =>
+        !string.IsNullOrEmpty(proc) && (Deny.Contains(proc) || DenyPatterns.Any(p => Decide.WildcardMatch(p, proc)));
 
-    /// Allowed by name, or by a path rule whose files and folders are protected right now (cached check).
-    public static bool Allowed(string proc, string imagePath) => Allow.Contains(proc) || PathRuleFor(imagePath, false) != null;
+    static bool MatchesAllowName(string proc) =>
+        !string.IsNullOrEmpty(proc) && (Allow.Contains(proc) || AllowPatterns.Any(p => Decide.WildcardMatch(p, proc)));
 
-    /// Allowed process by pid (name, then path).
-    public static bool AllowedPid(int pid, string proc) =>
-        Allow.Contains(proc) || (AllowPaths.Count > 0 && PathRuleFor(ImagePath?.Invoke(pid), false) != null);
+    public static bool Allowed(string proc) => !IsDenied(proc) && (AllowAll || MatchesAllowName(proc));
+
+    /// Allowed by name/wildcard, allow_all, or a path rule whose files and folders are protected right now (cached check).
+    public static bool Allowed(string proc, string imagePath) =>
+        !IsDenied(proc) && (AllowAll || MatchesAllowName(proc) || PathRuleFor(imagePath, false) != null);
+
+    /// Allowed process by pid (deny always wins; then allow_all, name/wildcard, path rule, and optionally allow_children).
+    public static bool AllowedPid(int pid, string proc, string imagePath = null)
+    {
+        if (IsDenied(proc)) return false;
+        if (AllowAll || MatchesAllowName(proc)) return true;
+        if (AllowPaths.Count > 0 && PathRuleFor(imagePath ?? ImagePath?.Invoke(pid), false) != null) return true;
+        if (AllowChildren && pid > 0)
+        {
+            if (IsLaunchedPid?.Invoke(pid) == true) return true;
+            if (Ancestors?.Invoke(pid) is { Count: > 0 } chain)
+                foreach (var (apid, aexe) in chain)
+                {
+                    if (IsDenied(aexe)) return false;
+                    if (IsLaunchedPid?.Invoke(apid) == true || MatchesAllowName(aexe)) return true;
+                    if (AllowPaths.Count > 0 && PathRuleFor(ImagePath?.Invoke(apid), false) != null) return true;
+                }
+        }
+        return false;
+    }
 
     /// First path rule matching the file whose protection check passes; launch: only rules with "launch": true,
     /// checked fresh (no cache) right before starting. reason: why no rule applies (for error messages).
@@ -245,7 +305,10 @@ static class Config
             {
                 Load(true);
                 reloadError = null;
-                Log.Write("config reloaded: allow=" + string.Join(",", Allow) + " allow_paths=" + AllowPaths.Count +
+                Log.Write("config reloaded: allow=" + string.Join(",", Allow.Concat(AllowPatterns)) +
+                          (AllowAll ? " allow_all=true" : "") + (AllowChildren ? " allow_children=true" : "") +
+                          (Deny.Count + DenyPatterns.Count > 0 ? " deny=" + string.Join(",", Deny.Concat(DenyPatterns)) : "") +
+                          " allow_paths=" + AllowPaths.Count +
                           (AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "") +
                           (LaunchIgnored.Count > 0 ? " launch_ignored=[" + string.Join("; ", LaunchIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "") +
                           " launch=" + string.Join(",", Launch.Keys) + " files=" + string.Join(",", Files.Select(f => f.file)));

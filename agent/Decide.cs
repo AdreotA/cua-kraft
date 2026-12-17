@@ -811,4 +811,47 @@ static class Decide
         if (hasWindowClosed) return "window_closed";
         return "changed";
     }
+
+    // ------------------------------------------------------------ allowlist wildcards (allow / deny)
+
+    /// Case-insensitive glob match supporting '*' (any sequence) and '?' (any single char), iterative O(n*m).
+    public static bool WildcardMatch(string pattern, string text)
+    {
+        if (string.IsNullOrEmpty(pattern) || text == null) return false;
+        int p = 0, t = 0, star = -1, match = 0;
+        while (t < text.Length)
+        {
+            if (p < pattern.Length && (pattern[p] == '?' || char.ToLowerInvariant(pattern[p]) == char.ToLowerInvariant(text[t])))
+            { p++; t++; }
+            else if (p < pattern.Length && pattern[p] == '*')
+            { star = p++; match = t; }
+            else if (star >= 0)
+            { p = star + 1; t = ++match; }
+            else return false;
+        }
+        while (p < pattern.Length && pattern[p] == '*') p++;
+        return p == pattern.Length;
+    }
+
+    public static bool HasWildcard(string s) => s != null && (s.Contains('*') || s.Contains('?'));
+
+    /// Validates a process name or wildcard pattern for "allow". Plain names are always accepted; wildcard patterns
+    /// must keep at least 2 literal characters in the base name (before the last '.') so a profile cannot smuggle in
+    /// "*" or "*.exe" (use allow_all: true in config.json instead).
+    public static bool ValidAllowPattern(string pattern, out string error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(pattern)) { error = "empty entry"; return false; }
+        if (!HasWildcard(pattern)) return true;
+        if (pattern.Contains('\\') || pattern.Contains('/')) { error = "allow pattern must be a file name, not a path (use allow_paths)"; return false; }
+        int dot = pattern.LastIndexOf('.');
+        var stem = dot > 0 ? pattern[..dot] : pattern;
+        int literals = stem.Count(c => c != '*' && c != '?' && c != '.');
+        if (literals < 2)
+        {
+            error = "wildcard pattern '" + pattern + "' is too broad (needs at least 2 literal characters before the extension; use allow_all: true in config.json)";
+            return false;
+        }
+        return true;
+    }
 }

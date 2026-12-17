@@ -10,6 +10,11 @@ Faster multi-step GUI operation with fewer roundtrips and lower per-action overh
 - `read` option `compact: true`: omits empty layout containers (`Pane`, `Group`, `Image`, `TitleBar`, ...) and flattens depth while keeping interactive controls, values, layout labels and non-empty `Text`.
 - `act` option `verify` (`"full"` | `"fast"` | `"none"`): `"fast"` skips the post-change close-grace pause and outside-field `reacted` polling on `set_value`/`type`; `"none"` fires and returns immediately (`effect: "sent"`).
 - `wait` options `any` (1 to 20 conditions: `element` with optional `gone`/`enabled`, `window_opened`, `window_closed`, `changed`) and `enabled` on single-element waits, eliminating polling loops on progress screens and wizards.
+- Flexible allowlist modes in `config.json` (default unchanged: strict allowlist):
+  - `allow_all: true` (core-only) enables blocklist mode for lab/test VMs; `launch` stays separately restricted.
+  - `deny` (in `config.json` and additive in `config.d` profiles) blocks process names or wildcard patterns with highest precedence over `allow`, `allow_paths`, `allow_children` and `allow_all` (reported as reason `denied` in `windows.hidden` and `not_allowed`).
+  - `allow_children: true` (core-only) automatically allows descendants (up to depth 4) of allowed or `launch`-started processes (such as temp child setups unpacked by an installer), unless denied.
+  - Wildcard patterns (`*`, `?`) in `allow` (requiring at least 2 literal characters before the extension, e.g. `*setup*.exe`, `unins*.exe`, `is-*.tmp`).
 
 ### Changed
 - Adaptive polling intervals in `WaitEffect`, `Ready` and `wait` start faster for responsive Win32 dialogs and back off gradually; the post-change close-grace window is shortened from 600 ms to 350 ms in full mode (0 ms in fast mode).

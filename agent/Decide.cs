@@ -6,15 +6,28 @@ static class Decide
     public static bool PreferWindowCapture(string method, int sessionState) =>
         method == "auto" && sessionState == 4; // WTSDisconnected
 
-    // A painted title bar can make an otherwise black PrintWindow result look complete.
-    public static bool BlackClient(int width, int height, Func<int, int, int> rgb)
+    // A painted title bar can make an otherwise black, white (WPF), or uniform PrintWindow result look complete.
+    public static bool UniformClient(int width, int height, Func<int, int, int> rgb, out int color)
     {
+        color = 0;
         if (width < 16 || height < 16) return false;
+        int first = rgb(width / 80, height / 80) & 0xffffff;
         for (int y = 0; y < 40; y++)
             for (int x = 0; x < 40; x++)
-                if ((rgb((2 * x + 1) * width / 80, (2 * y + 1) * height / 80) & 0xffffff) != 0)
+                if ((rgb((2 * x + 1) * width / 80, (2 * y + 1) * height / 80) & 0xffffff) != first)
                     return false;
+        color = first;
         return true;
+    }
+
+    public static bool BlackClient(int width, int height, Func<int, int, int> rgb) =>
+        UniformClient(width, height, rgb, out int color) && color == 0;
+
+    public static string UniformClientCheck(int rgb)
+    {
+        int c = rgb & 0xffffff;
+        string shade = c == 0 ? "black" : c == 0xffffff ? "white" : $"uniform (#{c:x6})";
+        return $"Sampled client area is {shade}; window content may be missing";
     }
 
     /// Name comparison as a user reads it: without "&" accelerators, without "\t shortcut", without trailing "..."/"…",
@@ -928,4 +941,8 @@ static class Decide
 
     public static bool IsComboBoxClass(string cls) =>
         cls != null && cls.Contains("ComboBox", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsReadOnlyEdit(string cls, long style) =>
+        (style & 0x800 /* ES_READONLY */) != 0 &&
+        (IsEditClass(cls) || (cls != null && cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)));
 }

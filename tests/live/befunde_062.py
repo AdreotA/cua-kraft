@@ -142,6 +142,23 @@ r = call("find", {"window": main, "target": {"aid": "1501"}})
 m = (r.get("matches") or [{}])[0]
 check("minute: find reports items_count 60", m.get("items_count") == 60, short(m, "items_count", "role"))
 
+# ---- combo box that reacts only to CBN_SELENDOK (enabling dependent field #1503)
+r = act({"aid": "1502"}, "select", value="Trigger")
+got = react("combo1502 ok = Trigger")
+m3 = (call("find", {"window": main, "target": {"aid": "1503"}}).get("matches") or [{}])[0]
+r3 = act({"aid": "1503"}, "set_value", text="ok")
+check("combo1502: CBN_SELENDOK enables dependent edit #1503",
+      not r.get("_isError") and got == "combo1502 ok = Trigger" and m3.get("enabled") is not False and not r3.get("_isError"),
+      short(r, "effect", "method", "error") + " react=" + repr(got) + " #1503=" + short(r3, "effect", "code"))
+
+# ---- read-only edit field must return read_only and keep its text
+r = act({"aid": "1504"}, "set_value", text="changed")
+r2 = act({"aid": "1504"}, "type", text="changed")
+m4 = (call("find", {"window": main, "target": {"aid": "1504"}}).get("matches") or [{}])[0]
+check("readonly edit: set_value and type return read_only without overwriting",
+      r.get("code") == "read_only" and r2.get("code") == "read_only" and m4.get("value") == "fixed",
+      "sv=" + short(r, "code") + " tp=" + short(r2, "code") + " val=" + repr(m4.get("value")))
+
 # ---- list view that reacts to mouse click only
 r = act({"role": "ListItem", "name": "B3", "within": {"aid": "1600"}}, "select")
 got = react("key B3")

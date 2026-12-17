@@ -13,6 +13,8 @@
 #   Tab control #1400 (plain child, no property sheet) "General", "Network", "Extras"; TCN_SELCHANGE -> "tab = <name>"
 #   ComboBox #1500 (editable, CBS_DROPDOWN): CBN_SELCHANGE -> "combo1500 sel = ..", CBN_EDITCHANGE -> "combo1500 edit = .."
 #   ComboBox #1501 (drop-down list) "00".."59": CBN_SELCHANGE -> "minute = .."
+#   ComboBox #1502 (drop-down list) "None", "Trigger": reacts ONLY to CBN_SELENDOK (code 9), enabling Edit #1503 -> "combo1502 ok = .."
+#   Edit #1504 (ES_READONLY, "fixed"): set_value/type must report read_only without overwriting it
 #   ListView #1600 "B1".."B5": reacts ONLY to user input: NM_CLICK ("click B<n>"), a selection after LVN_KEYDOWN ("key B<n>") and NM_RCLICK (TrackPopupMenu: Details, Remove (grayed),
 #     More > Info A, Info B -> "ctx <name> B<n>"); LVN_ITEMCHANGED and WM_CONTEXTMENU (Shift+F10) are deliberately not handled
 #   ListBox #1700 with 2000 entries "0001".."2000": LBN_SELCHANGE -> "lb = <text>"
@@ -94,7 +96,7 @@ public static class KraftTestWindow
     const uint WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_BORDER = 0x00800000, WS_VSCROLL = 0x00200000, WS_TABSTOP = 0x00010000,
         WS_OVERLAPPEDWINDOW = 0x00CF0000;
     static WndProc keep;
-    static IntPtr main, info, lv1, react, btnDelayed;
+    static IntPtr main, info, lv1, react, btnDelayed, editSelEndOk;
     static string lastSel1500 = "";
     static readonly string[] tabNames = { "General", "Network", "Extras" };
     static string scriptPath;
@@ -239,6 +241,12 @@ public static class KraftTestWindow
                 if (sb.ToString() != lastSel1500) React("combo1500 edit = " + sb);
             }
             else if (id == 1501 && code == 1) React("minute = " + ComboSel(l));
+            else if (id == 1502 && code == 9 /* CBN_SELENDOK */)
+            {
+                string s = ComboSel(l);
+                EnableWindow(editSelEndOk, s == "Trigger");
+                React("combo1502 ok = " + s);
+            }
             else if (id == 1700 && code == 1 /* LBN_SELCHANGE */)
             {
                 int sel = (int)SendMessageW(l, 0x0188 /* LB_GETCURSEL */, IntPtr.Zero, IntPtr.Zero);
@@ -330,6 +338,11 @@ public static class KraftTestWindow
             foreach (var s in new[] { "1 All", "10 testint", "11 XBC_Test" }) SendMessageW(ce, 0x0143, IntPtr.Zero, s);
             var cm = Ctl("ComboBox", "", WS_VSCROLL | WS_TABSTOP | 0x3 /* CBS_DROPDOWNLIST */, 930, 130, 70, 300, 1501);
             for (int i = 0; i < 60; i++) SendMessageW(cm, 0x0143, IntPtr.Zero, i.ToString("D2"));
+            var cs = Ctl("ComboBox", "", WS_VSCROLL | WS_TABSTOP | 0x3 /* CBS_DROPDOWNLIST */, 10, 420, 140, 150, 1502);
+            foreach (var s in new[] { "None", "Trigger" }) SendMessageW(cs, 0x0143, IntPtr.Zero, s);
+            SendMessageW(cs, 0x014E, (IntPtr)0, IntPtr.Zero);
+            editSelEndOk = Ctl("Edit", "", WS_TABSTOP | 0x08000000 /* WS_DISABLED */ | 0x80, 160, 420, 120, 22, 1503);
+            Ctl("Edit", "fixed", WS_TABSTOP | 0x800 /* ES_READONLY */ | 0x80, 290, 420, 100, 22, 1504);
             List(1600, 740, 170, 260, 150, new[] { "B1", "B2", "B3", "B4", "B5" });
             var lb = Ctl("ListBox", "", WS_BORDER | WS_VSCROLL | WS_TABSTOP | 0x1 /* LBS_NOTIFY */, 740, 330, 120, 200, 1700);
             for (int i = 1; i <= 2000; i++) SendMessageW(lb, 0x0180 /* LB_ADDSTRING */, IntPtr.Zero, i.ToString("D4"));

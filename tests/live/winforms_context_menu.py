@@ -61,7 +61,10 @@ r = call("menu", {"window": H, "path": ["File"]})
 print("INFO menu bar: path [File] (known limit: opens the menu, lists no entries) | " + json.dumps({"effect": r.get("effect"), "items": r.get("items")}))
 for path, want in ((["File", "Open"], "ctx Open"), (["File", "Recent", "Report"], "ctx Report")):
     r = call("menu", {"window": H, "path": path})
-    check("menu bar: " + " > ".join(path), not r["_isError"] and (react() or "").startswith(want), {"react": react(), **r})
+    got = react()
+    # These commands only update the label. An open drop-down is not a new dialog.
+    check("menu bar: " + " > ".join(path), not r["_isError"] and r.get("effect") != "window_opened"
+          and (got or "").startswith(want), {"react": got, **r})
 r = call("menu", {"window": H, "context": {"role": "ListItem", "name": "one.wav"}, "path": ["No such entry"]})
 check("missing entry names the available ones", r.get("code") == "not_found" and "Delete file" in (r.get("available") or []), r)
 check("no menu left open", len(forms()) == 1, forms())

@@ -98,6 +98,7 @@ public class FastGuiTests
         Assert.DoesNotContain("record", Decide.BatchAllowedTools);
 
         Assert.Equal("fast", Decide.BatchStepVerify("act", batchFast: true, stepIndex: 0, lastActIndex: 2, stepHasVerify: false));
+        Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 1, lastActIndex: 2, stepHasVerify: false, nextUsesOpened: true));
         Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false));
         Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 0, lastActIndex: 2, stepHasVerify: true));
         Assert.Null(Decide.BatchStepVerify("act", batchFast: false, stepIndex: 0, lastActIndex: 2, stepHasVerify: false));
@@ -117,5 +118,18 @@ public class FastGuiTests
         Assert.Equal("changed", Decide.WaitAnyKind(false, false, false, true));
         Assert.Null(Decide.WaitAnyKind(false, false, false, false));
         Assert.Null(Decide.WaitAnyKind(true, true, false, false));
+    }
+
+    [Fact]
+    public void WinForms_control_classes_are_recognized_for_fast_native_paths()
+    {
+        Assert.True(Decide.IsEditClass("Edit"));
+        Assert.True(Decide.IsEditClass("WindowsForms10.EDIT.app.0.141b42a_r6_ad1"));
+        Assert.False(Decide.IsEditClass("Static"));
+        Assert.True(Decide.IsButtonClass("Button"));
+        Assert.True(Decide.IsButtonClass("WindowsForms10.BUTTON.app.0.141b42a_r6_ad1"));
+        Assert.False(Decide.IsButtonClass("Edit"));
+        Assert.True(Decide.IsComboBoxClass("ComboBox"));
+        Assert.True(Decide.IsComboBoxClass("WindowsForms10.COMBOBOX.app.0.141b42a_r6_ad1"));
     }
 }

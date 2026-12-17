@@ -1,0 +1,121 @@
+using Kraft;
+using Xunit;
+
+namespace Kraft.Tests;
+
+public class FastGuiTests
+{
+    [Theory]
+    [InlineData(null, "full")]
+    [InlineData("", "full")]
+    [InlineData("full", "full")]
+    [InlineData("FAST", "fast")]
+    [InlineData("none", "none")]
+    [InlineData("bogus", null)]
+    public void ParseVerifyMode_handles_valid_and_invalid(string input, string expected)
+    {
+        Assert.Equal(expected, Decide.ParseVerifyMode(input));
+    }
+
+    [Fact]
+    public void Fast_mode_skips_close_grace_and_reaction_check()
+    {
+        Assert.Equal(0, Decide.CloseGraceMs("fast"));
+        Assert.True(Decide.CloseGraceMs("full") > 0);
+        Assert.False(Decide.CheckReaction("fast"));
+        Assert.True(Decide.CheckReaction("full"));
+    }
+
+    [Fact]
+    public void Adaptive_polling_starts_fast_and_backs_off()
+    {
+        Assert.True(Decide.EffectPollMs(0) < Decide.EffectPollMs(500));
+        Assert.True(Decide.EffectPollMs(500) < Decide.EffectPollMs(1500));
+        Assert.True(Decide.SigIntervalMs(100, "fast") < Decide.SigIntervalMs(100, "full"));
+        Assert.True(Decide.ReadyPollMs(0) < Decide.ReadyPollMs(1000));
+        Assert.True(Decide.ReadyPollMs(1000) < Decide.ReadyPollMs(3000));
+        Assert.True(Decide.WaitPollMs(0) < Decide.WaitPollMs(1500));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("auto", "auto")]
+    [InlineData("DIFF", "diff")]
+    [InlineData("tree", "tree")]
+    [InlineData("compact", "compact")]
+    [InlineData("weird", "invalid")]
+    public void ParseAfterRead_handles_modes(string input, string expected)
+    {
+        Assert.Equal(expected, Decide.ParseAfterRead(input));
+    }
+
+    [Fact]
+    public void AfterReadFullTree_switches_on_major_page_change()
+    {
+        Assert.True(Decide.AfterReadFullTree("tree", true, 20, 1, 0));
+        Assert.True(Decide.AfterReadFullTree("compact", true, 20, 1, 0));
+        Assert.False(Decide.AfterReadFullTree("diff", true, 20, 18, 0));
+        Assert.True(Decide.AfterReadFullTree("auto", false, 20, 0, 0));
+        Assert.False(Decide.AfterReadFullTree("auto", true, 20, 2, 1));   // 15% changed -> diff
+        Assert.True(Decide.AfterReadFullTree("auto", true, 20, 10, 3));   // 65% changed -> full tree (wizard page turn)
+    }
+
+    [Fact]
+    public void CompactKeep_filters_layout_wrappers_and_keeps_controls_and_text()
+    {
+        Assert.True(Decide.CompactKeep("Window", "Setup", isRoot: true, false, false));
+        Assert.True(Decide.CompactKeep("Button", "Next >", false, true, false));
+        Assert.True(Decide.CompactKeep("Edit", "Path", false, false, true));
+        Assert.True(Decide.CompactKeep("Text", "Welcome to Setup", false, false, false));
+        Assert.False(Decide.CompactKeep("Text", "   ", false, false, false));
+        Assert.False(Decide.CompactKeep("Pane", "", false, false, false));
+        Assert.False(Decide.CompactKeep("Group", "Options", false, false, false));
+        Assert.False(Decide.CompactKeep("Image", "Banner", false, false, false));
+        Assert.False(Decide.CompactKeep("TitleBar", "", false, false, false));
+        Assert.True(Decide.CompactKeep("Custom", "Toggle", false, hasInteractivePattern: true, false));
+    }
+
+    [Fact]
+    public void CompactDepths_flattens_omitted_containers()
+    {
+        // 0: Window (kept) -> 1: Pane (skip) -> 2: Group (skip) -> 3: Button (kept)
+        //                                                       -> 4: List (kept) -> 5: ListItem (kept)
+        var parents = new[] { -1, 0, 1, 2, 2, 4 };
+        var kept = new[] { true, false, false, true, true, true };
+        var depths = Decide.CompactDepths(parents, kept);
+        Assert.Equal(new[] { 0, 1, 1, 1, 1, 2 }, depths);
+    }
+
+    [Fact]
+    public void Batch_helpers_enforce_allowed_tools_fast_defaults_and_budget()
+    {
+        Assert.Contains("act", Decide.BatchAllowedTools);
+        Assert.Contains("wait", Decide.BatchAllowedTools);
+        Assert.Contains("verify", Decide.BatchAllowedTools);
+        Assert.DoesNotContain("batch", Decide.BatchAllowedTools);
+        Assert.DoesNotContain("screenshot", Decide.BatchAllowedTools);
+        Assert.DoesNotContain("record", Decide.BatchAllowedTools);
+
+        Assert.Equal("fast", Decide.BatchStepVerify("act", batchFast: true, stepIndex: 0, lastActIndex: 2, stepHasVerify: false));
+        Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 2, lastActIndex: 2, stepHasVerify: false));
+        Assert.Null(Decide.BatchStepVerify("act", batchFast: true, stepIndex: 0, lastActIndex: 2, stepHasVerify: true));
+        Assert.Null(Decide.BatchStepVerify("act", batchFast: false, stepIndex: 0, lastActIndex: 2, stepHasVerify: false));
+        Assert.Null(Decide.BatchStepVerify("read", batchFast: true, stepIndex: 0, lastActIndex: 2, stepHasVerify: false));
+
+        Assert.Equal(10_000, Decide.BatchBudget(Array.Empty<int>()));
+        Assert.Equal(35_000, Decide.BatchBudget(new[] { 10_000, 20_000 }));
+        Assert.Equal(300_000, Decide.BatchBudget(new[] { 200_000, 200_000 }));
+    }
+
+    [Fact]
+    public void WaitAnyKind_requires_exactly_one_condition()
+    {
+        Assert.Equal("element", Decide.WaitAnyKind(true, false, false, false));
+        Assert.Equal("window_opened", Decide.WaitAnyKind(false, true, false, false));
+        Assert.Equal("window_closed", Decide.WaitAnyKind(false, false, true, false));
+        Assert.Equal("changed", Decide.WaitAnyKind(false, false, false, true));
+        Assert.Null(Decide.WaitAnyKind(false, false, false, false));
+        Assert.Null(Decide.WaitAnyKind(true, true, false, false));
+    }
+}

@@ -77,7 +77,7 @@ def call(name, a):
                                   "secret_sha256": sec[0] if sec else None, "secret_len": sec[1] if sec else None})]}
     if name == "read" and a.get("note"):
         return {"content": [text({"tool": name, "args": a}), {"type": "text", "text": "cua-kraft: configuration changed but cannot be read"}]}
-    if name in ("ro_probe", "windows", "read", "find", "wait", "act"):
+    if name in ("ro_probe", "windows", "read", "find", "wait", "act", "batch"):
         return {"content": [text({"tool": name, "pid": pid, "calls": S.calls, "args": a})]}
     if name == "verify":
         ok = a.get("ok", True)

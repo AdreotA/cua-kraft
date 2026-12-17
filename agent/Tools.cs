@@ -6,8 +6,9 @@ static partial class Tools
 {
     public const string Instructions =
         "cua-kraft: operate Windows GUIs via UI Automation, without mouse and without focus changes. " +
-        "Flow: windows -> read (bounded, returns IDs like e12) -> act/menu with target (ID or {name,role,aid}) -> " +
-        "check the result 'effect' (changed, window_opened, window_closed, unchanged, already). " +
+        "Fast workflow: windows -> read (use compact:true for wizards/dialogs) -> batch (group all inputs + Next/OK on a page with fast:true and after_read:\"auto\") " +
+        "or act/menu with after_read:\"auto\" (returns the next page or diff with fresh IDs in the same call). " +
+        "Avoid taking screenshots in an action loop: use read/after_read to inspect UI state, wait (with any:[...]) instead of polling, and record for documentation images. " +
         "kraft tools only operate programs from the allowlist on the machine. Password values are never returned. " +
         "Images: screenshot (window or desktop, JPEG/PNG, physical pixels, rect + scale for conversion).";
 
@@ -16,7 +17,7 @@ static partial class Tools
         "unchanged; the kraft allowlist does NOT apply to them. Exception: desktop x/y without capture_id are always treated " +
         "as real screen pixels (even after a downscaled get_desktop_state; coordinates from such an image only with capture_id).";
 
-    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "verify", "close", "launch", "kill", "screenshot", "probe", "record" };
+    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "verify", "batch", "close", "launch", "kill", "screenshot", "probe", "record" };
     /// Core tools and tools from agent/ext (IKraftTool)
     public static bool Own(string name) => CoreNames.Contains(name) || Extensions.Tools.ContainsKey(name);
 
@@ -74,8 +75,9 @@ static partial class Tools
                 ("max_depth", T("integer", "default 30")), ("offset", T("integer", "skip the first n children of the root (page through lists)")),
                 ("timeout_ms", T("integer", "default 4000, max 20000")), ("rects", T("boolean", "append screen rectangles (physical pixels)")),
                 ("format", T("string", "text (default) or json")),
+                ("compact", T("boolean", "omit empty layout containers (Pane, Group, Image, TitleBar) and flatten depth; keeps interactive controls, values and non-empty Text")),
                 ("since", T("string", "snapshot ID from an earlier read of this window (\"s12\") or \"latest\": only the changes (+ new, ~ changed, - removed); " +
-                    "unchanged and changed elements keep their IDs, new ones get new IDs, removed IDs expire. Needs the same within/offset/view/max_*/rects as that read")),
+                    "unchanged and changed elements keep their IDs, new ones get new IDs, removed IDs expire. Needs the same within/offset/view/max_*/rects/compact as that read")),
                 ("collect", Any("virtualized list (web pages render only the visible rows): role of the rows, e.g. \"ListItem\" or \"Button\"; scrolls the list in within " +
                     "from the first to the last row and returns all rows in order (rows, gaps). Moves the scroll position; timeout_ms max 60000")),
                 ("native", T("boolean", "Win32 child windows only, without UIA (class, control ID, text, combo entries): for windows whose UIA hangs (uia_timeout); automatic while a pending_call blocks the program"))), "window"),
@@ -110,7 +112,10 @@ static partial class Tools
                 ("secret", T("boolean", "text is secret: not read back and never logged")),
                 ("method", T("string", "invoke forces UIA Invoke instead of WM_COMMAND for Win32 buttons")),
                 ("fallback", T("string", "auto: on 'unchanged' try a second way (BM_CLICK/DoDefaultAction)")),
+                ("verify", T("string", "full (default) | fast (skip close-grace and outside-field reaction polling) | none (send and return without waiting)")),
                 ("verify_ms", T("integer", "time to wait for the effect, default 2500")),
+                ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or newly opened dialog) with fresh IDs to this response")),
+                ("compact", T("boolean", "use compact read when after_read is set")),
                 ("timeout_ms", T("integer", "search and wait for an enabled target, default 10000, max 120000")),
                 ("late_window_ms", T("integer", "invoke started a program: wait this long for its window, default 12000"))), "window", "target", "action"),
         Tool("menu", "Menu path in ONE call: menu bar (path[0] = menu) or context menu of an element (context). Example path [\"Action\",\"All Tasks\",\"Export...\"] (labels in the UI language). " +
@@ -121,10 +126,24 @@ static partial class Tools
             Obj(("window", Any(WinDesc)), ("path", T("array", "menu items, '&' and '...' are ignored")),
                 ("context", Any("open the context menu of this element (" + SelDesc + ")")), ("verify_ms", T("integer", "default 2500, up to 12000 for a busy native menu owner when omitted")),
                 ("keep_open", T("boolean", "path ending at a menu: leave it open (default false)")),
-                ("method", T("string", "uia: open the menu bar via UIA instead of the keyboard"))), "window", "path"),
-        Tool("wait", "Wait on the machine (polling every 250 ms) until a window or element appears or disappears.",
+                ("method", T("string", "uia: open the menu bar via UIA instead of the keyboard")),
+                ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or opened dialog) with fresh IDs")),
+                ("compact", T("boolean", "use compact read when after_read is set"))), "window", "path"),
+        Tool("wait", "Wait on the machine (adaptive polling, no LLM roundtrips) until a window/element appears, disappears or becomes enabled, or until any condition in 'any' holds.",
             Obj(("window", Any(WinDesc)), ("element", Any(SelDesc)), ("gone", T("boolean", "wait for disappearance")),
-                ("timeout_ms", T("integer", "default 10000, max 60000"))), "window"),
+                ("enabled", T("boolean", "with element and !gone: wait until the element's enabled state matches")),
+                ("any", T("array", "wait until ANY condition holds (1-20 entries); each entry has exactly one of: {element, gone?, enabled?}, {window_opened: true|{process,title,title_contains,class}}, {window_closed: true}, {changed: true}")),
+                ("after_read", T("string", "auto | diff | tree | compact: attach the window read once the condition is met")),
+                ("compact", T("boolean", "use compact read when after_read is set")),
+                ("timeout_ms", T("integer", "default 10000, max 60000")))),
+        Tool("batch", "Run multiple core kraft steps (act, wait, verify, menu, read, find, close, launch, kill, windows) in ONE call on the machine. Stops on the first error or failed verify and returns all results so far plus optional after_read.",
+            Obj(("window", Any("Optional default " + WinDesc + " inherited by steps that omit window; a step may also set window:\"opened\" to target the window opened by an earlier step")),
+                ("steps", T("array", "1 to 50 objects: {tool: \"act\"|\"wait\"|\"verify\"|..., args: {...}}")),
+                ("fast", T("boolean", "default false: when true, intermediate act steps (before the last act) use verify:\"fast\" unless they set verify explicitly")),
+                ("after_read", T("string", "auto | diff | tree | compact: attach the final window read (also on failure, for immediate diagnosis)")),
+                ("compact", T("boolean", "use compact read when after_read is set")),
+                ("follow_window", T("boolean", "default true: if a wizard replaces its window handle (replaced_by), follow the new handle automatically")),
+                ("stop_on_error", T("boolean", "default true: stop at the first error or failed verify"))), "steps"),
         Tool("verify", "Check conditions in ONE call without operating anything; ok:false is a normal result (failed = number of unmet checks). " +
             "checks: list of objects with exactly one condition each: {element: <target as in act>, exists|enabled|selected|focused: bool}, " +
             "{element, value|value_contains|name: text}, {element, toggle: on|off|mixed}, {window_open|window_closed: {title|title_contains|process}} (top-level windows of allowed programs). " +
@@ -137,6 +156,8 @@ static partial class Tools
         Tool("launch", "Start an allowed program (names from config.json 'launch', or path: a file matching an allow_paths rule with launch:true, e.g. an installer); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
             Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("path", T("string", "full path of an .exe allowed by allow_paths (instead of name)")),
                 ("wait_title", T("string", "wait until the window title contains this text (browser page loaded), within timeout_ms")),
+                ("after_read", T("string", "auto | diff | tree | compact: attach the initial window read once ready")),
+                ("compact", T("boolean", "use compact read when after_read is set")),
                 ("timeout_ms", T("integer", "default 30000, max 60000")))),
         Tool("kill", "Terminate a self-started process (only pids from launch).", Obj(("pid", T("integer", "pid"))), "pid"),
         Tool("record", "Action recorder. start: from now on every act, menu, close, launch and kill becomes a step with an image of the window " +
@@ -171,16 +192,28 @@ static partial class Tools
             "read" => (a["collect"] != null ? t("timeout_ms", 30000, 60000) : t("timeout_ms", 4000, 20000)) + 3000,
             "find" => t("timeout_ms", 5000, 20000) + 2000,
             // act: wait for a late window (late_window_ms) and the click after a selection without reaction
-            "act" => t("timeout_ms", 10000, 120000) + t("verify_ms", 2500, 15000) * 3 + t("late_window_ms", 12000, 30000) + 6000,
+            "act" => t("timeout_ms", 10000, 120000) + t("verify_ms", 2500, 15000) * 3 + t("late_window_ms", 12000, 30000) + 6000 + (a["after_read"] != null ? 5000 : 0),
             // menu: second attempt after 1.5 s, window of a started program up to 12 s
-            "menu" => t("timeout_ms", 10000, 30000) * 2 + t("verify_ms", 2500, 15000) + 16000,
-            "wait" => t("timeout_ms", 10000, 60000) + 3000,
+            "menu" => t("timeout_ms", 10000, 30000) * 2 + t("verify_ms", 2500, 15000) + 16000 + (a["after_read"] != null ? 5000 : 0),
+            "wait" => t("timeout_ms", 10000, 60000) + 3000 + (a["after_read"] != null ? 5000 : 0),
             "verify" => t("wait_ms", 0, 30000) + 15000,
-            "launch" => t("timeout_ms", 30000, 60000) + 2000,
+            "batch" => BatchBudget(a),
+            "launch" => t("timeout_ms", 30000, 60000) + 2000 + (a["after_read"] != null ? 5000 : 0),
             "screenshot" => 15000,
             _ when Extensions.Tools.TryGetValue(name, out var x) => x.Budget(a),
             _ => 10000,
         };
+    }
+
+    static int BatchBudget(JsonObject a)
+    {
+        var list = new List<int>();
+        if (a["steps"] is JsonArray steps)
+            foreach (var n in steps)
+                if (n is JsonObject st && st.Str("tool") is string tn && Decide.BatchAllowedTools.Contains(tn))
+                    list.Add(Budget(tn, st["args"] as JsonObject ?? new JsonObject()));
+        if (a["after_read"] != null) list.Add(5000);
+        return Decide.BatchBudget(list);
     }
 
     public static JsonObject Run(string name, JsonObject a) => name switch
@@ -192,6 +225,7 @@ static partial class Tools
         "menu" => Uia.Menu(a),
         "wait" => Uia.Wait(a),
         "verify" => Uia.VerifyChecks(a),
+        "batch" => Uia.Batch(a),
         "close" => Uia.Close(a),
         "launch" => Server.Launch(a),
         "kill" => Server.Kill(a),

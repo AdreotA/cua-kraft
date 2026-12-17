@@ -136,9 +136,21 @@ static partial class Uia
 
     public static JsonObject Menu(JsonObject a)
     {
+        var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         menuFired = false;
         winFormsMenus = a["context"] != null;
-        try { return MenuRetry(a); }
+        try
+        {
+            var r = MenuRetry(a);
+            if (afterRead != null)
+            {
+                Win w = null;
+                try { w = Wins.Resolve(a["window"]); } catch (ToolError) { }
+                AttachAfterRead(r, w, afterRead, a.Bool("compact", false));
+            }
+            return r;
+        }
         finally { winFormsMenus = false; }
     }
 

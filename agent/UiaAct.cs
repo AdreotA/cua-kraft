@@ -65,9 +65,17 @@ static partial class Uia
 
     public static JsonObject Act(JsonObject a)
     {
+        var verifyMode = Decide.ParseVerifyMode(a.Str("verify")) ?? throw new ToolError("bad_args", "verify: full | fast | none");
+        var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        bool afterCompact = a.Bool("compact", false);
         var w = Wins.Resolve(a["window"]);
         // UIA to this program is blocked by an earlier call that has not returned (modal dialog): dialog buttons natively
-        if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np) return np;
+        if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np)
+        {
+            if (afterRead != null) AttachAfterRead(np, w, afterRead, afterCompact);
+            return np;
+        }
         var tHung = Stopwatch.StartNew();
         while (true)
         {
@@ -151,13 +159,16 @@ static partial class Uia
         if (hungMs > 0) res["waited_hung_ms"] = hungMs;
         uint clip0 = GetClipboardSequenceNumber();
         // web content: dialogs before the action (a switch or button that asks first opens one inside the page)
-        var dlg0 = action is "invoke" or "toggle" or "set_toggle" ? WebDialogKeys(w) : null;
+        var dlg0 = verifyMode != "none" && action is "invoke" or "toggle" or "set_toggle" ? WebDialogKeys(w) : null;
 
         switch (action)
         {
             case "invoke":
-                sig0 = Signature(w.H);
-                near = NearSignature(w, e);
+                if (verifyMode != "none")
+                {
+                    sig0 = Signature(w.H);
+                    near = NearSignature(w, e);
+                }
                 lastFire = null;
                 method = DoInvoke(e, a.Str("method"));
                 // A slow provider returns within a moment; a modal dialog keeps the call inside the program
@@ -232,7 +243,7 @@ static partial class Uia
                 break;
             case "click":
                 // Mouse messages to the window under the element's centre (Win32 buttons that ignore BN_CLICKED, custom-drawn UIs)
-                sig0 = Signature(w.H);
+                if (verifyMode != "none") sig0 = Signature(w.H);
                 method = DoClick(e, w, res);
                 break;
             case "set_value":
@@ -243,7 +254,7 @@ static partial class Uia
                 var vp = Pat<IUIAutomationValuePattern>(e, PT_Value);
                 var eh = Win32Edit(e);
                 excl = RidKey(e);
-                sigNV0 = Signature(w.H, values: false, excludeRid: excl);
+                if (verifyMode == "full") sigNV0 = Signature(w.H, values: false, excludeRid: excl);
                 var cbh = NativeHwnd(e);
                 var cbc = cbh != IntPtr.Zero ? Native.Class(cbh) : "";
                 if (cbc == "SysDateTimePick32")
@@ -360,7 +371,7 @@ static partial class Uia
                     throw new ToolError("no_pattern", "type works only for Win32 edit fields; for web content and other fields use set_value " +
                         "(background, Value pattern)");
                 excl = RidKey(e);
-                sigNV0 = Signature(w.H, values: false, excludeRid: excl);
+                if (verifyMode == "full") sigNV0 = Signature(w.H, values: false, excludeRid: excl);
                 win32Input = true;
                 Func<string> read = () => Native.GetText(eh);
                 if (!secret) value0 = read();
@@ -408,21 +419,23 @@ static partial class Uia
 
         long actMs = t0.ElapsedMilliseconds;
         var v = method == "none" ? new Verify { Effect = "already" }
-              : unverifiable ? new Verify { Effect = "unverifiable" } : WaitEffect(w, before, verifyMs, want, sig0, near: near);
+              : verifyMode == "none" ? new Verify { Effect = "sent" }
+              : unverifiable ? new Verify { Effect = "unverifiable" }
+              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());
-        if (v.Effect == "unchanged" && action == "invoke" && a.Str("fallback") == "auto" && !pend)
+        if (verifyMode != "none" && v.Effect == "unchanged" && action == "invoke" && a.Str("fallback") == "auto" && !pend)
         {
             // Second path only on request: an undetected effect must not be triggered twice.
             var m2 = DoInvoke(Cached(e), method == "Invoke" ? "bm_click" : "legacy", fallbackOnly: true);
             if (m2 != null)
             {
                 method += " -> " + m2;
-                v = WaitEffect(w, before, verifyMs, null, sig0);
+                v = WaitEffect(w, before, verifyMs, null, sig0, verifyMode: verifyMode);
             }
         }
-        if (v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
+        if (verifyMode != "none" && v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
         {
             // The button started another program whose window takes seconds (real case: "Monitor" in a setup program,
             // window after 5 to 10 s). Wait for it instead of reporting "unchanged".
@@ -471,7 +484,7 @@ static partial class Uia
             v.Effect = "changed";
             res["value_check"] = "the field does not read back the new value, but the window changed: check with read";
         }
-        if ((action == "set_value" || action == "type") && (v.Effect == "changed" || v.Effect == "unverifiable"))
+        if (Decide.CheckReaction(verifyMode) && (action == "set_value" || action == "type") && (v.Effect == "changed" || v.Effect == "unverifiable"))
         {
             // Did the window react to the input (a button enabled, text shown, ...)? Values themselves do not count.
             bool reacted = false;
@@ -506,7 +519,8 @@ static partial class Uia
         res["action"] = action;
         res["method"] = method;
         res["effect"] = v.Effect;
-        res["verified"] = v.Effect != "unchanged" && v.Effect != "unverifiable";
+        res["verified"] = v.Effect != "unchanged" && v.Effect != "unverifiable" && v.Effect != "sent";
+        if (verifyMode != "full") res["verify_mode"] = verifyMode;
         // List rows: what is selected in the list now (check this before an action on "the current selection")
         if (action == "select" && role == "ListItem" && ListItemHandle(e) is var (slv, _) && slv != IntPtr.Zero)
             try { res["list"] = ListState(slv); } catch { }
@@ -528,6 +542,7 @@ static partial class Uia
                 : Decide.UnchangedHint(action, method, WinCtlId(e));
         res["ms"] = t0.ElapsedMilliseconds;
         res["t"] = new JsonObject { ["search"] = searchMs, ["action"] = actMs - searchMs, ["verify"] = verifyDone - actMs, ["rest"] = t0.ElapsedMilliseconds - verifyDone };
+        if (afterRead != null) AttachAfterRead(res, w, afterRead, afterCompact);
         return res;
     }
 

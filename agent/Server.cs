@@ -323,6 +323,9 @@ static class Server
 
     public static JsonObject Launch(JsonObject a)
     {
+        var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        bool afterCompact = a.Bool("compact", false);
         string[] cmd;
         string key;
         if (a.Str("path") is string lp)
@@ -393,6 +396,7 @@ static class Server
                     tr["hint"] = "the window title does not contain \"" + wt + "\" yet (page not loaded?" + (now.Hung ? ", window not responding" : "") + "): take a screenshot or read again";
                 }
                 if (w.Pid != p.Id) tr["handed_off"] = true;
+                if (afterRead != null) Uia.AttachAfterRead(tr, now, afterRead, afterCompact, isNewWindow: true);
                 return tr;
             }
             // the window exists before the program has built its UI: wait (at most 10 s) until UIA answers, so that the
@@ -402,6 +406,7 @@ static class Server
             if (!ready) { r["uia_ready"] = false; r["hint"] = "the program does not answer UI Automation yet (still starting?): wait before read/act"; }
             // the window belongs to another process (the started one handed it over): kill only knows the started pid
             if (w.Pid != p.Id) r["handed_off"] = true;
+            if (afterRead != null && ready) Uia.AttachAfterRead(r, w, afterRead, afterCompact, isNewWindow: true);
             return r;
         }
         bool gone;

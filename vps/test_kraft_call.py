@@ -576,6 +576,21 @@ class Secrets(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(kc("fake", "counter", "{}", "--secret-stdin", daemon=False)[0], 2)
 
+    def test_06_server_side_batch_object_single_rpc(self):
+        stop_all()
+        payload = {"window": {"process": "setup.exe"}, "fast": True, "after_read": "auto",
+                   "steps": [{"tool": "act", "args": {"target": "e1", "action": "invoke"}},
+                             {"tool": "act", "args": {"target": "e2", "action": "invoke"}}]}
+        rc, out, err = kc("fake", "batch", json.dumps(payload), daemon=False)
+        self.assertEqual(rc, 0, err)
+        r = j(out)
+        self.assertIsInstance(r, dict)
+        self.assertEqual(r["tool"], "batch")
+        self.assertEqual(r["result"]["calls"], 1)   # single RPC to server-side batch tool
+        self.assertEqual(len(r["result"]["args"]["steps"]), 2)
+        # invalid batch object (missing steps list) still rejected with exit 2
+        self.assertEqual(kc("fake", "batch", '{"fast":true}', daemon=False)[0], 2)
+
 
 class ZCleanup(unittest.TestCase):
     def test_zz_all_test_daemons_stopped(self):

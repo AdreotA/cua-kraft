@@ -346,6 +346,31 @@ static partial class Native
         return l;
     }
 
+    /// Visible descendant child HWNDs with the given Win32 dialog control ID (used for fast numeric-aid lookup).
+    public static List<IntPtr> ChildrenWithCtrlId(IntPtr parent, int ctlId)
+    {
+        var l = new List<IntPtr>();
+        EnumChildWindows(parent, (h, _) => { if (IsWindowVisible(h) && GetDlgCtrlID(h) == ctlId) l.Add(h); return true; }, IntPtr.Zero);
+        return l;
+    }
+
+    /// Bulk lookup of visible descendant child HWNDs for multiple Win32 dialog control IDs in one EnumChildWindows pass.
+    public static Dictionary<int, List<IntPtr>> ChildrenByCtrlIds(IntPtr parent, HashSet<int> wantIds)
+    {
+        var map = new Dictionary<int, List<IntPtr>>();
+        if (wantIds.Count == 0) return map;
+        EnumChildWindows(parent, (h, _) =>
+        {
+            if (!IsWindowVisible(h)) return true;
+            int id = GetDlgCtrlID(h);
+            if (!wantIds.Contains(id)) return true;
+            if (!map.TryGetValue(id, out var l)) map[id] = l = new();
+            l.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return map;
+    }
+
     /// Rows of a foreign SysListView32 via LVM_GETITEMTEXTW: LVITEM + text buffer in the target process.
     /// For lists whose items the UIA proxy does not return (MMC on Server 2022, measured 2026-10-29) and for the fast
     /// row lookup by name. 64-bit and 32-bit (WOW64) target processes: the LVITEMW layout differs from pszText on.

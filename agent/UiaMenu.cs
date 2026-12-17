@@ -249,10 +249,11 @@ static partial class Uia
         else
         {
             // Menu bar: first path element as a MenuItem under a MenuBar (MMC: command bar)
-            var root = Root(w);
+            var root = Root(w, crSearch);
             IUIAutomationElement top = null;
-            var nodes = Walk(root, 600, 6, 80, 0, dl, out _, e2 => Role(e2) == "MenuItem" && Wins.Norm(S(e2, P_Name)) == Wins.Norm(path[0]));
+            var nodes = Walk(root, 600, 6, 80, 0, dl, out _, e2 => Role(e2) == "MenuItem" && Wins.Norm(S(e2, P_Name)) == Wins.Norm(path[0]), cache: crSearch);
             top = nodes.Select(n => n.E).LastOrDefault(e2 => Role(e2) == "MenuItem" && Wins.Norm(S(e2, P_Name)) == Wins.Norm(path[0]));
+            if (top != null) top = Cached(top);
             bool popupButton = false;
             if (top == null)
             {
@@ -288,8 +289,8 @@ static partial class Uia
                 {
                     // Expand, if needed Invoke (a Win32 menu bar item does not always open on Expand). If OpenSub had to
                     // invoke and no menu appeared, the item was a command: verify that, never invoke a second time.
-                    var p1 = OpenTop(w, top, known, before, steps, path[0], out bool invoked);
-                    if (p1 == null && invoked)
+                    var p1 = OpenTop(w, top, known, before, steps, path[0], out bool invoked, out bool uiaOpened);
+                    if (p1 == null && invoked && !uiaOpened)
                     {
                         // A menu bar entry with ExpandCollapse is a menu, Invoke only opens it: nothing was executed
                         CloseMenus(w);
@@ -320,7 +321,9 @@ static partial class Uia
                 var v1 = WaitEffect(w, before, verifyMs, null, Signature(w.H));
                 return new JsonObject { ["path"] = a["path"].DeepClone(), ["method"] = m, ["effect"] = v1.Effect, ["ms"] = t0.ElapsedMilliseconds };
             }
-            popup = B(top, P_HasExpand) ? OpenTop(w, top, known, before, steps, path[0], out _) : OpenSub(top, w.Pid, known, steps, path[0]);
+            popup = B(top, P_HasExpand)
+                ? OpenTop(w, top, known, before, steps, path[0], out _, out _)
+                : OpenSub(top, w.Pid, known, steps, path[0], out _, before.Select(x => x.H).ToHashSet(), out _);
             start = 1;
             if (popup == null)
             {
@@ -539,14 +542,21 @@ static partial class Uia
             var dl = new Deadline(2500);
             while (next == null && !dl.Over)
             {
-                var cands = Walk(Cached(cur), 200, 4, 100, 0, new Deadline(800), out _).Skip(1).Select(n => n.E).ToList();
-                // WPF popups are separate top-level windows of the same process (not #32768)
-                foreach (var pw in Wins.ForPid(w.Pid).Where(x => !bh.Contains(x.H)))
-                    try { cands.AddRange(Walk(auto.ElementFromHandleBuildCache(pw.H, cr), 300, 12, 100, 0, new Deadline(1500), out _).Select(n => n.E)); } catch { }
                 bool item(IUIAutomationElement x) => Role(x) == "MenuItem" || Role(x) == "Button" || Role(x) == "Hyperlink";
+                var cands = Walk(Cached(cur, crSearch), 200, 4, 100, 0, new Deadline(800), out _, cache: crSearch).Skip(1).Select(n => n.E).ToList();
                 next = cands.FirstOrDefault(x => item(x) && Wins.Norm(S(x, P_Name)) == Wins.Norm(path[i]))
                     ?? cands.FirstOrDefault(x => item(x) && Wins.Norm(S(x, P_Name)).StartsWith(Wins.Norm(path[i])));
-                if (next == null) Thread.Sleep(Decide.FastPollMs(dl.Ms));
+                if (next == null)
+                {
+                    // WPF/WinForms popups can appear as separate top-level windows of the same process (not #32768)
+                    var pcands = new List<IUIAutomationElement>();
+                    foreach (var pw in Wins.ForPid(w.Pid).Where(x => !bh.Contains(x.H)))
+                        try { pcands.AddRange(Walk(auto.ElementFromHandleBuildCache(pw.H, crSearch), 300, 12, 100, 0, new Deadline(1500), out _, cache: crSearch).Select(n => n.E)); } catch { }
+                    next = pcands.FirstOrDefault(x => item(x) && Wins.Norm(S(x, P_Name)) == Wins.Norm(path[i]))
+                        ?? pcands.FirstOrDefault(x => item(x) && Wins.Norm(S(x, P_Name)).StartsWith(Wins.Norm(path[i])));
+                }
+                if (next != null) next = Cached(next);
+                else Thread.Sleep(Decide.FastPollMs(dl.Ms));
             }
             if (next == null)
             {
@@ -664,15 +674,15 @@ static partial class Uia
     /// Open a menu of the menu bar, a second time if the first try showed nothing. Opening executes no command (the entry
     /// has ExpandCollapse = it is a menu). Win32 menu bars of windows in the background did not always open on the first
     /// Expand/Invoke (measured 26.11.2026 with a 32-bit test window and in 0.5.0 as well).
-    static Win OpenTop(Win w, IUIAutomationElement top, HashSet<IntPtr> known, List<Win> before, JsonArray steps, string name, out bool invoked)
+    static Win OpenTop(Win w, IUIAutomationElement top, HashSet<IntPtr> known, List<Win> before, JsonArray steps, string name, out bool invoked, out bool uiaOpened)
     {
         var beforeSet = before.Select(x => x.H).ToHashSet();
-        var p = OpenSub(top, w.Pid, known, steps, name, out invoked, beforeSet, out bool uiaOpened);
+        var p = OpenSub(top, w.Pid, known, steps, name, out invoked, beforeSet, out uiaOpened);
         if (p != null || uiaOpened) return p;
         CloseMenus(w);
         Thread.Sleep(300);
         steps.Add(name + ": second attempt");
-        p = OpenSub(Cached(top), w.Pid, known, steps, name, out var inv2, beforeSet, out _);
+        p = OpenSub(Cached(top), w.Pid, known, steps, name, out var inv2, beforeSet, out uiaOpened);
         invoked |= inv2;
         return p;
     }
@@ -682,6 +692,35 @@ static partial class Uia
 
     static Win OpenSub(IUIAutomationElement item, int pid, HashSet<IntPtr> known, JsonArray steps, string name, out bool invoked) =>
         OpenSub(item, pid, known, steps, name, out invoked, null, out _);
+
+    static Win WaitPopupOrUia(IUIAutomationElement item, int pid, HashSet<IntPtr> known, HashSet<IntPtr> beforeWins,
+                              IUIAutomationExpandCollapsePattern ep, int ms, out bool uiaOpened)
+    {
+        uiaOpened = false;
+        var dl = new Deadline(ms);
+        while (!dl.Over)
+        {
+            var p = Popups(pid).FirstOrDefault(x => !known.Contains(x.H));
+            if (p != null) { Thread.Sleep(30); return p; }
+            // WPF and WinForms MenuStrip drop-downs open via UIA (not #32768): once UIA MenuItem children or a new
+            // non-#32768 process window appear, hand off to UiaMenuPath immediately instead of burning 1.5-6 s waiting.
+            if (beforeWins != null && dl.Ms >= 60)
+            {
+                try
+                {
+                    if (ep == null || (int)ep.CurrentExpandCollapseState == 1 /* Expanded */)
+                    {
+                        bool hasChild = walker.GetFirstChildElementBuildCache(item, crSearch) is { } fc && Role(fc) is "MenuItem" or "Menu" or "Button";
+                        bool hasNewWin = !hasChild && Wins.ForPid(pid).Any(x => !beforeWins.Contains(x.H) && !known.Contains(x.H));
+                        if (hasChild || hasNewWin) { uiaOpened = true; return null; }
+                    }
+                }
+                catch { }
+            }
+            Thread.Sleep(Decide.FastPollMs(dl.Ms));
+        }
+        return null;
+    }
 
     static Win OpenSub(IUIAutomationElement item, int pid, HashSet<IntPtr> known, JsonArray steps, string name, out bool invoked,
                        HashSet<IntPtr> beforeWins, out bool uiaOpened)
@@ -693,34 +732,13 @@ static partial class Uia
         {
             try { Fire(() => ep.Expand()); steps.Add(name + ": Expand"); }
             catch (Exception ex) { steps.Add(name + ": Expand " + ex.GetType().Name); }
-            var dl = new Deadline(1500);
-            while (!dl.Over)
-            {
-                var p = Popups(pid).FirstOrDefault(x => !known.Contains(x.H));
-                if (p != null) { Thread.Sleep(30); return p; }
-                // WPF and WinForms MenuStrip drop-downs open via UIA (not #32768): once Expanded with UIA MenuItem
-                // children or a new non-#32768 window of the process, hand off to UiaMenuPath immediately instead of
-                // burning 6+ seconds waiting for a classic popup and retrying.
-                if (beforeWins != null && dl.Ms >= 60)
-                {
-                    try
-                    {
-                        if ((int)ep.CurrentExpandCollapseState == 1 /* Expanded */)
-                        {
-                            bool hasChild = walker.GetFirstChildElementBuildCache(item, crSearch) is { } fc && Role(fc) is "MenuItem" or "Menu" or "Button";
-                            bool hasNewWin = !hasChild && Wins.ForPid(pid).Any(x => !beforeWins.Contains(x.H) && !known.Contains(x.H));
-                            if (hasChild || hasNewWin) { uiaOpened = true; return null; }
-                        }
-                    }
-                    catch { }
-                }
-                Thread.Sleep(Decide.FastPollMs(dl.Ms));
-            }
+            var p = WaitPopupOrUia(item, pid, known, beforeWins, ep, 1500, out uiaOpened);
+            if (p != null || uiaOpened) return p;
         }
         invoked = true;
         try { var m = DoInvoke(item, null); steps.Add(name + ": " + m); }
         catch (Exception ex) { steps.Add(name + ": Invoke " + ex.GetType().Name); return null; }
-        return WaitPopup(pid, known, 1500);
+        return WaitPopupOrUia(item, pid, known, beforeWins, null, 1500, out uiaOpened);
     }
 
     static Win OpenContext(Win w, IUIAutomationElement e, HashSet<IntPtr> known, JsonArray steps, string how = null)

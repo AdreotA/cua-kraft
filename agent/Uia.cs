@@ -28,7 +28,7 @@ class Node
     public IUIAutomationElement E;
     public int Depth, Parent = -1;
     public List<int> Kids = new();
-    public bool More, Pending, DepthCut;
+    public bool More, Pending, DepthCut, InDoc;
     public string Id, Err;
 }
 
@@ -60,6 +60,7 @@ static partial class Uia
 
     static CUIAutomation8 auto;
     static IUIAutomationCacheRequest cr, crSearch, crSig, crSigNoVal, crLayout;
+    static readonly Dictionary<IUIAutomationCacheRequest, IUIAutomationCacheRequest> kidsCache = new();
     static IUIAutomationTreeWalker walker, rawWalker;
     static object notSup;
 
@@ -69,6 +70,13 @@ static partial class Uia
         foreach (var p in props) c.AddProperty(p);
         c.TreeScope = TreeScope.TreeScope_Element;
         c.AutomationElementMode = AutomationElementMode.AutomationElementMode_Full;
+        // Matching children-batched request for safe containers in Walk(): one ControlView COM call per container.
+        var k = auto.CreateCacheRequest();
+        foreach (var p in props) k.AddProperty(p);
+        k.TreeScope = TreeScope.TreeScope_Element | TreeScope.TreeScope_Children;
+        k.TreeFilter = auto.ControlViewCondition;
+        k.AutomationElementMode = AutomationElementMode.AutomationElementMode_Full;
+        kidsCache[c] = k;
         return c;
     }
 
@@ -81,13 +89,14 @@ static partial class Uia
         notSup = auto.ReservedNotSupportedValue;
         walker = auto.ControlViewWalker;
         rawWalker = auto.RawViewWalker;
+        kidsCache.Clear();
         cr = MakeCache(P_Rid, P_Rect, P_Pid, P_Ctl, P_Name, P_Focus, P_Enabled, P_Aid, P_Cls, P_Pw, P_Hwnd,
             P_HasExpand, P_HasGrid, P_HasInvoke, P_HasScrollItem, P_HasSelItem, P_HasToggle, P_HasValue,
             P_HasWindow, P_Value, P_GridRows, P_Expand, P_Selected, P_Toggle);
         // Lean cache requests avoid querying expensive properties (Value, Rect, pattern availability) during searches and signatures.
         crSearch = MakeCache(P_Rid, P_Ctl, P_Name, P_Aid, P_Cls, P_Hwnd);
-        crSig = MakeCache(P_Rid, P_Ctl, P_Name, P_Toggle, P_Expand, P_Selected, P_Enabled, P_Pw, P_Value);
-        crSigNoVal = MakeCache(P_Rid, P_Ctl, P_Name, P_Toggle, P_Expand, P_Selected, P_Enabled);
+        crSig = MakeCache(P_Rid, P_Ctl, P_Name, P_Cls, P_Toggle, P_Expand, P_Selected, P_Enabled, P_Pw, P_Value);
+        crSigNoVal = MakeCache(P_Rid, P_Ctl, P_Name, P_Cls, P_Toggle, P_Expand, P_Selected, P_Enabled);
         crLayout = MakeCache(P_Rid, P_Ctl, P_Name, P_Rect);
     }
 
@@ -270,7 +279,7 @@ static partial class Uia
     {
         tw ??= walker;
         var cReq = cache ?? cr;
-        var nodes = new List<Node> { new() { E = root, Depth = 0 } };
+        var nodes = new List<Node> { new() { E = root, Depth = 0, InDoc = Role(root) == "Document" } };
         var q = new Queue<int>();
         q.Enqueue(0);
         trunc = null;
@@ -280,12 +289,37 @@ static partial class Uia
             var n = nodes[i];
             if (n.Depth >= maxDepth) { n.DepthCut = true; continue; }
             if (i > 0 && noDescend != null && noDescend(n.E)) { n.Pending = true; continue; }
+            var role = Role(n.E);
+            if (i > 0 && tw != rawWalker && Decide.IsLeafElement(role, S(n.E, P_Cls))) continue;
             if (dl.Over) { trunc = "time"; n.Pending = true; break; }
-            IUIAutomationElement c;
-            try { c = tw.GetFirstChildElementBuildCache(n.E, cReq); }
-            catch (COMException ex) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; }
             int k = 0, skip = i == 0 ? offset : 0, kidMax = kidsOf?.Invoke(n.E) ?? maxKids;
-            while (c != null)
+            bool childInDoc = n.InDoc || role == "Document";
+            if (tw == walker && !n.InDoc && skip == 0 && Decide.BatchChildrenRole(role) && kidsCache.TryGetValue(cReq, out var kReq))
+            {
+                IUIAutomationElementArray arr;
+                try { arr = n.E.BuildUpdatedCache(kReq).GetCachedChildren(); }
+                catch (COMException ex) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; }
+                int len = arr?.Length ?? 0;
+                for (int j = 0; j < len; j++)
+                {
+                    if (dl.Over) { trunc = "time"; break; }
+                    if (nodes.Count >= maxEl) { trunc = "elements"; n.More = true; break; }
+                    if (k >= kidMax) { n.More = true; break; }
+                    var c = arr.GetElement(j);
+                    nodes.Add(new Node { E = c, Depth = n.Depth + 1, Parent = i, InDoc = childInDoc });
+                    n.Kids.Add(nodes.Count - 1);
+                    q.Enqueue(nodes.Count - 1);
+                    k++;
+                    if (stopAt != null && stopAt(c)) { trunc = "found"; return nodes; }
+                }
+                if (trunc != null) break;
+                continue;
+            }
+            IUIAutomationElement c0;
+            try { c0 = tw.GetFirstChildElementBuildCache(n.E, cReq); }
+            catch (COMException ex) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; }
+            var cur = c0;
+            while (cur != null)
             {
                 if (dl.Over) { trunc = "time"; break; }
                 if (nodes.Count >= maxEl) { trunc = "elements"; n.More = true; break; }
@@ -293,13 +327,13 @@ static partial class Uia
                 else
                 {
                     if (k >= kidMax) { n.More = true; break; }
-                    nodes.Add(new Node { E = c, Depth = n.Depth + 1, Parent = i });
+                    nodes.Add(new Node { E = cur, Depth = n.Depth + 1, Parent = i, InDoc = childInDoc });
                     n.Kids.Add(nodes.Count - 1);
                     q.Enqueue(nodes.Count - 1);
                     k++;
-                    if (stopAt != null && stopAt(c)) { trunc = "found"; return nodes; }
+                    if (stopAt != null && stopAt(cur)) { trunc = "found"; return nodes; }
                 }
-                try { c = tw.GetNextSiblingElementBuildCache(c, cReq); }
+                try { cur = tw.GetNextSiblingElementBuildCache(cur, cReq); }
                 catch (COMException ex) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); break; }
             }
             if (trunc != null) break;
@@ -627,6 +661,36 @@ static partial class Uia
     static bool IsRefSelector(JsonNode sel) =>
         sel is JsonValue || (sel as JsonObject)?.Str("ref") != null;
 
+    static List<(IUIAutomationElement e, int depth)> Win32ByAid(Win w, IntPtr scopeHwnd, JsonObject s, int need)
+    {
+        if (scopeHwnd == IntPtr.Zero || !Decide.AllowsWin32AidFastPath(w.Cls)) return null;
+        if (!Decide.TryParseWin32ControlId(s.Str("aid"), out int ctlId)) return null;
+        var hwnds = Native.ChildrenWithCtrlId(scopeHwnd, ctlId);
+        if (hwnds.Count == 0) return null;
+        var hits = new List<(IUIAutomationElement e, int depth)>();
+        var seen = new HashSet<string>();
+        foreach (var ch in hwnds)
+        {
+            IUIAutomationElement el;
+            try { el = auto.ElementFromHandleBuildCache(ch, crSearch); }
+            catch (COMException) { continue; }
+            if (Match(el, s) && (RidKey(el) is not string k || seen.Add(k)))
+            {
+                hits.Add((el, 0));
+                if (hits.Count >= need) break;
+            }
+        }
+        return hits.Count > 0 ? hits : null;
+    }
+
+    static bool SkipInStage1(IUIAutomationElement e, string targetRole)
+    {
+        var r = Role(e);
+        if (ListRoles.Contains(r)) return true;
+        return r == "ScrollBar" && !string.Equals(targetRole, "ScrollBar", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(targetRole, "Thumb", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// Selector: "e12" (ID from read/find) or {name|name_contains|aid|role|class, index, within, ref}.
     /// Stage 1 does not descend into lists/tables (event list with thousands of rows); stage 2 only runs if stage 1 found nothing
     /// or the requested role is a list-only role (ListItem, DataItem, HeaderItem).
@@ -639,10 +703,21 @@ static partial class Uia
         var s = sel as JsonObject ?? throw new ToolError("bad_args", "Selector must be \"e12\" or an object");
         if (s.Str("ref") is string r2) return new() { (FromRefChecked(r2), 0) };
         if (s.Count == 0 || (s.Count == 1 && s["index"] != null)) throw new ToolError("bad_args", "empty selector");
-        IUIAutomationElement root = s["within"] != null ? Scope(w, s["within"], dl) : Root(w, crSearch);
-        bool rowTarget = Decide.DirectListSearchRole(s.Str("role"));
+        IUIAutomationElement root = null;
+        if (s["within"] != null)
+        {
+            root = Scope(w, s["within"], dl);
+            if (Win32ByAid(w, NativeHwnd(root), s, need) is { } aidInScope) return aidInScope;
+        }
+        else if (Win32ByAid(w, w.H, s, need) is { } aidHits)
+        {
+            return aidHits;
+        }
+        root ??= Root(w, crSearch);
+        var reqRole = s.Str("role");
+        bool rowTarget = Decide.DirectListSearchRole(reqRole);
         if (s["within"] != null && NativeListRows(root, s, dl, need) is { } rowsFound) return rowsFound;
-        if (s["within"] == null && s.Str("role") is string rl0 && (string.Equals(rl0, "ListItem", StringComparison.OrdinalIgnoreCase) || string.Equals(rl0, "DataItem", StringComparison.OrdinalIgnoreCase)))
+        if (s["within"] == null && reqRole is string rl0 && (string.Equals(rl0, "ListItem", StringComparison.OrdinalIgnoreCase) || string.Equals(rl0, "DataItem", StringComparison.OrdinalIgnoreCase)))
         {
             // Row of a Win32 list view without within: the row texts natively first. The UIA walk through a list with
             // 113 rows ran out of time with 0 matches although the row existed (real case 04.12.2026).
@@ -684,7 +759,7 @@ static partial class Uia
                 throw new ToolError("uia_timeout", "Walk: 0x80131505 root children timed out (read with native:true lists the Win32 controls without UIA)");
             tr = t == "found" ? null : t ?? tr;
         }
-        if (!rowTarget) pass(e => ListRoles.Contains(Role(e)));
+        if (!rowTarget) pass(e => SkipInStage1(e, reqRole));
         if (found.Count == 0 && !dl.Over) pass(null);
         trunc = tr;
         if (s["within"] == null && Match(root, s) && !found.Any(f => auto.CompareElements(f.Item1, root) != 0)) found.Insert(0, (root, 0));
@@ -698,64 +773,123 @@ static partial class Uia
         && !Decide.DirectListSearchRole(s.Str("role"));
 
     /// Searches multiple top-level selectors in one bounded UIA walk (using crSearch), avoiding N separate tree traversals
-    /// in verify and wait.any. Stage 1 skips lists/tables; stage 2 runs only when at least one query still has 0 matches.
+    /// in verify and wait.any. Numeric Win32 aids are resolved in one EnumChildWindows pass first; stage 1 skips lists/tables
+    /// and scrollbars; stage 2 runs only for still-unmatched queries (and is skipped when stopOnAny already has a match).
     static Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> MultiSearch(
-        Win w, List<(string key, JsonObject sel, int need)> queries, Deadline dl)
+        Win w, List<(string key, JsonObject sel, int need)> queries, Deadline dl, bool stopOnAny = false)
     {
         var res = new Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)>();
         var found = new List<(IUIAutomationElement e, int depth)>[queries.Count];
         var seen = new HashSet<string>[queries.Count];
+        var aidResolved = new bool[queries.Count];
         for (int i = 0; i < queries.Count; i++) { found[i] = new(); seen[i] = new(); }
-        var root = Root(w, crSearch);
-        var web = WebRoots(w, dl, cache: crSearch);
-        var webH = web.Select(x => (long)NativeHwnd(x)).Where(x => x != 0).ToHashSet();
+        bool anyMatched = false;
 
-        string runPass(Func<IUIAutomationElement, bool> nd, List<int> active)
+        // Fast bulk pass for numeric Win32 control IDs (one EnumChildWindows call instead of walking UIA).
+        if (Decide.AllowsWin32AidFastPath(w.Cls))
         {
-            if (active.Count == 0 || dl.Over) return null;
-            int done = 0;
-            Func<IUIAutomationElement, bool> stop = e =>
+            var wantIds = new HashSet<int>();
+            var qCid = new int[queries.Count];
+            for (int i = 0; i < queries.Count; i++)
+                if (Decide.TryParseWin32ControlId(queries[i].sel.Str("aid"), out int cid)) { qCid[i] = cid; wantIds.Add(cid); }
+            if (wantIds.Count > 0)
             {
-                string rid = null;
-                bool ridRead = false;
-                foreach (var qi in active)
+                var byId = Native.ChildrenByCtrlIds(w.H, wantIds);
+                var elemCache = new Dictionary<IntPtr, IUIAutomationElement>();
+                for (int i = 0; i < queries.Count; i++)
                 {
-                    if (found[qi].Count >= queries[qi].need) continue;
-                    if (!Match(e, queries[qi].sel)) continue;
-                    if (!ridRead) { rid = RidKey(e); ridRead = true; }
-                    if (rid != null && !seen[qi].Add(rid)) continue;
-                    found[qi].Add((e, 0));
-                    if (found[qi].Count >= queries[qi].need) done++;
+                    if (qCid[i] <= 0 || !byId.TryGetValue(qCid[i], out var hwnds)) continue;
+                    foreach (var ch in hwnds)
+                    {
+                        if (!elemCache.TryGetValue(ch, out var el))
+                        {
+                            try { el = auto.ElementFromHandleBuildCache(ch, crSearch); }
+                            catch (COMException) { el = null; }
+                            elemCache[ch] = el;
+                        }
+                        if (el == null || !Match(el, queries[i].sel)) continue;
+                        if (RidKey(el) is string k && !seen[i].Add(k)) continue;
+                        found[i].Add((el, 0));
+                        if (found[i].Count >= queries[i].need) break;
+                    }
+                    if (found[i].Count > 0)
+                    {
+                        aidResolved[i] = true;
+                        if (found[i].Count >= queries[i].need) anyMatched = true;
+                        if (stopOnAny && anyMatched) break;
+                    }
                 }
-                return done >= active.Count;
-            };
-            string t = null, tr = null;
-            foreach (var wr in web)
-            {
-                if (done >= active.Count || dl.Over || stop(wr)) break;
-                Walk(wr, 3000, 40, 400, 0, dl, out t, stop, nd, cache: crSearch);
-                if (t != null && t != "found") tr = t;
             }
-            if (done < active.Count && !dl.Over)
-            {
-                Walk(root, 3000, 40, 400, 0, dl, out t, stop,
-                     e => (nd != null && nd(e)) || (webH.Count > 0 && webH.Contains((long)I(e, P_Hwnd, 0))), cache: crSearch);
-                tr = t == "found" ? null : t ?? tr;
-            }
-            return tr;
         }
 
-        var allIdx = Enumerable.Range(0, queries.Count).ToList();
-        var tr1 = runPass(e => ListRoles.Contains(Role(e)), allIdx);
-        var missed = allIdx.Where(i => found[i].Count == 0).ToList();
-        bool ranPass2 = missed.Count > 0 && !dl.Over;
-        string tr2 = ranPass2 ? runPass(null, missed) : null;
-        var missedSet = missed.ToHashSet();
+        var remaining = (stopOnAny && anyMatched)
+            ? new List<int>()
+            : Enumerable.Range(0, queries.Count).Where(i => !aidResolved[i]).ToList();
+        IUIAutomationElement root = null;
+        string tr1 = null, tr2 = null;
+        bool ranPass2 = false;
+        HashSet<int> missedSet = new();
+
+        if (remaining.Count > 0 && !dl.Over)
+        {
+            root = Root(w, crSearch);
+            var web = WebRoots(w, dl, cache: crSearch);
+            var webH = web.Select(x => (long)NativeHwnd(x)).Where(x => x != 0).ToHashSet();
+            bool anyScrollTarget = remaining.Any(i => queries[i].sel.Str("role") is string r &&
+                (string.Equals(r, "ScrollBar", StringComparison.OrdinalIgnoreCase) || string.Equals(r, "Thumb", StringComparison.OrdinalIgnoreCase)));
+
+            string runPass(Func<IUIAutomationElement, bool> nd, List<int> active)
+            {
+                if (active.Count == 0 || dl.Over) return null;
+                int done = 0;
+                Func<IUIAutomationElement, bool> stop = e =>
+                {
+                    string rid = null;
+                    bool ridRead = false;
+                    foreach (var qi in active)
+                    {
+                        if (found[qi].Count >= queries[qi].need) continue;
+                        if (!Match(e, queries[qi].sel)) continue;
+                        if (!ridRead) { rid = RidKey(e); ridRead = true; }
+                        if (rid != null && !seen[qi].Add(rid)) continue;
+                        found[qi].Add((e, 0));
+                        if (found[qi].Count >= queries[qi].need)
+                        {
+                            done++;
+                            anyMatched = true;
+                            if (stopOnAny) return true;
+                        }
+                    }
+                    return done >= active.Count;
+                };
+                string t = null, tr = null;
+                foreach (var wr in web)
+                {
+                    if (done >= active.Count || (stopOnAny && anyMatched) || dl.Over || stop(wr)) break;
+                    Walk(wr, 3000, 40, 400, 0, dl, out t, stop, nd, cache: crSearch);
+                    if (t != null && t != "found") tr = t;
+                }
+                if (done < active.Count && !(stopOnAny && anyMatched) && !dl.Over)
+                {
+                    Walk(root, 3000, 40, 400, 0, dl, out t, stop,
+                         e => (nd != null && nd(e)) || (webH.Count > 0 && webH.Contains((long)I(e, P_Hwnd, 0))), cache: crSearch);
+                    tr = t == "found" ? null : t ?? tr;
+                }
+                return tr;
+            }
+
+            tr1 = runPass(e => ListRoles.Contains(Role(e)) || (!anyScrollTarget && Role(e) == "ScrollBar"), remaining);
+            var missed = remaining.Where(i => found[i].Count == 0).ToList();
+            ranPass2 = missed.Count > 0 && !dl.Over && !(stopOnAny && anyMatched);
+            tr2 = ranPass2 ? runPass(null, missed) : null;
+            missedSet = missed.ToHashSet();
+        }
+
         for (int i = 0; i < queries.Count; i++)
         {
-            if (Match(root, queries[i].sel) && !found[i].Any(f => auto.CompareElements(f.e, root) != 0))
+            if (!aidResolved[i] && root != null && Match(root, queries[i].sel) && !found[i].Any(f => auto.CompareElements(f.e, root) != 0))
                 found[i].Insert(0, (root, 0));
-            string tr = found[i].Count >= queries[i].need ? null : (missedSet.Contains(i) ? (ranPass2 ? tr2 : tr1) : tr1);
+            string tr = aidResolved[i] || found[i].Count >= queries[i].need ? null : (missedSet.Contains(i) ? (ranPass2 ? tr2 : tr1) : tr1);
             res[queries[i].key] = (found[i], tr);
         }
         return res;

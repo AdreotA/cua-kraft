@@ -125,9 +125,11 @@ static partial class Uia
         // Pre-compute element selectors on the shared window that can be resolved in one MultiSearch walk per poll.
         var batchQueries = new List<(string key, JsonObject sel, int need)>();
         var batchSeen = new HashSet<string>();
+        bool batchStopOnAny = true;
         foreach (var (_, kind, c) in conds)
         {
             if (kind != "element" || c["window"] != null || !CanBatchSearch(c["element"])) continue;
+            if (c.Bool("gone", false) || c["enabled"] != null) batchStopOnAny = false;
             var k = c["element"].ToJsonString();
             if (!batchSeen.Add(k)) continue;
             var so = (JsonObject)c["element"];
@@ -154,7 +156,7 @@ static partial class Uia
             Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> batched = null;
             if (w != null && wResponsive && batchQueries.Count >= 2)
             {
-                try { batched = MultiSearch(w, batchQueries, new Deadline(1500)); } catch (ToolError) { }
+                try { batched = MultiSearch(w, batchQueries, new Deadline(1500), stopOnAny: batchStopOnAny); } catch (ToolError) { }
             }
             foreach (var (idx, kind, c) in conds)
             {

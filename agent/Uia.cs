@@ -967,8 +967,11 @@ static partial class Uia
                 catch (ToolError te) when (te.Code == "not_found" || te.Code == "element_gone")
                 {
                     if (te.Extra?["native_row_only"] != null) throw;   // no UIA element will ever appear: native path at once
-                    last = te;
-                    slow = te.Extra?["truncated"]?.ToString() == "time";
+                    string truncated = te.Extra?["truncated"]?.ToString();
+                    slow = truncated == "time";
+                    if (Decide.KeepDisabled(last?.Code, te.Code, truncated))
+                        last.Extra["retry_truncated"] = truncated;
+                    else last = te;
                     if (tries > 1 && te.Extra != null) te.Extra["attempts"] = tries;
                 }
                 if (dl.Ms + 300 >= totalMs) throw last;

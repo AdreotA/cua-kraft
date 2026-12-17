@@ -44,6 +44,15 @@ public class DecideTests
     }
 
     [Fact]
+    public void TimedOutRetryKeepsOnlyConfirmedDisabledState()
+    {
+        Assert.True(Decide.KeepDisabled("disabled", "not_found", "time"));
+        Assert.False(Decide.KeepDisabled("disabled", "not_found", null));
+        Assert.False(Decide.KeepDisabled("disabled", "element_gone", "time"));
+        Assert.False(Decide.KeepDisabled(null, "not_found", "time"));
+    }
+
+    [Fact]
     public void ScopeLeavesTimeForTheTargetSearch()
     {
         Assert.Equal(2400, Decide.ScopeMs(4000));

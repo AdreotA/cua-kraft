@@ -72,6 +72,10 @@ static class Decide
     public static int AttemptMs(bool lastCutByTime, long leftMs) =>
         (int)Math.Max(500, lastCutByTime ? leftMs : Math.Min(4000, leftMs));
 
+    /// A timed-out retry cannot disprove the last observed disabled state.
+    public static bool KeepDisabled(string previous, string current, string truncated) =>
+        previous == "disabled" && current == "not_found" && truncated == "time";
+
     /// A new top-level window seen after launch (not there before the start, no menu).
     public record LaunchCand(int Pid, bool Owned, bool Titled, bool Allowed);
 

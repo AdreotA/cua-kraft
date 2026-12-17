@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.7 (2026-12-17)
+
+### Fixed
+- Window listings flag higher-integrity windows consistently with read access checks.
+- Automatic window capture uses PrintWindow in disconnected sessions.
+- Full-window PrintWindow captures warn when the sampled client area is black despite a painted frame.
+
 ## 0.9.6 (2026-12-16)
 
 ### Fixed

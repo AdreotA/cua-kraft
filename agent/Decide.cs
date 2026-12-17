@@ -3,6 +3,20 @@ namespace Kraft;
 /// Platform-independent decisions of the core (unit-tested in tests/Kraft.Tests, no UIA, no Win32).
 static class Decide
 {
+    public static bool PreferWindowCapture(string method, int sessionState) =>
+        method == "auto" && sessionState == 4; // WTSDisconnected
+
+    // A painted title bar can make an otherwise black PrintWindow result look complete.
+    public static bool BlackClient(int width, int height, Func<int, int, int> rgb)
+    {
+        if (width < 16 || height < 16) return false;
+        for (int y = 0; y < 40; y++)
+            for (int x = 0; x < 40; x++)
+                if ((rgb((2 * x + 1) * width / 80, (2 * y + 1) * height / 80) & 0xffffff) != 0)
+                    return false;
+        return true;
+    }
+
     /// Name comparison as a user reads it: without "&" accelerators, without "\t shortcut", without trailing "..."/"…",
     /// trimmed, case-insensitive.
     /// Native list row (first column text) against a selector: name = normalised equality, name_contains = case-insensitive

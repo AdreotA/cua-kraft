@@ -43,6 +43,7 @@ static class RecordText
         ["dialog_opened"] = ("dialog opened", "Dialog geöffnet"), ["menu_opened"] = ("menu opened", "Menü geöffnet"),
         ["process_started"] = ("program started", "Programm gestartet"), ["closed"] = ("closed", "geschlossen"),
         ["verified"] = ("all conditions met", "alle Bedingungen erfüllt"), ["verify_failed"] = ("conditions not met", "Bedingungen nicht erfüllt"),
+        ["sent"] = ("sent (unverified)", "gesendet (ungeprüft)"),
     };
 
     /// "ok" (green), "warn" (no visible effect, not verifiable) or "error" (red) for the badge colour.

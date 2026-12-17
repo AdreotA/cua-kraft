@@ -1,0 +1,232 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+
+namespace Kraft;
+
+// Server-side batch execution and after_read attachment (part of static partial class Uia, see Uia.cs).
+static partial class Uia
+{
+    /// Attaches a post-action read ("after") to a tool result, or "windows_after" when the window closed.
+    /// Never fails the already completed action: a read error is recorded in "after_error".
+    public static void AttachAfterRead(JsonObject res, Win origWin, string mode, bool compact,
+                                       bool isNewWindow = false, bool closed = false, long? openedHwndHint = null)
+    {
+        if (string.IsNullOrEmpty(mode) || res == null) return;
+        long? targetHwnd = null;
+        bool newWin = isNewWindow;
+        if (res["opened"] is JsonArray oa && oa.Count > 0 && oa[0]?["hwnd"] is JsonValue ohv && ohv.TryGetValue<long>(out var oh))
+        {
+            targetHwnd = oh;
+            newWin = true;
+        }
+        else if (openedHwndHint != null && (closed || origWin == null || !Native.IsWindow(origWin.H)))
+        {
+            targetHwnd = openedHwndHint.Value;
+            newWin = true;
+        }
+        else if (closed || res.Str("effect") == "window_closed" || (origWin != null && !Native.IsWindow(origWin.H)))
+        {
+            try
+            {
+                var all = Wins.All().Where(x => x.Allowed && !x.IsMenu).ToList();
+                var same = origWin != null ? all.Where(x => x.Pid == origWin.Pid).ToList() : all;
+                res["windows_after"] = Wins.Listing(same.Count > 0 ? same : all, 10);
+            }
+            catch (Exception ex) { res["after_error"] = ex.Message; }
+            return;
+        }
+        else if (origWin != null)
+        {
+            targetHwnd = (long)origWin.H;
+        }
+        else if (res["window"]?["hwnd"] is JsonValue whv && whv.TryGetValue<long>(out var wh))
+        {
+            targetHwnd = wh;
+        }
+        if (targetHwnd == null) return;
+        try
+        {
+            bool useCompact = compact || mode == "compact";
+            var ra = new JsonObject { ["window"] = targetHwnd.Value };
+            if (useCompact) ra["compact"] = true;
+            if (!newWin && mode == "diff") ra["since"] = "latest";
+            else if (!newWin && mode == "auto") { ra["since"] = "latest"; ra["_auto_full"] = true; }
+            var r = Read(ra);
+            // avoid noisy hint when auto fell back to a full read because no snapshot existed yet
+            if (mode == "auto" && r["tree"] != null && r.Str("hint") is string h && h.StartsWith("since ignored, full read:"))
+                r.Remove("hint");
+            res["after"] = r;
+        }
+        catch (Exception ex) { res["after_error"] = ex.Message; }
+    }
+
+    // ------------------------------------------------------------ Tool: batch
+
+    /// Executes a sequence of core kraft tools locally in one RPC call, without per-step SSH or LLM roundtrips.
+    /// Each step runs through Recorder.Wrap so active recordings keep individual before/after screenshots.
+    public static JsonObject Batch(JsonObject a)
+    {
+        var steps = a["steps"] as JsonArray ?? throw new ToolError("bad_args", "steps missing (must be a non-empty list of {tool, args})");
+        if (steps.Count == 0 || steps.Count > 50) throw new ToolError("bad_args", "steps must contain 1 to 50 entries");
+        var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        bool compact = a.Bool("compact", false);
+        bool stopOnError = a.Bool("stop_on_error", true);
+        bool batchFast = a.Bool("fast", false);
+        bool followWindow = a.Bool("follow_window", true);
+
+        var parsed = new List<(string tool, JsonObject args)>(steps.Count);
+        int lastAct = -1;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            var st = steps[i] as JsonObject ?? throw new ToolError("bad_args", "steps[" + i + "] must be an object");
+            var tool = st.Str("tool");
+            if (string.IsNullOrEmpty(tool)) throw new ToolError("bad_args", "steps[" + i + "].tool missing");
+            if (!Decide.BatchAllowedTools.Contains(tool))
+                throw new ToolError("bad_args", "steps[" + i + "]: tool '" + tool + "' is not allowed in batch (allowed: " +
+                    string.Join(", ", Decide.BatchAllowedTools.OrderBy(x => x)) + ")");
+            if (st["args"] != null && st["args"] is not JsonObject)
+                throw new ToolError("bad_args", "steps[" + i + "].args must be an object");
+            if (tool == "act") lastAct = i;
+            parsed.Add((tool, (st["args"] as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject()));
+        }
+
+        var t0 = Stopwatch.StartNew();
+        var defaultWin = a["window"]?.DeepClone();
+        long? lastOpenedHwnd = null;
+        Win lastWin = null;
+        bool lastClosed = false;
+        var results = new JsonArray();
+        int completed = 0;
+        int failedStep = -1;
+        string failCode = null, failMsg = null;
+
+        for (int i = 0; i < parsed.Count; i++)
+        {
+            var (tool, stepArgs) = parsed[i];
+            bool usedDefaultWin = false;
+            if (stepArgs["window"] is JsonValue wv && wv.TryGetValue<string>(out var ws) && string.Equals(ws, "opened", StringComparison.OrdinalIgnoreCase))
+            {
+                if (lastOpenedHwnd == null)
+                {
+                    failCode = "window_not_found";
+                    failMsg = "step " + i + " (" + tool + "): window \"opened\" requested, but no earlier step opened a window";
+                    failedStep = i;
+                    results.Add(new JsonObject { ["step"] = i, ["tool"] = tool, ["ok"] = false, ["code"] = failCode, ["error"] = failMsg });
+                    if (stopOnError) break;
+                    continue;
+                }
+                stepArgs["window"] = lastOpenedHwnd.Value;
+            }
+            else if (stepArgs["window"] == null && Decide.BatchWindowTools.Contains(tool) && defaultWin != null)
+            {
+                stepArgs["window"] = defaultWin.DeepClone();
+                usedDefaultWin = true;
+            }
+
+            if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null) is string vm)
+                stepArgs["verify"] = vm;
+
+            var stepT = Stopwatch.StartNew();
+            JsonObject stepRes = null;
+            ToolError stepErr = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                stepErr = null;
+                try
+                {
+                    stepRes = Recorder.Wrap(tool, stepArgs, () => Tools.Run(tool, stepArgs));
+                    break;
+                }
+                catch (ToolError te)
+                {
+                    // Wizard replaced its window with a new HWND between steps: follow it once automatically.
+                    if (attempt == 0 && followWindow && te.Code == "window_not_found" && tool != "close"
+                        && te.Extra?["replaced_by"]?["hwnd"] is JsonValue rhv && rhv.TryGetValue<long>(out var repHwnd))
+                    {
+                        stepArgs["window"] = repHwnd;
+                        if (usedDefaultWin) defaultWin = repHwnd;
+                        continue;
+                    }
+                    stepErr = te;
+                    break;
+                }
+                catch (COMException ce)
+                {
+                    stepErr = FromCom(ce, tool);
+                    break;
+                }
+            }
+
+            if (stepErr != null)
+            {
+                var errEntry = new JsonObject
+                {
+                    ["step"] = i, ["tool"] = tool, ["ok"] = false, ["code"] = stepErr.Code, ["error"] = stepErr.Message,
+                    ["ms"] = stepT.ElapsedMilliseconds,
+                };
+                if (stepErr.Extra != null) errEntry["details"] = stepErr.Extra.DeepClone();
+                results.Add(errEntry);
+                if (failedStep < 0) { failedStep = i; failCode = stepErr.Code; failMsg = "step " + i + " (" + tool + "): " + stepErr.Message; }
+                if (stopOnError) break;
+                continue;
+            }
+
+            // Track window state across steps for "window":"opened" and final after_read.
+            lastClosed = stepRes.Str("effect") == "window_closed";
+            if (stepRes["opened"] is JsonArray oa && oa.Count > 0 && oa[0]?["hwnd"] is JsonValue ohv && ohv.TryGetValue<long>(out var oh))
+            {
+                lastOpenedHwnd = oh;
+                try { lastWin = Wins.Resolve(oh); } catch (ToolError) { }
+            }
+            else if (tool == "launch" && stepRes["window"]?["hwnd"] is JsonValue lhv && lhv.TryGetValue<long>(out var lh))
+            {
+                lastOpenedHwnd = lh;
+                try { lastWin = Wins.Resolve(lh); } catch (ToolError) { }
+            }
+            else if (stepRes["window"]?["hwnd"] is JsonValue whv && whv.TryGetValue<long>(out var wh))
+            {
+                try { lastWin = Wins.Resolve(wh); } catch (ToolError) { }
+            }
+            else if (stepArgs["window"] != null)
+            {
+                try { lastWin = Wins.Resolve(stepArgs["window"]); } catch (ToolError) { }
+            }
+
+            bool verifyFailed = tool == "verify" && stepRes["ok"] is JsonValue ov && ov.TryGetValue<bool>(out var ob) && !ob;
+            var entry = new JsonObject
+            {
+                ["step"] = i, ["tool"] = tool, ["ok"] = !verifyFailed, ["ms"] = stepT.ElapsedMilliseconds, ["result"] = stepRes,
+            };
+            if (verifyFailed)
+            {
+                entry["verify_failed"] = true;
+                results.Add(entry);
+                if (failedStep < 0) { failedStep = i; failCode = "verify_failed"; failMsg = "step " + i + " (verify): conditions not met"; }
+                if (stopOnError) break;
+                continue;
+            }
+            results.Add(entry);
+            completed++;
+        }
+
+        var res = new JsonObject
+        {
+            ["ok"] = failedStep < 0,
+            ["completed"] = completed,
+            ["total"] = parsed.Count,
+            ["results"] = results,
+            ["ms"] = t0.ElapsedMilliseconds,
+        };
+        if (failedStep >= 0) res["failed_step"] = failedStep;
+        if (afterRead != null)
+        {
+            if (lastWin == null && defaultWin != null) { try { lastWin = Wins.Resolve(defaultWin); } catch (ToolError) { } }
+            AttachAfterRead(res, lastWin, afterRead, compact, closed: lastClosed, openedHwndHint: lastOpenedHwnd);
+        }
+        if (failedStep >= 0 && stopOnError)
+            throw new ToolError(failCode ?? "batch_failed", failMsg ?? "batch failed at step " + failedStep, res);
+        return res;
+    }
+}

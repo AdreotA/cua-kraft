@@ -3,7 +3,8 @@
 
   kraft-call.py <host> list                              tools (kraft and passed-through cua-driver tools)
   kraft-call.py <host> <tool> '<json>' [--out <path>]    one call
-  kraft-call.py <host> batch '[{"tool":..,"args":{..},"out":"<path>"}, ...]'   several steps, stops at the first error or failed verify
+  kraft-call.py <host> batch '[{"tool":..,"args":{..},"out":"<path>"}, ...]'   client-side batch (several RPCs, supports out/secret_field)
+  kraft-call.py <host> batch '{"window":..,"steps":[{"tool":..,"args":{..}}],"fast":true,"after_read":"auto"}'  server-side batch (one RPC on the machine)
   kraft-call.py serve <host>                             session daemon (normally starts by itself)
   kraft-call.py status|stop <host>                       check daemon (exit code 3 = stopped) / stop it
   kraft-call.py mcp <host>                               stdio MCP bridge (for MCP clients, see kraft-remote.sh)
@@ -24,7 +25,7 @@ Output: the agent's JSON (per step), exit code 0 ok, 1 isError/runtime error/ver
         Agent errors (JSON-RPC error) go unchanged to stderr: "kraft-call: error: {...}".
 Log: <log_dir>/kraft-call.jsonl (without texts/values), field "via" = daemon | direct. log_dir from hosts.json,
      default ~/.local/state/cua-kraft.
-Tools: windows, read, find, act, menu, wait, verify, close, launch, kill, screenshot (descriptions: kraft-call.py <host> list).
+Tools: windows, read, find, act, menu, wait, verify, batch, close, launch, kill, screenshot (descriptions: kraft-call.py <host> list).
 screenshot: desktop image only with desktop:true; without window and without desktop:true the result is bad_args.
 
 Passthrough: names kraft does not know go unchanged to cua-driver (arguments as there), e.g.
@@ -709,12 +710,13 @@ def execute(conn, host, tool, args, out, secret, secret_field, results):
         tools = conn.rpc("tools/list", {})["tools"]
         return 0, "ok", json.dumps([{"name": t["name"], "description": t.get("description", "")} for t in tools],
                                    indent=1, ensure_ascii=False)
-    steps = args if tool == "batch" else [{"tool": tool, "args": args}]
+    client_batch = tool == "batch" and isinstance(args, list)
+    steps = args if client_batch else [{"tool": tool, "args": args}]
     imgs = Images()
     status, rc = "ok", 0
     for st in steps:
         a = dict(st.get("args") or {})
-        if secret is not None and (tool != "batch" or st.get("secret_field")):
+        if secret is not None and (not client_batch or st.get("secret_field")):
             a[st.get("secret_field") or secret_field] = secret
             a["secret"] = True
         opath = st.get("out") or out
@@ -744,8 +746,8 @@ def execute(conn, host, tool, args, out, secret, secret_field, results):
     return rc, status, None
 
 
-def render(tool, results):
-    return json.dumps(results[0] if tool != "batch" and results else results, indent=1, ensure_ascii=False)
+def render(tool, results, is_list=False):
+    return json.dumps(results[0] if not is_list and results else results, indent=1, ensure_ascii=False)
 
 
 def control(cmd, host):
@@ -881,10 +883,13 @@ def main(argv):
     except ValueError as e:
         print("kraft-call: unreadable JSON: %s" % e, file=sys.stderr)
         return 2
-    if tool == "batch" and not (isinstance(args, list) and all(isinstance(s, dict) and s.get("tool") for s in args)):
-        print('kraft-call: batch expects a list of {"tool":..,"args":{..}}', file=sys.stderr)
-        return 2
-    if tool != "batch" and not isinstance(args, dict):
+    if tool == "batch":
+        ok_list = isinstance(args, list) and all(isinstance(s, dict) and s.get("tool") for s in args)
+        ok_obj = isinstance(args, dict) and isinstance(args.get("steps"), list)
+        if not (ok_list or ok_obj):
+            print('kraft-call: batch expects a list of {"tool":..,"args":{..}} or {"steps":[...], ...}', file=sys.stderr)
+            return 2
+    elif not isinstance(args, dict):
         print("kraft-call: arguments must be a JSON object", file=sys.stderr)
         return 2
     secret = None
@@ -912,12 +917,12 @@ def main(argv):
             via = "direct"
             conn = Direct(host)
             rc, status, text = execute(conn, host, tool, args, out, secret, secret_field, results)
-        print(scrub(text if text is not None else render(tool, results)))
+        print(scrub(text if text is not None else render(tool, results, is_list=(tool == "batch" and isinstance(args, list)))))
         return rc
     except SystemExit as e:
         status, rc = scrub(str(e)), 1
         if results:   # do not lose the steps so far (IDs, files)
-            print(scrub(render(tool, results)))
+            print(scrub(render(tool, results, is_list=(tool == "batch" and isinstance(args, list)))))
         print(status, file=sys.stderr)
         return 1
     finally:

@@ -21,7 +21,7 @@ static partial class Uia
     /// Everything that changes what a read returns for the same window; a snapshot only fits a read with the same value.
     static string SnapSig(JsonObject a) =>
         string.Join("|", a["within"]?.ToJsonString() ?? "", a.Int("offset", 0), a.Str("view") ?? "", a.Int("max_elements", 400),
-                    a.Int("max_children", 40), a.Int("max_depth", 30), a.Bool("rects", false));
+                    a.Int("max_children", 40), a.Int("max_depth", 30), a.Bool("rects", false), a.Bool("compact", false));
 
     static SnapShot SnapStore(long hwnd, string sig, List<(string key, string id, string content)> nodes)
     {

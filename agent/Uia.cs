@@ -333,6 +333,52 @@ static partial class Uia
             // A dialog has its controls as direct children, easily more than 40 (the tab control of a property sheet comes
             // after the fields of the page and was missing without a word): the default limit is meant for lists.
             kidsOf: a["max_children"] != null ? null : e => Decide.DefaultKids(Role(e), I(e, P_Hwnd, 0) != 0, maxKids));
+        bool compact = a.Bool("compact", false);
+        int rawCount = nodes.Count;
+        // Pre-compute layout labels against the full sibling list before compact filtering drops sibling Text containers.
+        var layoutLabels = new Dictionary<int, string>();
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var ni = nodes[i];
+            if (ni.Parent >= 0 && FieldRoles.Contains(Role(ni.E)) && Get(ni.E, P_Rect) is double[] fr && fr.Length == 4)
+            {
+                var lb = Decide.LabelFromLayout(fr, nodes[ni.Parent].Kids.Select(k => nodes[k]).Where(k => Role(k.E) == "Text").Select(k => (S(k.E, P_Name), Get(k.E, P_Rect) as double[])));
+                if (Decide.LabelDiffers(lb, S(ni.E, P_Name))) layoutLabels[i] = lb;
+            }
+        }
+        if (compact && nodes.Count > 1)
+        {
+            var kept = new bool[nodes.Count];
+            var parents = new int[nodes.Count];
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var e = nodes[i].E;
+                parents[i] = nodes[i].Parent;
+                bool inter = B(e, P_HasInvoke) || B(e, P_HasToggle) || B(e, P_HasExpand) || B(e, P_HasSelItem) || B(e, P_HasValue);
+                bool hasVal = B(e, P_HasValue) && (IsSecret(e) || S(e, P_Value) != "");
+                kept[i] = Decide.CompactKeep(Role(e), S(e, P_Name), i == 0, inter, hasVal);
+            }
+            var cDepths = Decide.CompactDepths(parents, kept);
+            var map = new int[nodes.Count];
+            var filtered = new List<Node>();
+            var filteredLabels = new Dictionary<int, string>();
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (!kept[i]) { map[i] = -1; continue; }
+                int p = nodes[i].Parent;
+                while (p >= 0 && !kept[p]) p = nodes[p].Parent;
+                int np = p >= 0 ? map[p] : -1;
+                var n = nodes[i];
+                var nn = new Node { E = n.E, Depth = cDepths[i], Parent = np, More = n.More, Pending = n.Pending, DepthCut = n.DepthCut, Err = n.Err };
+                int ni = filtered.Count;
+                map[i] = ni;
+                filtered.Add(nn);
+                if (np >= 0) filtered[np].Kids.Add(ni);
+                if (layoutLabels.TryGetValue(i, out var lb)) filteredLabels[ni] = lb;
+            }
+            nodes = filtered;
+            layoutLabels = filteredLabels;
+        }
         // IDs are assigned after the blocks are built: the block of a node (without its ID) is what snapshots compare
         long hw = (long)w.H;
         foreach (var n in nodes) n.Id = Decide.IdMark.ToString();
@@ -342,12 +388,8 @@ static partial class Uia
         (string head, string tail) parts(int i)
         {
             var line = Line(nodes[i], rects);
-            var ni = nodes[i];
-            if (ni.Parent >= 0 && FieldRoles.Contains(Role(ni.E)) && Get(ni.E, P_Rect) is double[] fr && fr.Length == 4)
-            {
-                var lb = Decide.LabelFromLayout(fr, nodes[ni.Parent].Kids.Select(k => nodes[k]).Where(k => Role(k.E) == "Text").Select(k => (S(k.E, P_Name), Get(k.E, P_Rect) as double[])));
-                if (Decide.LabelDiffers(lb, S(ni.E, P_Name))) line += " label=\"" + (lb.Length > 60 ? lb[..60] + "…" : lb) + "\"";
-            }
+            if (layoutLabels.TryGetValue(i, out var lb))
+                line += " label=\"" + (lb.Length > 60 ? lb[..60] + "…" : lb) + "\"";
             var n = nodes[i];
             if (Role(n.E) == "ComboBox" && NativeHwnd(n.E) is var ch && ch != IntPtr.Zero && IsComboClass(Native.Class(ch)))
             {
@@ -451,7 +493,20 @@ static partial class Uia
         {
             ["window"] = w.ToJson(), ["elements"] = nodes.Count, ["truncated"] = trunc ?? (nodes.Any(n => n.More) ? "children" : null), ["ms"] = dl.Ms, ["snapshot"] = snap.Id,
         };
-        if (diff == null) { emit(0); res["tree"] = sb.ToString(); }
+        if (compact) { res["compact"] = true; res["elements_raw"] = rawCount; }
+        bool autoFull = false;
+        if (diff != null && a.Bool("_auto_full", false))
+        {
+            int add0 = diff.Entries.Count(e => e.Kind == Decide.DiffKind.Added);
+            int chg0 = diff.Entries.Count(e => e.Kind == Decide.DiffKind.Changed);
+            autoFull = Decide.AfterReadFullTree("auto", true, nodes.Count, add0, chg0);
+        }
+        if (diff == null || autoFull)
+        {
+            emit(0);
+            res["tree"] = sb.ToString();
+            if (autoFull) { res["since"] = old.Id; res["auto_full"] = true; }
+        }
         else
         {
             int added = 0, changed = 0;
@@ -488,19 +543,20 @@ static partial class Uia
         if (hints.Count > 0) res["hint"] = string.Join(". ", hints);
         if (a.Str("format") == "json")
         {
+            bool jsonDiff = diff != null && !autoFull;
             var arr = new JsonArray();
             for (int i = 0; i < nodes.Count; i++)
             {
-                if (diff != null && diff.Entries[i].Kind == Decide.DiffKind.Same) continue;
+                if (jsonDiff && diff.Entries[i].Kind == Decide.DiffKind.Same) continue;
                 var n = nodes[i];
                 var d = Describe(n.E, n.Id);
                 d["depth"] = n.Depth;
-                if (diff != null) d["change"] = diff.Entries[i].Kind == Decide.DiffKind.Added ? "added" : "changed";
+                if (jsonDiff) d["change"] = diff.Entries[i].Kind == Decide.DiffKind.Added ? "added" : "changed";
                 if (Get(n.E, P_Rect) is double[] r && r.Length == 4) d["rect"] = new JsonArray((int)r[0], (int)r[1], (int)r[2], (int)r[3]);
                 arr.Add(d);
             }
             res["list"] = arr;
-            if (diff != null) res["removed"] = new JsonArray(diff.Removed.Select(r => (JsonNode)r.Id).ToArray());
+            if (jsonDiff) res["removed"] = new JsonArray(diff.Removed.Select(r => (JsonNode)r.Id).ToArray());
         }
         return res;
     }
@@ -974,8 +1030,9 @@ static partial class Uia
                     else last = te;
                     if (tries > 1 && te.Extra != null) te.Extra["attempts"] = tries;
                 }
-                if (dl.Ms + 300 >= totalMs) throw last;
-                Thread.Sleep(300);
+                int pause = Decide.ReadyPollMs(dl.Ms);
+                if (dl.Ms + pause >= totalMs) throw last;
+                Thread.Sleep(pause);
             }
         }
         finally { if (ownMemo) scopeMemo = null; }
@@ -1140,14 +1197,15 @@ static partial class Uia
 
     /// Waits up to verifyMs for an effect. want(): desired element state reached (or null = not checkable).
     static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
-                             (Func<string> now, string before)? near = null)
+                             (Func<string> now, string before)? near = null, string verifyMode = "full")
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
         long lastSig = -1000;
+        int closeGrace = Decide.CloseGraceMs(verifyMode);
         while (true)
         {
-            Thread.Sleep(80);
+            Thread.Sleep(Decide.EffectPollMs(dl.Ms));
             var now = Wins.All();
             WinDiff(before, now, out var opened, out var closed);
             opened.RemoveAll(IsWinFormsMenu);   // an open context menu is no effect (like #32768 below)
@@ -1158,28 +1216,31 @@ static partial class Uia
                 opened = opened.Where(x => x.Pid == w.Pid || x.Owner == w.H || (pp.TryGetValue(x.Pid, out var ppid) && ppid == w.Pid)).ToList();
             }
             if (closed.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = closed; v.Opened = opened; return v; }
-            if (opened.Any(x => expectMenu || !x.IsMenu)) { Thread.Sleep(150); v.Effect = "window_opened"; v.Opened = opened; v.Closed = closed; return v; }
+            if (opened.Any(x => expectMenu || !x.IsMenu)) { Thread.Sleep(verifyMode == "fast" ? 50 : 120); v.Effect = "window_opened"; v.Opened = opened; v.Closed = closed; return v; }
             if (closed.Count > 0 && closed.Any(x => x.Pid == w.Pid && !x.IsMenu)) { v.Effect = "window_closed"; v.Closed = closed; return v; }
             var st = want?.Invoke();
             if (st == true) { v.Effect = "changed"; return v; }
-            if (sig0 != null && dl.Ms - lastSig >= 350)
+            if (sig0 != null && dl.Ms - lastSig >= Decide.SigIntervalMs(dl.Ms, verifyMode))
             {
                 lastSig = dl.Ms;
                 var s1 = Signature(w.H);
                 if (Decide.SignatureDiffers(sig0, s1) || (near is { } nr && Decide.SignatureDiffers(nr.before, NearNow(nr.now))))
                 {
-                    // The content changes first (button pressed, fields emptied), the dialog closes a moment later:
-                    // real case "Save" reported "changed" although the dialog closed. Look again briefly.
-                    var g = new Deadline(600);
-                    while (!g.Over)
+                    if (closeGrace > 0)
                     {
-                        Thread.Sleep(100);
-                        WinDiff(before, Wins.All(), out var op2, out var cl2);
-                        op2.RemoveAll(IsWinFormsMenu);
-                        if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
-                        var pp2 = Native.ParentPids(op2.Where(x => x.Pid != w.Pid).Select(x => x.Pid));
-                        var o2 = op2.Where(x => (x.Pid == w.Pid || x.Owner == w.H || (pp2.TryGetValue(x.Pid, out var q2) && q2 == w.Pid)) && (expectMenu || !x.IsMenu)).ToList();
-                        if (o2.Count > 0) { v.Effect = "window_opened"; v.Opened = o2; v.Closed = cl2; return v; }
+                        // The content changes first (button pressed, fields emptied), the dialog closes a moment later:
+                        // real case "Save" reported "changed" although the dialog closed. Look again briefly.
+                        var g = new Deadline(closeGrace);
+                        while (!g.Over)
+                        {
+                            Thread.Sleep(70);
+                            WinDiff(before, Wins.All(), out var op2, out var cl2);
+                            op2.RemoveAll(IsWinFormsMenu);
+                            if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
+                            var pp2 = Native.ParentPids(op2.Where(x => x.Pid != w.Pid).Select(x => x.Pid));
+                            var o2 = op2.Where(x => (x.Pid == w.Pid || x.Owner == w.H || (pp2.TryGetValue(x.Pid, out var q2) && q2 == w.Pid)) && (expectMenu || !x.IsMenu)).ToList();
+                            if (o2.Count > 0) { v.Effect = "window_opened"; v.Opened = o2; v.Closed = cl2; return v; }
+                        }
                     }
                     v.Effect = "changed"; return v;
                 }

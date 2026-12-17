@@ -706,4 +706,109 @@ static class Decide
     /// Last non-empty lines of the screen text (right-trimmed), at most n.
     public static List<string> ConsoleTail(IEnumerable<string> lines, int n) =>
         lines.Select(l => l.TrimEnd()).Where(l => l.Length > 0).TakeLast(n).ToList();
+
+    // ------------------------------------------------------------ fast GUI (verify modes, compact read, after_read, batch, wait any)
+
+    /// Verify mode for act: "full" (default), "fast" (skip close-grace and reaction polling), "none" (fire and return).
+    /// Returns null for an unknown value.
+    public static string ParseVerifyMode(string mode) =>
+        string.IsNullOrEmpty(mode) ? "full" :
+        mode.ToLowerInvariant() switch { "full" => "full", "fast" => "fast", "none" => "none", _ => null };
+
+    /// Extra time after a content change to see whether the window closes right after (e.g. a Save dialog).
+    /// Skipped in fast mode so wizard steps do not pay 350 ms on every click.
+    public static int CloseGraceMs(string verifyMode) => verifyMode == "fast" ? 0 : 350;
+
+    /// Whether set_value/type polls for a reaction outside the field (up to 800 ms).
+    public static bool CheckReaction(string verifyMode) => verifyMode != "fast";
+
+    /// Adaptive sleep (ms) inside WaitEffect: starts quick for snappy Win32 dialogs, backs off for slow ones.
+    public static int EffectPollMs(long elapsedMs) => elapsedMs < 250 ? 30 : elapsedMs < 1000 ? 60 : 100;
+
+    /// Minimum gap (ms) between full window signature walks inside WaitEffect.
+    public static int SigIntervalMs(long elapsedMs, string verifyMode) =>
+        verifyMode == "fast" ? (elapsedMs < 600 ? 120 : 200) : (elapsedMs < 600 ? 180 : 320);
+
+    /// Adaptive sleep (ms) between retries in Ready().
+    public static int ReadyPollMs(long elapsedMs) => elapsedMs < 600 ? 80 : elapsedMs < 2000 ? 150 : 300;
+
+    /// Adaptive sleep (ms) in wait: faster for the first second, then 250 ms.
+    public static int WaitPollMs(long elapsedMs) => elapsedMs < 1000 ? 100 : 250;
+
+    /// Mode for after_read: null (disabled), "auto", "diff", "tree", "compact", or "invalid".
+    public static string ParseAfterRead(string mode) =>
+        string.IsNullOrEmpty(mode) ? null :
+        mode.ToLowerInvariant() switch { "auto" => "auto", "diff" => "diff", "tree" => "tree", "compact" => "compact", _ => "invalid" };
+
+    /// Whether after_read should emit a full tree instead of a diff: always for tree/compact, or in auto mode when
+    /// there is no previous snapshot or at least 60 % of the current nodes are new/changed (wizard page turn).
+    public static bool AfterReadFullTree(string mode, bool hadSnapshot, int totalNodes, int added, int changed) =>
+        mode is "tree" or "compact" || (mode == "auto" && (!hadSnapshot || totalNodes <= 0 || (added + changed) * 100 >= totalNodes * 60));
+
+    static readonly HashSet<string> CompactInteractiveRoles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Button", "CheckBox", "RadioButton", "Edit", "ComboBox", "List", "ListItem", "DataItem",
+        "Tree", "TreeItem", "Tab", "TabItem", "Hyperlink", "MenuItem", "Slider", "Spinner",
+        "SplitButton", "Document", "ProgressBar", "DataGrid", "Table",
+    };
+
+    /// Whether a node stays in read with compact:true: root, interactive controls, elements with interactive patterns
+    /// or a value, and non-empty Text elements; layout containers (Pane, Group, Image, TitleBar, ...) are omitted.
+    public static bool CompactKeep(string role, string name, bool isRoot, bool hasInteractivePattern, bool hasValue)
+    {
+        if (isRoot) return true;
+        if (CompactInteractiveRoles.Contains(role ?? "")) return true;
+        if (hasInteractivePattern || hasValue) return true;
+        if (string.Equals(role, "Text", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(name)) return true;
+        return false;
+    }
+
+    /// Flattened indentation depth for each node in a compact read: counts only kept ancestors.
+    public static int[] CompactDepths(IReadOnlyList<int> parents, IReadOnlyList<bool> kept)
+    {
+        var depths = new int[parents.Count];
+        for (int i = 0; i < parents.Count; i++)
+        {
+            int d = 0, p = parents[i];
+            while (p >= 0 && p < i)
+            {
+                if (kept[p]) d++;
+                p = parents[p];
+            }
+            depths[i] = d;
+        }
+        return depths;
+    }
+
+    /// Core tools allowed inside a server-side batch call (no nested batch, no screenshots, no recorder control).
+    public static readonly HashSet<string> BatchAllowedTools = new(StringComparer.Ordinal)
+        { "windows", "read", "find", "act", "menu", "wait", "verify", "close", "launch", "kill" };
+
+    /// Tools in a batch that inherit the top-level default "window" argument when they omit their own.
+    public static readonly HashSet<string> BatchWindowTools = new(StringComparer.Ordinal)
+        { "read", "find", "act", "menu", "wait", "verify", "close" };
+
+    /// Default verify mode for a batch step: when batch fast:true is set, intermediate act steps (before the last act)
+    /// default to "fast" unless the step explicitly set verify.
+    public static string BatchStepVerify(string tool, bool batchFast, int stepIndex, int lastActIndex, bool stepHasVerify) =>
+        batchFast && tool == "act" && !stepHasVerify && stepIndex < lastActIndex ? "fast" : null;
+
+    /// Total time budget (ms) for a batch: sum of step budgets, clamped to [10000, maxMs].
+    public static int BatchBudget(IEnumerable<int> stepBudgets, int maxMs = 300_000)
+    {
+        long sum = 5000;
+        foreach (var b in stepBudgets) sum += Math.Max(0, b);
+        return (int)Math.Clamp(sum, 10_000, maxMs);
+    }
+
+    /// Validates one entry of wait.any: exactly one condition key must be set. Returns its kind or null.
+    public static string WaitAnyKind(bool hasElement, bool hasWindowOpened, bool hasWindowClosed, bool hasChanged)
+    {
+        int n = (hasElement ? 1 : 0) + (hasWindowOpened ? 1 : 0) + (hasWindowClosed ? 1 : 0) + (hasChanged ? 1 : 0);
+        if (n != 1) return null;
+        if (hasElement) return "element";
+        if (hasWindowOpened) return "window_opened";
+        if (hasWindowClosed) return "window_closed";
+        return "changed";
+    }
 }

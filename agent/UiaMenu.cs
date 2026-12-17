@@ -567,7 +567,14 @@ static partial class Uia
             }
             else { menuFired = true; steps.Add(S(next, P_Name) + ": " + DoInvoke(next, null) + " (UIA)"); }
         }
-        var v = WaitEffect(w, before, verifyMs, null, null);
+        // A WinForms menu bar uses UIA children for navigation. Its drop-downs are
+        // still visible while Invoke is pending and must not count as new dialogs.
+        // Enable the same role check as for context menus only during verification.
+        bool previous = winFormsMenus;
+        winFormsMenus = true;
+        Verify v;
+        try { v = WaitEffect(w, before, verifyMs, null, null); }
+        finally { winFormsMenus = previous; }
         var res = new JsonObject { ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = v.Effect, ["ms"] = t0.ElapsedMilliseconds };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
         return res;

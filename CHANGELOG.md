@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.8 (2026-12-17)
+
+### Fixed
+- Menu commands now wait for delayed dialogs while the calling window is busy. Explicit verification time limits still apply.
+- WinForms menu bar commands no longer report their own drop-down menus as new dialogs.
+- A timed-out retry preserves the last confirmed disabled state of a control.
+
 ## 0.9.7 (2026-12-17)
 
 ### Fixed

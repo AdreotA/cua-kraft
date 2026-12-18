@@ -111,6 +111,42 @@ static class Decide
         return pick;
     }
 
+    /// An existing top-level window considered for launch reuse or early-exit detection.
+    public record LaunchExistingCand(bool Allowed, bool IsMenu, bool Foreign, bool Owned, bool Titled, string Proc, string Image);
+
+    /// Whether an existing window matches the target executable of launch (full image path when both are known,
+    /// otherwise the process file name, case-insensitive).
+    public static bool LaunchMatchesExisting(LaunchExistingCand c, string targetImage, string targetProc)
+    {
+        if (!c.Allowed || c.IsMenu || c.Foreign || c.Owned || !c.Titled) return false;
+        if (!string.IsNullOrEmpty(targetImage) && !string.IsNullOrEmpty(c.Image))
+            return string.Equals(targetImage, c.Image, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(targetProc) && !string.IsNullOrEmpty(c.Proc))
+            return string.Equals(targetProc, c.Proc, StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    /// Indices of all existing windows matching the target executable.
+    public static List<int> LaunchExistingMatches(IReadOnlyList<LaunchExistingCand> c, string targetImage, string targetProc)
+    {
+        var hits = new List<int>();
+        for (int i = 0; i < c.Count; i++)
+            if (LaunchMatchesExisting(c[i], targetImage, targetProc)) hits.Add(i);
+        return hits;
+    }
+
+    /// Pick the single existing window matching the target executable: index if 1, -1 if none, -2 if ambiguous.
+    public static int LaunchPickExisting(IReadOnlyList<LaunchExistingCand> c, string targetImage, string targetProc)
+    {
+        var hits = LaunchExistingMatches(c, targetImage, targetProc);
+        return hits.Count switch { 0 => -1, 1 => hits[0], _ => -2 };
+    }
+
+    /// Whether enough time has passed since a launched process exited to treat the absence of a new window as final
+    /// (leaves a short window for stub launchers whose hand-off opens a new window just after exit).
+    public static bool LaunchExitGraceElapsed(bool exited, long? exitedAtMs, long nowMs, long graceMs = 2000) =>
+        exited && exitedAtMs.HasValue && nowMs - exitedAtMs.Value >= graceMs;
+
     /// Share of an attempt for resolving the within scope; the target search inside the scope needs the rest.
     public static int ScopeMs(long attemptLeftMs) => (int)Math.Max(800, attemptLeftMs * 6 / 10);
 
@@ -984,4 +1020,132 @@ static class Decide
     /// Whether an ancestor element is a useful clickable/selectable target to suggest for a non-interactive hit.
     public static bool IsInvokableAncestor(string role, bool hasInvoke, bool hasToggle, bool hasExpand, bool hasSelItem) =>
         !IsContainerRole(role) && (hasInvoke || hasToggle || hasExpand || hasSelItem);
+
+    /// Lightweight element metadata sampled during a selector walk for not_found diagnostic hints.
+    public record NearElem(int Index, string Role, string Name, string Aid);
+
+    static List<string> NearTokens(string text)
+    {
+        var norm = Norm(text);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var tokens = new List<string>();
+        int start = -1;
+        for (int i = 0; i <= norm.Length; i++)
+        {
+            bool alnum = i < norm.Length && char.IsLetterOrDigit(norm[i]);
+            if (alnum && start < 0) start = i;
+            else if (!alnum && start >= 0)
+            {
+                if (i - start >= 2)
+                {
+                    var tok = norm[start..i];
+                    if (seen.Add(tok)) tokens.Add(tok);
+                }
+                start = -1;
+            }
+        }
+        return tokens;
+    }
+
+    /// Rank diagnostic suggestions when a name/name_contains selector (without aid) finds no match:
+    /// - AidMatches: exact case-insensitive aid equals the query (same role first).
+    /// - Closest: token-overlap matches (same role when wantRole is set), excluding AidMatches.
+    ///   Exact token = 1.0, prefix match of at least 4 characters = 0.8 (handles inflected word forms
+    ///   without language-specific stemming). Requires Dice-like score >= 0.45 and a match of length >= 3.
+    public static (List<int> AidMatches, List<int> Closest) RankNearMatches(
+        IReadOnlyList<NearElem> items, string wantName, string wantContains, string wantRole,
+        int maxAid = 3, int maxClosest = 2)
+    {
+        var aidOut = new List<int>();
+        var closeOut = new List<int>();
+        var query = !string.IsNullOrWhiteSpace(wantName) ? wantName : wantContains;
+        if (items == null || items.Count == 0 || string.IsNullOrWhiteSpace(query)) return (aidOut, closeOut);
+
+        var qTrim = query.Trim();
+        var aidCands = new List<(int idx, bool sameRole, int order)>();
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (string.IsNullOrEmpty(it.Aid)) continue;
+            if (!string.Equals(it.Aid, qTrim, StringComparison.OrdinalIgnoreCase)) continue;
+            bool same = wantRole != null && string.Equals(it.Role, wantRole, StringComparison.OrdinalIgnoreCase);
+            aidCands.Add((it.Index, same, i));
+        }
+        var aidSet = new HashSet<int>();
+        foreach (var a in aidCands.OrderByDescending(x => x.sameRole).ThenBy(x => x.order).Take(Math.Max(0, maxAid)))
+        {
+            aidOut.Add(a.idx);
+            aidSet.Add(a.idx);
+        }
+
+        var qTokens = NearTokens(query);
+        if (qTokens.Count == 0 || maxClosest <= 0) return (aidOut, closeOut);
+
+        var closeCands = new List<(int idx, double score, int exact, int nameLen, int order)>();
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (aidSet.Contains(it.Index) || string.IsNullOrWhiteSpace(it.Name)) continue;
+            if (wantRole != null && !string.Equals(it.Role, wantRole, StringComparison.OrdinalIgnoreCase)) continue;
+            var cTokens = NearTokens(it.Name);
+            if (cTokens.Count == 0) continue;
+
+            var qUsed = new bool[qTokens.Count];
+            var cUsed = new bool[cTokens.Count];
+            double weight = 0;
+            int exact = 0;
+            int maxLen = 0;
+
+            for (int qi = 0; qi < qTokens.Count; qi++)
+            {
+                for (int ci = 0; ci < cTokens.Count; ci++)
+                {
+                    if (cUsed[ci] || qTokens[qi] != cTokens[ci]) continue;
+                    qUsed[qi] = true;
+                    cUsed[ci] = true;
+                    weight += 1.0;
+                    exact++;
+                    if (qTokens[qi].Length > maxLen) maxLen = qTokens[qi].Length;
+                    break;
+                }
+            }
+            for (int qi = 0; qi < qTokens.Count; qi++)
+            {
+                if (qUsed[qi] || qTokens[qi].Length < 4) continue;
+                int bestCi = -1;
+                int bestMin = 0;
+                for (int ci = 0; ci < cTokens.Count; ci++)
+                {
+                    if (cUsed[ci] || cTokens[ci].Length < 4) continue;
+                    if (!qTokens[qi].StartsWith(cTokens[ci], StringComparison.Ordinal) &&
+                        !cTokens[ci].StartsWith(qTokens[qi], StringComparison.Ordinal)) continue;
+                    int minL = Math.Min(qTokens[qi].Length, cTokens[ci].Length);
+                    if (minL > bestMin) { bestMin = minL; bestCi = ci; }
+                }
+                if (bestCi >= 0)
+                {
+                    qUsed[qi] = true;
+                    cUsed[bestCi] = true;
+                    weight += 0.8;
+                    if (bestMin > maxLen) maxLen = bestMin;
+                }
+            }
+
+            double score = 2.0 * weight / (qTokens.Count + cTokens.Count);
+            if (score >= 0.45 && maxLen >= 3)
+                closeCands.Add((it.Index, score, exact, it.Name.Length, i));
+        }
+
+        foreach (var c in closeCands
+            .OrderByDescending(x => x.score)
+            .ThenByDescending(x => x.exact)
+            .ThenBy(x => x.nameLen)
+            .ThenBy(x => x.order)
+            .Take(maxClosest))
+        {
+            closeOut.Add(c.idx);
+        }
+
+        return (aidOut, closeOut);
+    }
 }

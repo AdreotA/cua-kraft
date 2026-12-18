@@ -373,7 +373,7 @@ static partial class Uia
         bool whole = a["within"] == null;
         bool web = whole && WebRoots(w, dl, cache: crSearch).Count > 0;   // Chromium: switch on web content accessibility first
         if (whole) root = Root(w);
-        else root = One(w, a["within"], dl, out _);
+        else root = One(w, a["within"], dl, out _, collectHints: true);
         var nodes = Walk(root, maxEl, maxDepth, maxKids, offset, dl, out var trunc, tw: a.Str("view") == "raw" ? rawWalker : walker,
             // A dialog has its controls as direct children, easily more than 40 (the tab control of a property sheet comes
             // after the fields of the page and was missing without a word): the default limit is meant for lists.
@@ -702,7 +702,7 @@ static partial class Uia
     /// or the requested role is a list-only role (ListItem, DataItem, HeaderItem).
     /// Note: elements returned by Search (other than ref lookups) carry crSearch properties; callers that need full
     /// properties call Cached() on the few matched elements.
-    static List<(IUIAutomationElement e, int depth)> Search(Win w, JsonNode sel, Deadline dl, int need, out string trunc)
+    static List<(IUIAutomationElement e, int depth)> Search(Win w, JsonNode sel, Deadline dl, int need, out string trunc, List<IUIAutomationElement> nearPool = null)
     {
         trunc = null;
         if (sel is JsonValue v && v.TryGetValue<string>(out var rid)) return new() { (FromRefChecked(rid), 0) };
@@ -739,17 +739,21 @@ static partial class Uia
         }
         var found = new List<(IUIAutomationElement, int)>();
         var seen = new HashSet<string>();
+        bool collectNear = nearPool != null && !rowTarget && s.Str("aid") == null && (s.Str("name") != null || s.Str("name_contains") != null);
+        bool collecting = false;
         Func<IUIAutomationElement, bool> stop = e =>
         {
             if (Match(e, s) && (RidKey(e) is not string k || seen.Add(k))) found.Add((e, 0));
+            else if (collecting && found.Count == 0 && nearPool.Count < 1500) nearPool.Add(e);
             return found.Count >= need;
         };
         // Chromium: web content first (see WebRoots), then the whole window without descending into the web roots again
         var web = s["within"] == null ? WebRoots(w, dl, cache: crSearch) : new();
         var webH = web.Select(x => (long)NativeHwnd(x)).Where(x => x != 0).ToHashSet();
         string t = null, tr = null;
-        void pass(Func<IUIAutomationElement, bool> nd)
+        void pass(Func<IUIAutomationElement, bool> nd, bool collect = false)
         {
+            collecting = collect;
             foreach (var wr in web)
             {
                 if (found.Count >= need || dl.Over || stop(wr)) return;
@@ -765,8 +769,8 @@ static partial class Uia
                 throw new ToolError("uia_timeout", "Walk: 0x80131505 root children timed out (read with native:true lists the Win32 controls without UIA)");
             tr = t == "found" ? null : t ?? tr;
         }
-        if (!rowTarget) pass(e => SkipInStage1(e, reqRole));
-        if (found.Count == 0 && !dl.Over) pass(null);
+        if (!rowTarget) pass(e => SkipInStage1(e, reqRole), collect: collectNear);
+        if (found.Count == 0 && !dl.Over) pass(null, collect: false);
         trunc = tr;
         if (s["within"] == null && Match(root, s) && !found.Any(f => auto.CompareElements(f.Item1, root) != 0)) found.Insert(0, (root, 0));
         return found;
@@ -957,11 +961,12 @@ static partial class Uia
     /// Screen rectangle [x, y, w, h] of the element the last One() returned (the action recorder frames it).
     [ThreadStatic] internal static double[] LastTargetRect;
 
-    static IUIAutomationElement One(Win w, JsonNode sel, Deadline dl, out string id)
+    static IUIAutomationElement One(Win w, JsonNode sel, Deadline dl, out string id, bool collectHints = false)
     {
         bool isRef = IsRefSelector(sel);
         int index = (sel as JsonObject)?.Int("index", -1) ?? -1;
-        var found = Search(w, sel, dl, index >= 0 ? index + 1 : 2, out var trunc);
+        var nearPool = collectHints && !isRef && index < 0 ? new List<IUIAutomationElement>() : null;
+        var found = Search(w, sel, dl, index >= 0 ? index + 1 : 2, out var trunc, nearPool);
         LastOneUnconfirmed = index < 0 && found.Count == 1 && trunc != null;
         if (index >= 0)
         {
@@ -1020,7 +1025,9 @@ static partial class Uia
         // Win32 tab pages: the field may be on another tab (real case 26.11.2026: after a tab change a field of the
         // previous tab was searched four times)
         if (ActiveTabs(w) is JsonArray at) extra["active_tab"] = at;
-        if (Native.IsIconic(w.H)) { extra["minimized"] = true; extra["hint"] = MinimizedHint; }
+        bool minimized = Native.IsIconic(w.H);
+        if (minimized) { extra["minimized"] = true; extra["hint"] = MinimizedHint; }
+        else if (found.Count == 0 && index < 0 && nearPool != null) AttachNearHints(extra, w, sel, nearPool);
         throw new ToolError("not_found", (sel is JsonObject s2 && s2["within"] != null ? "Element not found in the within scope" : "Element not found") +
             (trunc != null ? " (search truncated: " + trunc + ")" : ""), extra);
     }
@@ -1267,7 +1274,10 @@ static partial class Uia
                 try
                 {
                     long left = totalMs - dl.Ms;
-                    var e = One(w, sel, new Deadline(Decide.AttemptMs(slow, left)), out id);
+                    int attemptMs = Decide.AttemptMs(slow, left);
+                    int nextPause = Decide.ReadyPollMs(dl.Ms);
+                    bool collectHints = dl.Ms + nextPause >= totalMs || left <= 2500;
+                    var e = One(w, sel, new Deadline(attemptMs), out id, collectHints: collectHints);
                     if (!needEnabled || Enabled(e)) return e;
                     last = new ToolError("disabled", "Element is disabled" + (tries > 1 ? " (waited " + dl.Ms + " ms, " + tries + " attempts)" : "") +
                         "; if it becomes enabled later (program still working), act waits up to timeout_ms (max 120000)",
@@ -1340,7 +1350,8 @@ static partial class Uia
         bool rects = a.Bool("rects", false);
         List<(IUIAutomationElement e, int depth)> found;
         string trunc;
-        try { found = Search(w, sel, dl, max + 1, out trunc); }   // one more: are there further matches?
+        var nearPool = new List<IUIAutomationElement>();
+        try { found = Search(w, sel, dl, max + 1, out trunc, nearPool); }   // one more: are there further matches?
         catch (ToolError te) when (te.Extra?["native_row_only"] != null)
         {
             var rows = new JsonArray(te.Extra["native_rows"].AsArray().Take(max).Select(x => x.DeepClone()).ToArray());
@@ -1370,7 +1381,57 @@ static partial class Uia
         if (trunc == "max") fr["hint"] = "more than " + max + " elements match: raise max or make the selector more specific";
         if (arr.Count == 0 && WebEmpty(w)) { fr["web_content"] = "none"; fr["hint"] = WebEmptyHint; }
         else if (arr.Count == 0 && Native.IsIconic(w.H)) { fr["minimized"] = true; fr["hint"] = MinimizedHint; }
+        else if (arr.Count == 0) AttachNearHints(fr, w, sel, nearPool);
         return fr;
+    }
+
+    /// Attach compact diagnostic hints (aid_matches / closest) from elements already sampled with crSearch during
+    /// Stage 1 of Search. Never fabricates matches or changes the caller's count/error code.
+    static void AttachNearHints(JsonObject target, Win w, JsonNode sel, List<IUIAutomationElement> pool)
+    {
+        if (pool == null || pool.Count == 0 || sel is not JsonObject s || s.Str("aid") != null) return;
+        var wantName = s.Str("name");
+        var wantContains = s.Str("name_contains");
+        if (wantName == null && wantContains == null) return;
+        var elems = new List<Decide.NearElem>(pool.Count);
+        var seen = new HashSet<string>();
+        for (int i = 0; i < pool.Count; i++)
+        {
+            try
+            {
+                var e = pool[i];
+                if (RidKey(e) is string k && !seen.Add(k)) continue;
+                elems.Add(new Decide.NearElem(i, Role(e), S(e, P_Name), S(e, P_Aid)));
+            }
+            catch (COMException) { }
+        }
+        var (aidIdx, closeIdx) = Decide.RankNearMatches(elems, wantName, wantContains, s.Str("role"));
+        JsonArray build(List<int> idxs)
+        {
+            var a = new JsonArray();
+            foreach (var idx in idxs)
+            {
+                try
+                {
+                    var ce = Cached(pool[idx]);
+                    a.Add(Describe(ce, NewRef(ce, (long)w.H)));
+                }
+                catch (COMException) { }
+            }
+            return a;
+        }
+        var aids = aidIdx.Count > 0 ? build(aidIdx) : null;
+        var close = closeIdx.Count > 0 ? build(closeIdx) : null;
+        if (aids != null && aids.Count > 0) target["aid_matches"] = aids;
+        if (close != null && close.Count > 0) target["closest"] = close;
+        if (target["hint"] == null)
+        {
+            bool hasA = aids != null && aids.Count > 0;
+            bool hasC = close != null && close.Count > 0;
+            if (hasA && hasC) target["hint"] = "no exact match; see aid_matches (use aid instead of name) and closest";
+            else if (hasA) target["hint"] = "no exact match; see aid_matches (use aid instead of name)";
+            else if (hasC) target["hint"] = "no exact match; see closest";
+        }
     }
 
     const string MinimizedHint = "The target window is minimized; some apps hide their UI tree until restored";

@@ -930,7 +930,7 @@ static partial class Uia
     public static JsonObject Probe(JsonObject a)
     {
         var w = Wins.Resolve(a["window"]);
-        var e = One(w, a["target"], new Deadline(5000), out var id);
+        var e = One(w, a["target"], new Deadline(5000), out var id, collectHints: true);
         var arr = new JsonArray();
         for (int i = 0; i < 3; i++)
         {

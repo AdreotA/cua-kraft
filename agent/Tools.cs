@@ -82,7 +82,8 @@ static partial class Tools
                     "from the first to the last row and returns all rows in order (rows, gaps). Moves the scroll position; timeout_ms max 60000")),
                 ("native", T("boolean", "Win32 child windows only, without UIA (class, control ID, text, combo entries): for windows whose UIA hangs (uia_timeout); automatic while a pending_call blocks the program"))), "window"),
         Tool("find", "Find elements by selector (bounded). Returns IDs for act/menu. Input fields whose UIA name differs from the caption left of " +
-            "them carry label (that caption). Non-interactive hits (e.g. Text/Image) inside a clickable or selectable control carry invokable_ancestor (flat, with ID).",
+            "them carry label (that caption). Non-interactive hits (e.g. Text/Image) inside a clickable or selectable control carry invokable_ancestor (flat, with ID). " +
+            "Empty results for name/name_contains selectors (without aid) may include diagnostic aid_matches (exact aid match) and closest (1-2 token-similar elements of the same role).",
             Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("max", T("integer", "default 20 (also max_results); more matches exist: truncated \"max\"")), ("timeout_ms", T("integer", "default 5000")),
                 ("rects", T("boolean", "add rect [x,y,w,h] (physical screen pixels)"))), "window", "target"),
         Tool("act", "Action via UIA pattern or Win32 message (no mouse), then verification. action: invoke|click|toggle|set_toggle(state on/off)|expand|collapse|select(value for a Win32 combo box)|set_value(text, secret)|type(text, secret, clear)|focus|scroll_into_view. " +
@@ -105,7 +106,7 @@ static partial class Tools
             "value_set = value is in the Win32 field, nothing else reacted); " +
             "foreground_changed if the program activated a window itself (Chromium does that on focus). " +
             "Error blocked (with blocking_windows) if a message box or dialog of the program disables the window; app_hung only after waiting timeout_ms (waited_hung_ms); " +
-            "not_found names active_tab when the window has Win32 tabs, and minimized:true with a hint when the window is minimized.",
+            "not_found names active_tab when the window has Win32 tabs, minimized:true with a hint when the window is minimized, and for name/name_contains selectors (without aid) may include aid_matches and closest.",
             Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("action", T("string", "see description")),
                 ("state", T("string", "on|off for set_toggle")), ("text", T("string", "for set_value and type")), ("value", T("string", "select on a Win32 combo box: the entry text")),
                 ("clear", T("boolean", "type: replace the existing text instead of appending")),
@@ -154,8 +155,9 @@ static partial class Tools
                 ("wait_ms", T("integer", "default 0, max 30000"))), "checks"),
         Tool("close", "Close a window politely (WindowPattern.Close or WM_CLOSE) and verify. A dialog without a Cancel button (Yes/No box) gives close_refused with its buttons: answer it with act invoke.",
             Obj(("window", Any(WinDesc)), ("verify_ms", T("integer", "default 3000"))), "window"),
-        Tool("launch", "Start an allowed program (names from config.json 'launch', or path: a file matching an allow_paths rule with launch:true, e.g. an installer); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off.",
+        Tool("launch", "Start an allowed program (names from config.json 'launch', or path: a file matching an allow_paths rule with launch:true, e.g. an installer); returns pid and its window. Programs that hand the window to another process (Store apps, Settings, File Explorer, a running browser): the single new window of an allowed process, marked handed_off. If the started process exits early without a new window and an allowed window of the same executable is already open, returns after a short 2 s grace period instead of waiting the full timeout (window:null with existing_window/existing_windows, or reused:true when reuse_existing is set).",
             Obj(("name", T("string", "e.g. eventvwr, certmgr, services")), ("path", T("string", "full path of an .exe allowed by allow_paths (instead of name)")),
+                ("reuse_existing", T("boolean", "default false: if a single allowed top-level window of the same executable (optionally matching wait_title) is already open, return it immediately with reused:true without spawning; matches executable only, not command-line arguments")),
                 ("wait_title", T("string", "wait until the window title contains this text (browser page loaded), within timeout_ms")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the initial window read once ready")),
                 ("compact", T("boolean", "use compact read when after_read is set")),

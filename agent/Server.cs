@@ -328,6 +328,8 @@ static class Server
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
         if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         bool afterCompact = a.Bool("compact", false);
+        bool reuseExisting = a.Bool("reuse_existing", false);
+        var waitTitle = a.Str("wait_title");
         string[] cmd;
         string key;
         if (a.Str("path") is string lp)
@@ -356,6 +358,7 @@ static class Server
                 throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch", new JsonObject
                 { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
         }
+        var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
         var beforeWins = Wins.All();
         var before = beforeWins.Select(x => x.H).ToHashSet();
         // Working folder: the program's own folder (older programs write next to their EXE: an MFC program said
@@ -364,6 +367,25 @@ static class Server
         var exeDir = Path.IsPathRooted(cmd[0]) ? Path.GetDirectoryName(cmd[0]) : null;
         var wd = Decide.LaunchDir(exeDir, exeDir != null && Directory.Exists(exeDir),
             Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('\\', '/')), Environment.SystemDirectory);
+        var targetExe = Path.GetFileName(cmd[0]);
+        var targetImage = Path.IsPathRooted(cmd[0]) ? (PathGuard.LongPath(cmd[0]) ?? cmd[0]) : null;
+        if (reuseExisting)
+        {
+            var existing = LaunchFindExisting(beforeWins, targetImage, targetExe, waitTitle);
+            if (existing.Count == 1)
+                return LaunchFinalize(existing[0], existing[0].Pid, wd, waitTitle, afterRead, afterCompact, dl,
+                    handedOff: false, reused: true,
+                    extraHint: "reused existing window (not started by this call; kill only terminates processes started by launch)");
+            if (existing.Count > 1)
+                return new JsonObject
+                {
+                    ["pid"] = null, ["window"] = null, ["reused"] = false,
+                    ["existing_windows"] = new JsonArray(existing.Select(x => (JsonNode)x.ToJson()).ToArray()),
+                    ["working_dir"] = wd,
+                    ["hint"] = "multiple matching windows already exist; pass wait_title to narrow down or target one of existing_windows by hwnd",
+                    ["ms"] = dl.Ms,
+                };
+        }
         var psi = new ProcessStartInfo(cmd[0]) { UseShellExecute = false, WorkingDirectory = wd };
         foreach (var x in cmd.Skip(1)) psi.ArgumentList.Add(x);
         var p = Process.Start(psi) ?? throw new ToolError("error", "launch target '" + key + "' did not start");
@@ -376,7 +398,7 @@ static class Server
             { launched[old].P.Dispose(); launched.Remove(old); }
             launched[p.Id] = (p, started);
         }
-        var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
+        long? exitedAtMs = null;
         while (!dl.Over)
         {
             Thread.Sleep(Decide.WaitPollMs(dl.Ms));
@@ -384,40 +406,84 @@ static class Server
             var fresh = opened.Where(x => !x.IsMenu).ToList();
             bool exited;
             try { exited = p.HasExited; } catch (InvalidOperationException) { exited = true; }
+            if (exited && exitedAtMs == null) exitedAtMs = dl.Ms;
             int i = Decide.LaunchPick(fresh.Select(x => new Decide.LaunchCand(x.Pid, x.Owner != IntPtr.Zero, x.Title != "",
                 x.Allowed)).ToList(), p.Id, exited, dl.Ms);
-            if (i < 0) continue;
-            var w = fresh[i];
-            // optional: wait until the window title contains a text (a browser shows "Untitled" until the page has loaded)
-            if (a.Str("wait_title") is string wt && wt.Length > 0)
+            if (i < 0)
             {
-                while (!Native.Text(w.H).Contains(wt, StringComparison.OrdinalIgnoreCase) && !dl.Over && Native.IsWindow(w.H)) Thread.Sleep(Decide.WaitPollMs(dl.Ms));
-                var now = Wins.TryFromHwnd(w.H) ?? w;
-                var tr = new JsonObject { ["pid"] = p.Id, ["window"] = now.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
-                if (!now.Title.Contains(wt, StringComparison.OrdinalIgnoreCase))
+                if (Decide.LaunchExitGraceElapsed(exited, exitedAtMs, dl.Ms))
                 {
-                    tr["title_reached"] = false;
-                    tr["hint"] = "the window title does not contain \"" + wt + "\" yet (page not loaded?" + (now.Hung ? ", window not responding" : "") + "): take a screenshot or read again";
+                    var existing = LaunchFindExisting(Wins.All(), targetImage, targetExe, reuseExisting ? waitTitle : null);
+                    if (existing.Count > 0)
+                    {
+                        if (reuseExisting && existing.Count == 1)
+                            return LaunchFinalize(existing[0], p.Id, wd, waitTitle, afterRead, afterCompact, dl,
+                                handedOff: true, reused: true,
+                                extraHint: "the started process exited without a new window; reused the existing window (kill only terminates processes started by launch)");
+                        var er = new JsonObject { ["pid"] = p.Id, ["window"] = null, ["exited"] = true, ["working_dir"] = wd, ["ms"] = dl.Ms };
+                        if (reuseExisting) er["reused"] = false;
+                        if (existing.Count == 1) er["existing_window"] = existing[0].ToJson();
+                        else er["existing_windows"] = new JsonArray(existing.Select(x => (JsonNode)x.ToJson()).ToArray());
+                        er["hint"] = existing.Count == 1
+                            ? "the started process exited without a new window, and an existing window of the same program is already open (single-instance app?): pass reuse_existing: true to reuse it or target existing_window"
+                            : "the started process exited without a new window, and multiple windows of the same program are already open: target one of existing_windows by hwnd";
+                        return er;
+                    }
                 }
-                if (w.Pid != p.Id) tr["handed_off"] = true;
-                if (afterRead != null) Uia.AttachAfterRead(tr, now, afterRead, afterCompact, isNewWindow: true);
-                return tr;
+                continue;
             }
-            // the window exists before the program has built its UI: wait (at most 10 s) until UIA answers, so that the
-            // first read does not run into the time limit
-            bool ready = Uia.UiaReady(w.H, (int)Math.Clamp(dl.Left, 500, 10000));
-            var r = new JsonObject { ["pid"] = p.Id, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
-            if (!ready) { r["uia_ready"] = false; r["hint"] = "the program does not answer UI Automation yet (still starting?): wait before read/act"; }
-            // the window belongs to another process (the started one handed it over): kill only knows the started pid
-            if (w.Pid != p.Id) r["handed_off"] = true;
-            if (afterRead != null && ready) Uia.AttachAfterRead(r, w, afterRead, afterCompact, isNewWindow: true);
-            return r;
+            var w = fresh[i];
+            return LaunchFinalize(w, p.Id, wd, waitTitle, afterRead, afterCompact, dl, handedOff: w.Pid != p.Id, reused: false);
         }
         bool gone;
         try { gone = p.HasExited; } catch (InvalidOperationException) { gone = true; }
         return new JsonObject { ["pid"] = p.Id, ["window"] = null, ["working_dir"] = wd, ["hint"] = gone
             ? "the started process has exited without a window of its own, and no single new window of an allowed process appeared: check windows (its process may be missing from allow)"
             : "process is running, but no new window seen", ["ms"] = dl.Ms };
+    }
+
+    static List<Win> LaunchFindExisting(List<Win> wins, string targetImage, string targetExe, string waitTitle)
+    {
+        var cands = wins.Select(w => new Decide.LaunchExistingCand(w.Allowed, w.IsMenu, w.CannotOperate,
+            w.Owner != IntPtr.Zero, w.Title != "", w.Proc, w.Image)).ToList();
+        var hits = Decide.LaunchExistingMatches(cands, targetImage, targetExe).Select(i => wins[i]).ToList();
+        if (!string.IsNullOrEmpty(waitTitle))
+            hits = hits.Where(w => w.Title.Contains(waitTitle, StringComparison.OrdinalIgnoreCase)).ToList();
+        return hits;
+    }
+
+    static JsonObject LaunchFinalize(Win w, int pid, string wd, string waitTitle, string afterRead, bool afterCompact,
+        Deadline dl, bool handedOff, bool reused, string extraHint = null)
+    {
+        // optional: wait until the window title contains a text (a browser shows "Untitled" until the page has loaded)
+        if (!string.IsNullOrEmpty(waitTitle))
+        {
+            while (!Native.Text(w.H).Contains(waitTitle, StringComparison.OrdinalIgnoreCase) && !dl.Over && Native.IsWindow(w.H))
+                Thread.Sleep(Decide.WaitPollMs(dl.Ms));
+            var now = Wins.TryFromHwnd(w.H) ?? w;
+            var tr = new JsonObject { ["pid"] = pid, ["window"] = now.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+            if (!now.Title.Contains(waitTitle, StringComparison.OrdinalIgnoreCase))
+            {
+                tr["title_reached"] = false;
+                tr["hint"] = "the window title does not contain \"" + waitTitle + "\" yet (page not loaded?" + (now.Hung ? ", window not responding" : "") + "): take a screenshot or read again";
+            }
+            if (handedOff) tr["handed_off"] = true;
+            if (reused) tr["reused"] = true;
+            if (extraHint != null && tr["hint"] == null) tr["hint"] = extraHint;
+            if (afterRead != null) Uia.AttachAfterRead(tr, now, afterRead, afterCompact, isNewWindow: !reused);
+            return tr;
+        }
+        // the window exists before the program has built its UI: wait (at most 10 s) until UIA answers, so that the
+        // first read does not run into the time limit
+        bool ready = Uia.UiaReady(w.H, (int)Math.Clamp(dl.Left, 500, 10000));
+        var r = new JsonObject { ["pid"] = pid, ["window"] = w.ToJson(), ["working_dir"] = wd, ["ms"] = dl.Ms };
+        if (!ready) { r["uia_ready"] = false; r["hint"] = "the program does not answer UI Automation yet (still starting?): wait before read/act"; }
+        // the window belongs to another process (the started one handed it over): kill only knows the started pid
+        if (handedOff) r["handed_off"] = true;
+        if (reused) r["reused"] = true;
+        if (extraHint != null && r["hint"] == null) r["hint"] = extraHint;
+        if (afterRead != null && ready) Uia.AttachAfterRead(r, w, afterRead, afterCompact, isNewWindow: !reused);
+        return r;
     }
 
     /// Input tools passed through to a Remote Desktop client window (mstsc.exe): posted messages never reach the remote

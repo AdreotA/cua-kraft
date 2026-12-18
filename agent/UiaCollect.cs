@@ -17,7 +17,7 @@ static partial class Uia
         var role = a.Str("collect") ?? throw new ToolError("bad_args", "collect: role of the rows, e.g. \"ListItem\"");
         if (a["within"] == null) throw new ToolError("bad_args", "collect needs within: the list (ID from read/find or selector)");
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
-        var list = One(w, a["within"], new Deadline((int)Math.Min(dl.Left, 8000)), out _);
+        var list = One(w, a["within"], new Deadline((int)Math.Min(dl.Left, 8000)), out _, collectHints: true);
         List<(IUIAutomationElement e, string rid, string text)> visible()
         {
             var nodes = Walk(list, 3000, 40, 400, 0, dl, out _);

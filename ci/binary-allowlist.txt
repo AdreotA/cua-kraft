@@ -1,2 +1,2 @@
 # Binary files a maintainer reviewed for private content: <blob id> <path>
-b791ee6bbae570fe0d2bc0e27f7f82a8d53621dd docs/demo.gif
+3b7dca5fe64cdffb425ce762db23b57cfb1e8b60 docs/demo.gif

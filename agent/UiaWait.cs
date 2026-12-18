@@ -49,7 +49,7 @@ static partial class Uia
             {
                 List<(IUIAutomationElement e, int depth)> f = null;
                 string trunc = null;
-                try { f = Search(w, a["element"], new Deadline(1500), 1, out trunc); } catch (ToolError) { }
+                try { f = Search(w, a["element"], new Deadline(1500), 1, out trunc); } catch (ToolError te) when (!Decide.WaitFailFast(te.Code)) { }
                 if (!gone && f?.Count > 0)
                 {
                     var el = IsRefSelector(a["element"]) ? f[0].e : Cached(f[0].e);
@@ -156,7 +156,7 @@ static partial class Uia
             Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> batched = null;
             if (w != null && wResponsive && batchQueries.Count >= 2)
             {
-                try { batched = MultiSearch(w, batchQueries, new Deadline(1500), stopOnAny: batchStopOnAny); } catch (ToolError) { }
+                try { batched = MultiSearch(w, batchQueries, new Deadline(1500), stopOnAny: batchStopOnAny); } catch (ToolError te) when (!Decide.WaitFailFast(te.Code)) { }
             }
             foreach (var (idx, kind, c) in conds)
             {
@@ -243,7 +243,7 @@ static partial class Uia
                         }
                         else
                         {
-                            try { f = Search(ew, c["element"], new Deadline(1200), eidx >= 0 ? eidx + 1 : 1, out trunc); } catch (ToolError) { }
+                            try { f = Search(ew, c["element"], new Deadline(1200), eidx >= 0 ? eidx + 1 : 1, out trunc); } catch (ToolError te) when (!Decide.WaitFailFast(te.Code)) { }
                         }
                         int pickIdx = eidx >= 0 ? eidx : 0;
                         if (!egone && f != null && f.Count > pickIdx)

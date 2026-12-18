@@ -39,10 +39,10 @@ static partial class Uia
     // Property-IDs (UIAutomationClient.h)
     const int P_Rid = 30000, P_Rect = 30001, P_Pid = 30002, P_Ctl = 30003, P_Name = 30005, P_Focus = 30008, P_Enabled = 30010,
         P_Aid = 30011, P_Cls = 30012, P_Pw = 30019, P_Hwnd = 30020, P_HasExpand = 30028, P_HasGrid = 30030,
-        P_HasInvoke = 30031, P_HasScrollItem = 30035, P_HasSelItem = 30036, P_HasToggle = 30041, P_HasValue = 30043,
-        P_HasWindow = 30044, P_Value = 30045, P_GridRows = 30062, P_Expand = 30070, P_Selected = 30079,
+        P_HasInvoke = 30031, P_HasRange = 30033, P_HasScrollItem = 30035, P_HasSelItem = 30036, P_HasToggle = 30041,
+        P_HasValue = 30043, P_HasWindow = 30044, P_Value = 30045, P_GridRows = 30062, P_Expand = 30070, P_Selected = 30079,
         P_Toggle = 30086;
-    const int PT_Invoke = 10000, PT_Value = 10002, PT_Expand = 10005, PT_Window = 10009, PT_SelItem = 10010,
+    const int PT_Invoke = 10000, PT_Value = 10002, PT_Range = 10003, PT_Expand = 10005, PT_Window = 10009, PT_SelItem = 10010,
         PT_Toggle = 10015, PT_ScrollItem = 10017, PT_Legacy = 10018;
 
     static readonly Dictionary<int, string> Roles = new()
@@ -91,7 +91,7 @@ static partial class Uia
         rawWalker = auto.RawViewWalker;
         kidsCache.Clear();
         cr = MakeCache(P_Rid, P_Rect, P_Pid, P_Ctl, P_Name, P_Focus, P_Enabled, P_Aid, P_Cls, P_Pw, P_Hwnd,
-            P_HasExpand, P_HasGrid, P_HasInvoke, P_HasScrollItem, P_HasSelItem, P_HasToggle, P_HasValue,
+            P_HasExpand, P_HasGrid, P_HasInvoke, P_HasRange, P_HasScrollItem, P_HasSelItem, P_HasToggle, P_HasValue,
             P_HasWindow, P_Value, P_GridRows, P_Expand, P_Selected, P_Toggle);
         // Lean cache requests avoid querying expensive properties (Value, Rect, pattern availability) during searches and signatures.
         crSearch = MakeCache(P_Rid, P_Ctl, P_Name, P_Aid, P_Cls, P_Hwnd);
@@ -237,6 +237,7 @@ static partial class Uia
         if (B(e, P_HasExpand)) l.Add("exp");
         if (B(e, P_HasSelItem)) l.Add("sel");
         if (B(e, P_HasValue)) l.Add("val");
+        if (B(e, P_HasRange)) l.Add("rng");
         if (B(e, P_HasWindow)) l.Add("win");
         return l.Count == 0 ? "" : " {" + string.Join(",", l) + "}";
     }
@@ -577,6 +578,11 @@ static partial class Uia
         {
             res["web_content"] = "none";
             hints.Add(WebEmptyHint);
+        }
+        else if (whole && nodes.Count <= 1 && Native.IsIconic(w.H))
+        {
+            res["minimized"] = true;
+            hints.Add(MinimizedHint);
         }
         if (trunc != null || nodes.Any(n => n.More))
             hints.Add("Read was truncated. Target a subtree: read {within:\"<id>\"}; page through long lists with offset; " +
@@ -1014,6 +1020,7 @@ static partial class Uia
         // Win32 tab pages: the field may be on another tab (real case 26.11.2026: after a tab change a field of the
         // previous tab was searched four times)
         if (ActiveTabs(w) is JsonArray at) extra["active_tab"] = at;
+        if (Native.IsIconic(w.H)) { extra["minimized"] = true; extra["hint"] = MinimizedHint; }
         throw new ToolError("not_found", (sel is JsonObject s2 && s2["within"] != null ? "Element not found in the within scope" : "Element not found") +
             (trunc != null ? " (search truncated: " + trunc + ")" : ""), extra);
     }
@@ -1080,8 +1087,11 @@ static partial class Uia
                                  ["candidates"] = new JsonArray(Describe(ce0, NewRef(ce0, (long)w.H))) });
         }
         if (sr.Error != null)
-            throw new ToolError("not_found", "within scope not found" + (trunc != null ? " (search truncated: " + trunc + ")" : ""),
-                new JsonObject { ["missing"] = "within", ["within"] = within.DeepClone(), ["truncated"] = trunc });
+        {
+            var sex = new JsonObject { ["missing"] = "within", ["within"] = within.DeepClone(), ["truncated"] = trunc };
+            if (Native.IsIconic(w.H)) { sex["minimized"] = true; sex["hint"] = MinimizedHint; }
+            throw new ToolError("not_found", "within scope not found" + (trunc != null ? " (search truncated: " + trunc + ")" : ""), sex);
+        }
         var pick = found[sr.Pick].e;
         bool unconfirmed = sr.Unconfirmed;
         var res = (IsRefSelector(within) ? pick : Cached(pick), unconfirmed);
@@ -1350,14 +1360,20 @@ static partial class Uia
             if (FieldRoles.Contains(Role(el)) && !dl.Over && LabelOf(el, texts) is string lb && Decide.LabelDiffers(lb, S(el, P_Name))) d["label"] = lb;
             if (Role(el) == "ComboBox" && NativeHwnd(el) is var ch && ch != IntPtr.Zero && IsComboClass(Native.Class(ch)))
                 d["items_count"] = Native.ComboCount(ch);   // UIA lists at most max_children entries; this is the real number
+            if (!dl.Over && !Decide.IsInteractive(B(el, P_HasInvoke), B(el, P_HasToggle), B(el, P_HasExpand), B(el, P_HasSelItem), B(el, P_HasValue), B(el, P_HasRange))
+                && !Decide.IsContainerRole(Role(el)) && InvokableAncestor(el, w) is JsonObject anc)
+                d["invokable_ancestor"] = anc;
             arr.Add(d);
         }
         if (found.Count > max) trunc = "max";
         var fr = new JsonObject { ["window"] = w.ToJson(), ["count"] = arr.Count, ["matches"] = arr, ["truncated"] = trunc, ["ms"] = dl.Ms };
         if (trunc == "max") fr["hint"] = "more than " + max + " elements match: raise max or make the selector more specific";
         if (arr.Count == 0 && WebEmpty(w)) { fr["web_content"] = "none"; fr["hint"] = WebEmptyHint; }
+        else if (arr.Count == 0 && Native.IsIconic(w.H)) { fr["minimized"] = true; fr["hint"] = MinimizedHint; }
         return fr;
     }
+
+    const string MinimizedHint = "The target window is minimized; some apps hide their UI tree until restored";
 
     const string WebEmptyHint = "Browser window without web content for UI Automation: Chromium (Edge, Chrome, Electron) stops exposing " +
         "the page while the window is occluded or in the background (native window occlusion). Bring it to the front (cua-driver bring_to_front, or act focus on " +
@@ -1518,6 +1534,26 @@ static partial class Uia
     }
 
     static string NearNow(Func<string> f) { try { return f(); } catch { return null; } }
+
+    /// Walks up at most 5 parents to find the nearest clickable/selectable ancestor of a non-interactive hit
+    /// (e.g. a Text or Image inside a Button, TabItem, or ListItem). Returns a flat Describe object with a usable ID.
+    static JsonObject InvokableAncestor(IUIAutomationElement e, Win w)
+    {
+        try
+        {
+            var cur = walker.GetParentElementBuildCache(e, cr);
+            for (int i = 0; i < 5 && cur != null; i++)
+            {
+                var r = Role(cur);
+                if (Decide.StopsAncestorWalk(r)) return null;
+                if (Decide.IsInvokableAncestor(r, B(cur, P_HasInvoke), B(cur, P_HasToggle), B(cur, P_HasExpand), B(cur, P_HasSelItem)))
+                    return Describe(cur, NewRef(cur, (long)w.H));
+                cur = walker.GetParentElementBuildCache(cur, cr);
+            }
+        }
+        catch { }
+        return null;
+    }
 
     /// The element sits inside a TitleBar control (UIA ControlType 50037), e.g. the window's Close button.
     static bool InTitleBar(IUIAutomationElement e)

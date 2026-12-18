@@ -945,4 +945,43 @@ static class Decide
     public static bool IsReadOnlyEdit(string cls, long style) =>
         (style & 0x800 /* ES_READONLY */) != 0 &&
         (IsEditClass(cls) || (cls != null && cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)));
+
+    /// Parse a numeric value for UIA RangeValuePattern using invariant culture (no locale-dependent
+    /// decimal/thousands separators, so "1,2" is rejected rather than silently parsed as 12). Rejects NaN/infinity.
+    public static double? RangeValue(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return double.TryParse(text, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : null;
+    }
+
+    /// Whether a read-back RangeValue matches the requested value within a small floating-point tolerance.
+    public static bool SameRangeValue(double current, double target) =>
+        double.IsFinite(current) && double.IsFinite(target) &&
+        Math.Abs(current - target) <= Math.Max(1e-6, Math.Abs(target) * 1e-6);
+
+    /// Whether a ToolError from Search() during wait/wait.any is a permanent selector error that should fail
+    /// immediately instead of polling until timeout.
+    public static bool WaitFailFast(string code) => code is "ambiguous_within" or "bad_args" or "not_allowed";
+
+    static readonly HashSet<string> ContainerRoles = new()
+    {
+        "Window", "Pane", "Document", "Group", "List", "Tree", "Table", "DataGrid",
+        "Menu", "MenuBar", "ToolBar", "Tab", "StatusBar", "TitleBar", "ScrollBar",
+    };
+
+    /// Whether a role represents a structural container rather than a leaf or item control.
+    public static bool IsContainerRole(string role) => role != null && ContainerRoles.Contains(role);
+
+    /// Whether an element exposes an interactive UIA pattern (so find does not walk up for invokable_ancestor).
+    public static bool IsInteractive(bool hasInvoke, bool hasToggle, bool hasExpand, bool hasSelItem, bool hasValue, bool hasRange) =>
+        hasInvoke || hasToggle || hasExpand || hasSelItem || hasValue || hasRange;
+
+    /// Whether an ancestor role stops the upward search for an invokable_ancestor hint.
+    public static bool StopsAncestorWalk(string role) =>
+        role is "Window" or "Document" or "Menu" or "MenuBar" or "List" or "Tree" or "Table" or "DataGrid";
+
+    /// Whether an ancestor element is a useful clickable/selectable target to suggest for a non-interactive hit.
+    public static bool IsInvokableAncestor(string role, bool hasInvoke, bool hasToggle, bool hasExpand, bool hasSelItem) =>
+        !IsContainerRole(role) && (hasInvoke || hasToggle || hasExpand || hasSelItem);
 }

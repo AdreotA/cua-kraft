@@ -82,7 +82,7 @@ static partial class Tools
                     "from the first to the last row and returns all rows in order (rows, gaps). Moves the scroll position; timeout_ms max 60000")),
                 ("native", T("boolean", "Win32 child windows only, without UIA (class, control ID, text, combo entries): for windows whose UIA hangs (uia_timeout); automatic while a pending_call blocks the program"))), "window"),
         Tool("find", "Find elements by selector (bounded). Returns IDs for act/menu. Input fields whose UIA name differs from the caption left of " +
-            "them carry label (that caption).",
+            "them carry label (that caption). Non-interactive hits (e.g. Text/Image) inside a clickable or selectable control carry invokable_ancestor (flat, with ID).",
             Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("max", T("integer", "default 20 (also max_results); more matches exist: truncated \"max\"")), ("timeout_ms", T("integer", "default 5000")),
                 ("rects", T("boolean", "add rect [x,y,w,h] (physical screen pixels)"))), "window", "target"),
         Tool("act", "Action via UIA pattern or Win32 message (no mouse), then verification. action: invoke|click|toggle|set_toggle(state on/off)|expand|collapse|select(value for a Win32 combo box)|set_value(text, secret)|type(text, secret, clear)|focus|scroll_into_view. " +
@@ -91,6 +91,7 @@ static partial class Tools
             "set_value on a Win32 drop-down list chooses the entry with exactly this text like a user selection (CB_SETCURSEL + CBN_SELCHANGE + CBN_SELENDOK); select on an entry of a combo box list does the same; " +
             "on a combo box with an edit field, text equal to an entry chooses it, other text is written (in_list:false). " +
             "set_value on a date/time picker (SysDateTimePick32): yyyy-MM-dd or dd.MM.yyyy, optionally with HH:mm[:ss], or only HH:mm[:ss]; the control notifies the program (notified:false + unverifiable if not). " +
+            "set_value on a RangeValue control (slider, spinner, numeric up/down without a writable Value pattern): number using '.' as decimal separator (validated against min/max). " +
             "select with value on a Win32 combo box chooses the entry like set_value; click posts WM_LBUTTONDOWN/UP to the window under the element's centre (no real mouse, no foreground) for buttons that ignore invoke (MFC, custom-drawn UIs, control ID 0); " +
             "select on a list view row works like an arrow key (the program reacts as to a key press); select on a tab chooses it with notification; " +
             "select with within on a Win32 list box searches all rows natively. A disabled target is retried until timeout_ms (max 120000). " +
@@ -104,7 +105,7 @@ static partial class Tools
             "value_set = value is in the Win32 field, nothing else reacted); " +
             "foreground_changed if the program activated a window itself (Chromium does that on focus). " +
             "Error blocked (with blocking_windows) if a message box or dialog of the program disables the window; app_hung only after waiting timeout_ms (waited_hung_ms); " +
-            "not_found names active_tab when the window has Win32 tabs.",
+            "not_found names active_tab when the window has Win32 tabs, and minimized:true with a hint when the window is minimized.",
             Obj(("window", Any(WinDesc)), ("target", Any(SelDesc)), ("action", T("string", "see description")),
                 ("state", T("string", "on|off for set_toggle")), ("text", T("string", "for set_value and type")), ("value", T("string", "select on a Win32 combo box: the entry text")),
                 ("clear", T("boolean", "type: replace the existing text instead of appending")),
@@ -129,7 +130,7 @@ static partial class Tools
                 ("method", T("string", "uia: open the menu bar via UIA instead of the keyboard")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or opened dialog) with fresh IDs")),
                 ("compact", T("boolean", "use compact read when after_read is set"))), "window", "path"),
-        Tool("wait", "Wait on the machine (adaptive polling, no LLM roundtrips) until a window/element appears, disappears or becomes enabled, or until any condition in 'any' holds.",
+        Tool("wait", "Wait on the machine (adaptive polling, no LLM roundtrips) until a window/element appears, disappears or becomes enabled, or until any condition in 'any' holds. Fails immediately on ambiguous_within or bad_args instead of polling until timeout.",
             Obj(("window", Any(WinDesc)), ("element", Any(SelDesc)), ("gone", T("boolean", "wait for disappearance")),
                 ("enabled", T("boolean", "with element and !gone: wait until the element's enabled state matches")),
                 ("any", T("array", "wait until ANY condition holds (1-20 entries); each entry has exactly one of: {element, gone?, enabled?}, {window_opened: true|{process,title,title_contains,class}}, {window_closed: true}, {changed: true}")),

@@ -347,12 +347,35 @@ static partial class Uia
                     method = "Value.SetValue";
                     if (!secret) want = () => vp.CurrentValue == text;
                 }
+                else if (B(e, P_HasRange) && Pat<IUIAutomationRangeValuePattern>(e, PT_Range) is { } rp)
+                {
+                    if (rp.CurrentIsReadOnly != 0) throw new ToolError("read_only", role + " is read-only");
+                    if (Decide.RangeValue(text) is not double rv)
+                        throw new ToolError("bad_args", role + " expects a number using '.' as decimal separator (RangeValuePattern)");
+                    var inv = System.Globalization.CultureInfo.InvariantCulture;
+                    double min = rp.CurrentMinimum, max = rp.CurrentMaximum;
+                    if (double.IsFinite(min) && double.IsFinite(max) && max >= min && (rv < min || rv > max))
+                        throw new ToolError("bad_args", $"{role} value {rv.ToString(inv)} is outside range [{min.ToString(inv)}, {max.ToString(inv)}]");
+                    double cur = rp.CurrentValue;
+                    if (!secret) value0 = cur.ToString(inv);
+                    if (Decide.SameRangeValue(cur, rv))
+                    {
+                        method = "none";
+                        res["unchanged_reason"] = "value was already set";
+                    }
+                    else
+                    {
+                        Fire(() => rp.SetValue(rv), 1000);
+                        method = "RangeValue.SetValue";
+                    }
+                    if (!secret) want = () => Decide.SameRangeValue(rp.CurrentValue, rv);
+                }
                 else
                 {
                     if (B(e, P_HasValue) && Pat<IUIAutomationValuePattern>(e, PT_Value) is { } vpr && vpr.CurrentIsReadOnly != 0)
                         throw new ToolError("read_only", role + " is read-only");
                     if (cbh == IntPtr.Zero || !(Decide.IsEditClass(cbc) || IsRichEdit(cbc)))
-                        throw new ToolError("no_pattern", role + " has no writable Value pattern and is not a Win32 edit field");
+                        throw new ToolError("no_pattern", role + " has no writable Value or RangeValue pattern and is not a Win32 edit field");
                     if (!secret) value0 = Native.GetText(cbh);
                     wantImmediate = true;
                     method = SetText(cbh, text);

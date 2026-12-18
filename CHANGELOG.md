@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.3 (2026-12-18)
+
+Single-instance `launch` handling, selector diagnostic hints, and UI Automation ergonomics.
+
+### Added
+- `launch` option `reuse_existing: true` (default `false`): returns a single already-open allowed top-level window of the same executable (full image path when known, otherwise process name; optionally narrowed by `wait_title`) immediately with `reused: true` without spawning (not registered for `kill`). Multiple matching windows return `window: null`, `reused: false`, and `existing_windows` without guessing.
+- `launch` early-exit fast path: when the started process exits without a new window and stays exited for a 2 s grace period while an allowed window of the same executable is already open, `launch` returns immediately instead of waiting the full timeout (`window: null`, `exited: true`, and `existing_window`/`existing_windows` by default; `reused: true` and `handed_off: true` when `reuse_existing: true` and a single match exists).
+- Diagnostic hints `aid_matches` (up to 3 exact case-insensitive `aid` matches, same role first) and `closest` (up to 2 token-similar elements of the same role, using exact and >=4-character prefix matching) on empty `find` results and `not_found` errors for `name`/`name_contains` selectors without `aid`. Collected from the existing Stage-1 `crSearch` walk with no extra UIA queries (and only near the end of `Ready` retries); `count: 0` and `not_found` semantics remain unchanged.
+- `RangeValuePattern` support in `act set_value` for numeric controls without a writable `ValuePattern` (invariant-culture parsing, bounds check, `read_only` handling).
+- `invokable_ancestor` hint on non-interactive `find` hits (such as `Text` or `Image`) inside a clickable or selectable control.
+- `minimized: true` and a hint on empty `find` results and `not_found` errors when the target window is minimized.
+- `wait` and `wait.any` fail fast on permanent selector errors (`ambiguous_within`, `bad_args`, `not_allowed`) instead of polling until timeout.
+
 ## 0.10.2 (2026-12-17)
 
 Dialog notification, read-only field, blank capture and menu wait fixes.

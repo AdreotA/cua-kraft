@@ -10,6 +10,7 @@ public class SpeedTests
     [InlineData(null, true, "full")]
     [InlineData(null, false, "none")]
     [InlineData("fast", null, "fast")]
+    [InlineData("events", null, "events")]
     [InlineData(null, null, "full")]
     [InlineData("bogus", null, null)]
     public void ParseVerifyArg_accepts_strings_and_booleans(string str, bool? flag, string expected)
@@ -104,5 +105,58 @@ public class SpeedTests
     public void Context_leaves_are_only_certain_ones(string role, string parent, bool inDoc, int expand, bool expected)
     {
         Assert.Equal(expected, Decide.IsLeafInContext(role, parent, inDoc, expand));
+    }
+
+    [Theory]
+    [InlineData(3, 10, 60, 5000, false, null)]          // burst still running
+    [InlineData(3, 40, 60, 5000, false, "reacted")]     // burst settled
+    [InlineData(3, 5, 1000, 5000, true, "reacted")]     // never settles: budget decides
+    [InlineData(0, long.MaxValue, 100, 5000, false, null)]
+    [InlineData(0, long.MaxValue, 250, 5000, false, "silent")]
+    [InlineData(0, long.MaxValue, 400, 100, false, null)]   // a top-level window just moved: wait for it
+    [InlineData(0, long.MaxValue, 120, 50, true, "silent")]
+    public void Events_verdict(long events, long sinceLast, long elapsed, long sinceWindow, bool over, string expected)
+    {
+        Assert.Equal(expected, Decide.EventsVerdict(events, sinceLast, elapsed, sinceWindow, over));
+    }
+
+    [Fact]
+    public void Events_mode_reads_nothing_and_never_repeats_the_action()
+    {
+        Assert.True(Decide.UsesSignatures("full"));
+        Assert.True(Decide.UsesSignatures("fast"));
+        Assert.False(Decide.UsesSignatures("events"));
+        Assert.False(Decide.UsesSignatures("none"));
+        Assert.False(Decide.QuietAllowed("events", true, null));
+        Assert.True(Decide.SkipPostTargetRefresh("events", "reacted", false));
+        Assert.Equal(0, Decide.QuietMs("events"));
+        // a silent "copy" button still shows in the clipboard
+        Assert.Equal("clipboard_changed", Decide.ClipboardEffect("silent", true));
+        Assert.Equal("silent", Decide.ClipboardEffect("silent", false));
+        Assert.Equal("reacted", Decide.ClipboardEffect("reacted", true));
+    }
+
+    [Theory]
+    [InlineData("act", "unchanged", true)]
+    [InlineData("act", "already", true)]
+    [InlineData("act", "sent", true)]
+    [InlineData("act", "silent", true)]
+    [InlineData("act", "reacted", true)]
+    [InlineData("act", "changed", false)]
+    [InlineData("act", "window_opened", false)]
+    [InlineData("act", "dialog_opened", false)]
+    [InlineData("act", "value_set", false)]
+    [InlineData("act", null, false)]
+    [InlineData("read", null, true)]
+    [InlineData("find", null, true)]
+    [InlineData("verify", null, true)]
+    [InlineData("windows", null, true)]
+    [InlineData("menu", "unchanged", false)]
+    [InlineData("wait", null, false)]
+    [InlineData("close", "closed", false)]
+    [InlineData("launch", null, false)]
+    public void Batch_keeps_targets_only_while_nothing_changed(string tool, string effect, bool expected)
+    {
+        Assert.Equal(expected, Decide.BatchKeepsTargets(tool, effect));
     }
 }

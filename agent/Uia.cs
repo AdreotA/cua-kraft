@@ -833,7 +833,7 @@ static partial class Uia
     /// in verify and wait.any. Numeric Win32 aids are resolved in one EnumChildWindows pass first; stage 1 skips lists/tables
     /// and scrollbars; stage 2 runs only for still-unmatched queries (and is skipped when stopOnAny already has a match).
     static Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> MultiSearch(
-        Win w, List<(string key, JsonObject sel, int need)> queries, Deadline dl, bool stopOnAny = false)
+        Win w, List<(string key, JsonObject sel, int need)> queries, Deadline dl, bool stopOnAny = false, HashSet<string> pass2Keys = null)
     {
         var res = new Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)>();
         var found = new List<(IUIAutomationElement e, int depth)>[queries.Count];
@@ -936,7 +936,9 @@ static partial class Uia
             }
 
             tr1 = runPass(e => ListRoles.Contains(Role(e)) || (!anyScrollTarget && Role(e) == "ScrollBar"), remaining);
-            var missed = remaining.Where(i => found[i].Count == 0).ToList();
+            // pass2Keys: only these queries may descend into lists/tables (a batch resolving targets of later steps ahead
+            // of time must not pay for a list walk of a target that does not exist yet)
+            var missed = remaining.Where(i => found[i].Count == 0 && (pass2Keys == null || pass2Keys.Contains(queries[i].key))).ToList();
             ranPass2 = missed.Count > 0 && !dl.Over && !(stopOnAny && anyMatched);
             tr2 = ranPass2 ? runPass(null, missed) : null;
             missedSet = missed.ToHashSet();
@@ -1008,11 +1010,45 @@ static partial class Uia
     /// Screen rectangle [x, y, w, h] of the element the last One() returned (the action recorder frames it).
     [ThreadStatic] internal static double[] LastTargetRect;
 
+    /// Targets the running batch has resolved (key: window handle and selector). Only set while a batch runs, see Batch.
+    [ThreadStatic] static Dictionary<string, IUIAutomationElement> batchTargets;
+
+    /// Key of a selector whose unique match a batch may reuse; null outside a batch and for selectors that depend on
+    /// their surroundings (index, within, ref, list rows, own limits).
+    static string TargetKey(Win w, JsonNode sel) =>
+        batchTargets != null && sel is JsonObject s && s["index"] == null && CanBatchSearch(sel) ? (long)w.H + "|" + s.ToJsonString() : null;
+
+    /// The element an earlier step of the batch found for this selector, if it still matches, has a rectangle and sits in
+    /// a visible native window of this top-level window (a few calls instead of a walk over the whole window). A control
+    /// on a hidden wizard or tab page keeps answering UIA, but a search would not find it any more: it must not be
+    /// reused. Otherwise forgotten: the normal search runs.
+    static IUIAutomationElement BatchTarget(Win w, string key, JsonObject s)
+    {
+        if (key == null || !batchTargets.TryGetValue(key, out var raw)) return null;
+        try
+        {
+            var el = raw.BuildUpdatedCache(cr);
+            if (Match(el, s) && Get(el, P_Rect) is double[] r && r.Length == 4 && r[2] > 0 && r[3] > 0
+                && NativeAncestor(el) is var h && h != IntPtr.Zero && Native.IsWindowVisible(h)
+                && (h == w.H || Native.GetAncestor(h, 2 /* GA_ROOT */) == w.H))
+                return el;
+        }
+        catch (COMException) { }
+        batchTargets.Remove(key);
+        return null;
+    }
+
     static IUIAutomationElement One(Win w, JsonNode sel, Deadline dl, out string id, bool collectHints = false)
     {
         bool isRef = IsRefSelector(sel);
         int index = (sel as JsonObject)?.Int("index", -1) ?? -1;
         var nearPool = collectHints && !isRef && index < 0 ? new List<IUIAutomationElement>() : null;
+        string tkey = TargetKey(w, sel);
+        if (BatchTarget(w, tkey, sel as JsonObject) is { } known)
+        {
+            LastOneUnconfirmed = false;
+            id = NewRef(known, (long)w.H); LastTargetRect = Get(known, P_Rect) as double[]; return known;
+        }
         var found = Search(w, sel, dl, index >= 0 ? index + 1 : 2, out var trunc, nearPool);
         LastOneUnconfirmed = index < 0 && found.Count == 1 && trunc != null;
         if (index >= 0)
@@ -1026,6 +1062,7 @@ static partial class Uia
         else if (found.Count == 1)
         {
             var el = isRef ? found[0].e : Cached(found[0].e);
+            if (tkey != null && trunc == null) batchTargets[tkey] = el;
             id = NewRef(el, (long)w.H); LastTargetRect = Get(el, P_Rect) as double[]; return el;
         }
         else if (found.Count > 1)
@@ -1603,6 +1640,8 @@ static partial class Uia
         public List<Win> AllOpened;
         /// "unchanged" was decided early because the program stayed silent (verify fast with WinEvent hooks), not at the budget end.
         public bool Quiet;
+        /// verify events: object events of the program since the action (-1: not counted).
+        public long Events = -1;
     }
 
     /// Waits up to verifyMs for an effect. want(): desired element state reached (or null = not checkable).
@@ -1611,7 +1650,7 @@ static partial class Uia
     /// for QuietMs, the last state/signature check unchanged, the window responsive) ends the wait early as "unchanged".
     static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
                              (Func<string> now, string before)? near = null, string verifyMode = "full", bool wantImmediate = false,
-                             WinEvents.Watch ev = null, bool quiet = false)
+                             WinEvents.Watch ev = null, bool quiet = false, long evSeq0 = 0)
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
@@ -1646,11 +1685,31 @@ static partial class Uia
             v.AllOpened = allOpened;
             var opened = FilterOpened(w, allOpened);
             if (closed.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = closed; v.Opened = opened; return v; }
-            if (opened.Any(x => expectMenu || !x.IsMenu)) { Thread.Sleep(verifyMode == "fast" ? 50 : 120); v.Effect = "window_opened"; v.Opened = opened; v.Closed = closed; return v; }
+            if (opened.Any(x => expectMenu || !x.IsMenu)) { Thread.Sleep(verifyMode == "full" ? 120 : 50); v.Effect = "window_opened"; v.Opened = opened; v.Closed = closed; return v; }
             if (closed.Count > 0 && closed.Any(x => x.Pid == w.Pid && !x.IsMenu)) { v.Effect = "window_closed"; v.Closed = closed; return v; }
             var st = st0 == true ? true : want?.Invoke();
             if (st == true) { v.Effect = "changed"; return v; }
             long evNow = hooked ? ev.Seq : 0;
+            if (verifyMode == "events" && hooked)
+            {
+                // nothing is read from the window: the program's own events since the action decide. With a checkable
+                // target state (toggle, expand, select, value) that state decides and silence only ends the wait.
+                long sinceWin = Environment.TickCount64 - lastWinTick;
+                v.Events = evNow - evSeq0;
+                if (want == null)
+                {
+                    var verdict = Decide.EventsVerdict(v.Events, ev.SinceLastMs, dl.Ms, sinceWin, dl.Over);
+                    // a program busy inside its handler raises no events: silence then proves nothing yet
+                    if (verdict == "silent" && !dl.Over && !Native.Responsive(w.H, 150)) verdict = null;
+                    if (verdict != null) { v.Effect = verdict; return v; }
+                }
+                else if (dl.Over) { v.Effect = "unchanged"; return v; }
+                else if (Decide.QuietEnough(dl.Ms, ev.SinceLastMs, sinceWin, Decide.EventsQuietMs) && Native.Responsive(w.H, 150))
+                {
+                    v.Effect = "unchanged"; v.Quiet = true; return v;
+                }
+                continue;
+            }
             // a burst of object events has settled: look now instead of waiting for the next interval, but leave the
             // program at least as much time as the last look took (a slow provider is not kept busy by its own events)
             bool evDue = hooked && evNow != evAtSig && ev.SinceLastMs >= Decide.EventSettleMs

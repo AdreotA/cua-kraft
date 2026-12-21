@@ -44,11 +44,12 @@ static class RecordText
         ["process_started"] = ("program started", "Programm gestartet"), ["closed"] = ("closed", "geschlossen"),
         ["verified"] = ("all conditions met", "alle Bedingungen erfüllt"), ["verify_failed"] = ("conditions not met", "Bedingungen nicht erfüllt"),
         ["sent"] = ("sent (unverified)", "gesendet (ungeprüft)"),
+        ["reacted"] = ("program reacted", "Programm hat reagiert"), ["silent"] = ("no reaction seen", "keine Reaktion erkannt"),
     };
 
     /// "ok" (green), "warn" (no visible effect, not verifiable) or "error" (red) for the badge colour.
     public static string Severity(bool ok, string effect) =>
-        !ok || effect == "verify_failed" ? "error" : effect is "unchanged" or "unverifiable" ? "warn" : "ok";
+        !ok || effect == "verify_failed" ? "error" : effect is "unchanged" or "unverifiable" or "silent" ? "warn" : "ok";
 
     static readonly Dictionary<string, string> CodesDe = new()
     {

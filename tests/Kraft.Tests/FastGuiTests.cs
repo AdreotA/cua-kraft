@@ -11,6 +11,7 @@ public class FastGuiTests
     [InlineData("full", "full")]
     [InlineData("FAST", "fast")]
     [InlineData("none", "none")]
+    [InlineData("Events", "events")]
     [InlineData("bogus", null)]
     public void ParseVerifyMode_handles_valid_and_invalid(string input, string expected)
     {

@@ -23,7 +23,18 @@
 | `wait`, `close`, `launch`, `kill` | Wait for windows/elements, close politely, start configured programs, and stop only processes started by kraft. |
 | `screenshot` | DPI-correct window or desktop capture (screen crop or `PrintWindow`), with optional redaction filters. |
 
-## Quick start (Windows x64)
+## Quick start without administrator rights
+
+Extract the release zip anywhere and point your MCP client at `kraft.exe`:
+
+```json
+{"mcpServers": {"kraft": {"command": "C:\\path\\to\\kraft.exe", "args": ["mcp", "--allow", "notepad.exe,mmc.exe"]}}}
+```
+
+`kraft.exe mcp` runs as your user (no admin, no `sshd`, no scheduled task). It cannot operate programs that run elevated;
+for those use the elevated setup below. Details: [`docs/REMOTE.md`](docs/REMOTE.md).
+
+## Quick start, elevated (Windows x64)
 
 Requires Windows 11 or Windows Server 2022/2025, an MCP client with stdio support (e.g. Claude Desktop), and an administrator account that owns the interactive desktop.
 

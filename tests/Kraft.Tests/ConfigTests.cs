@@ -189,4 +189,23 @@ public class ConfigTests : IDisposable
         Assert.True(Config.Launch.ContainsKey("mehr"));
         Assert.True(Config.Allowed("neu.exe"));
     }
+    // kraft.exe mcp --allow: entries count like allow in config.json, with or without a file, and deny still wins
+    [Fact]
+    public void CommandLineAllowEntriesMergeIntoTheAllowList()
+    {
+        try
+        {
+            Config.ExtraAllow = new() { "notepad.exe", "*fixture*.exe" };
+            Config.Load();
+            Assert.True(Config.Allowed("notepad.exe"));
+            Assert.True(Config.Allowed("kraft-fixture.exe"));
+            Main("""{"allow":["mmc.exe"],"deny":["notepad.exe"]}""");
+            Config.Load();
+            Assert.True(Config.Allowed("mmc.exe"));
+            Assert.False(Config.Allowed("notepad.exe"));
+            Config.ExtraAllow = new() { "*.exe" };
+            Assert.Throws<InvalidDataException>(() => Config.Load());
+        }
+        finally { Config.ExtraAllow = new(); }
+    }
 }

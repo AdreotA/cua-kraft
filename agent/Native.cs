@@ -77,14 +77,28 @@ static partial class Native
     [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
     [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint idx);
 
-    /// Integrity level of a process (0x3000 = high), -1 on error
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+    [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
+
+    /// Clears HANDLE_FLAG_INHERIT on stdin, stdout and stderr, so that started programs do not hold them open.
+    public static void StdHandlesNotInheritable()
+    {
+        foreach (var n in new[] { -10, -11, -12 })
+        {
+            var h = GetStdHandle(n);
+            if (h != IntPtr.Zero && h != new IntPtr(-1)) SetHandleInformation(h, 1 /* HANDLE_FLAG_INHERIT */, 0);
+        }
+    }
+
+    /// Integrity level of a process (0x3000 = high), -1 if it cannot be opened, DecideWins.TokenUnreadable if its token
+    /// cannot be read
     public static int Integrity(int pid)
     {
         var p = OpenProcess(0x1000, false, pid);
         if (p == IntPtr.Zero) return -1;
         try
         {
-            if (!OpenProcessToken(p, 0x0008, out var tok)) return -1;
+            if (!OpenProcessToken(p, 0x0008, out var tok)) return DecideWins.TokenUnreadable;
             try
             {
                 GetTokenInformation(tok, 25 /* TokenIntegrityLevel */, IntPtr.Zero, 0, out int len);
@@ -250,7 +264,8 @@ static partial class Native
         string me;
         using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) me = id.User?.Value;
         var bad = Decide.UpstreamServer(path, expected, same, ProcessUser((int)pid), me, Integrity((int)pid),
-            same ? FileSignature(path) : Decide.Signature.Unknown, Config.UpstreamAllowUnsigned);
+            same ? FileSignature(path) : Decide.Signature.Unknown, Config.UpstreamAllowUnsigned,
+            OwnIntegrity() is int own && own > 0 && own < 0x3000 ? own : 0x3000);
         return bad == null ? null : bad + " (pid " + pid + ")";
     }
 

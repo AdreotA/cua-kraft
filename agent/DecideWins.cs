@@ -11,10 +11,29 @@ static class DecideWins
     public record HiddenWin(string Proc, bool Opened, int Integrity, bool Denied = false);
     public record HiddenGroup(string Proc, int Windows, string Reason);
 
+    /// Integrity value for a process that could be opened but whose token could not be read: an unprivileged agent
+    /// cannot read the token of an elevated process of its own user.
+    public const int TokenUnreadable = -2;
+    public const int HighIntegrity = 0x3000;
+
     /// A process kraft cannot open, or that runs at a higher integrity level than the agent, cannot be operated
-    /// (UIPI blocks messages and UIA to it), whether or not it is allowed.
+    /// (UIPI blocks messages and UIA to it), whether or not it is allowed. An unreadable token counts as higher only
+    /// for an agent below high integrity (the elevated agent reads every token of its own user).
     public static bool IsForeign(bool opened, int procIntegrity, int ownIntegrity) =>
-        !opened || (procIntegrity >= 0 && ownIntegrity >= 0 && procIntegrity > ownIntegrity);
+        !opened || (procIntegrity >= 0 && ownIntegrity >= 0 && procIntegrity > ownIntegrity)
+        || (procIntegrity == TokenUnreadable && ownIntegrity >= 0 && ownIntegrity < HighIntegrity);
+
+    /// Text for a window kraft cannot operate because of UIPI, depending on how the agent runs.
+    public static string ForeignMessage(string proc, bool agentElevated) => agentElevated
+        ? "Process " + proc + " runs as another account or at a higher integrity level than the agent (e.g. SYSTEM): Windows " +
+          "blocks input and UI Automation from the agent (UIPI), allowing it does not help. Answer the window at the console"
+        : "Process " + proc + " runs elevated (as administrator) or as another account, and cua-kraft runs unprivileged: Windows " +
+          "blocks input and UI Automation from a lower integrity level (UIPI), allowing it does not help";
+
+    public static string ForeignHint(bool agentElevated) => agentElevated
+        ? "answer the window at the console"
+        : "start the program without \"Run as administrator\", or use the elevated server mode (docs/REMOTE.md), whose " +
+          "configuration only administrators can change";
 
     public static string HiddenReason(bool opened, int procIntegrity, int ownIntegrity, bool denied = false) =>
         IsForeign(opened, procIntegrity, ownIntegrity) ? ReasonForeign : denied ? ReasonDenied : ReasonNotAllowed;

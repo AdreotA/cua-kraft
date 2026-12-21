@@ -360,18 +360,25 @@ static class Decide
 
     public enum Signature { Valid, Unsigned, Invalid, Unknown }
 
-    /// Passthrough: may the process serving the cua-driver pipe receive the elevated agent's calls? null = yes,
+    /// Passthrough: may the process serving the cua-driver pipe receive the agent's calls? null = yes,
     /// else the reason. The file name alone proves nothing (any program can be called cua-driver.exe): the process image
     /// must be the same file as the expected installation (sameFile: compared by file identity, because the installer
-    /// links bin to a versioned folder and the process reports the resolved path), the process must run elevated under
+    /// links bin to a versioned folder and the process reports the resolved path), the process must run at least at
+    /// requiredIntegrity (elevated for the elevated agent) under
     /// the agent's own account, and the file must carry a valid signature (unsigned only with "upstream_allow_unsigned").
     public static string UpstreamServer(string path, string expectedPath, bool sameFile, string ownerSid, string agentSid,
-                                        int integrity, Signature sig, bool allowUnsigned)
+                                        int integrity, Signature sig, bool allowUnsigned, int requiredIntegrity = 0x3000)
     {
         if (path == null || expectedPath == null || !sameFile)
             return "Pipe server is not the expected cua-driver.exe (" + (path ?? "?") + ", expected " + (expectedPath ?? "?") +
                    "; config.json upstream_path)";
-        if (integrity < 0x3000) return "cua-driver is not running elevated (integrity 0x" + integrity.ToString("X") + ")";
+        // the elevated agent needs an elevated cua-driver; the unprivileged local mode one at its own level
+        if (integrity < 0)
+            return "the integrity level of cua-driver cannot be read (it runs elevated or as another account); " +
+                   "run it at the agent's own level and under the agent's account";
+        if (integrity < requiredIntegrity)
+            return requiredIntegrity >= 0x3000 ? "cua-driver is not running elevated (integrity 0x" + integrity.ToString("X") + ")"
+                : "cua-driver runs at a lower integrity level than the agent (integrity 0x" + integrity.ToString("X") + ")";
         if (ownerSid == null || agentSid == null || !string.Equals(ownerSid, agentSid, StringComparison.OrdinalIgnoreCase))
             return "cua-driver runs under another account (" + (ownerSid ?? "?") + ") than the agent (" + (agentSid ?? "?") + ")";
         if (sig == Signature.Unsigned)
@@ -686,6 +693,27 @@ static class Decide
     public static string LaunchNameFor(IReadOnlyDictionary<string, string[]> launch, string path) =>
         launch.Where(kv => kv.Value.Length == 1 && string.Equals(kv.Value[0], path, StringComparison.OrdinalIgnoreCase))
             .Select(kv => kv.Key).FirstOrDefault();
+
+    /// Local mode: a launch name that is the bare file name of a Windows program (notepad.exe) or snap-in
+    /// (certmgr.msc) starts it from the system folders without a launch entry, if its process is allowed (mmc.exe for
+    /// a snap-in). Returns the command, or null with the reason. find: file name -> full path in System32 or the Windows
+    /// folder, or null.
+    public static string[] SystemLaunch(string name, Func<string, string> find, Func<string, bool> allowed, out string why)
+    {
+        why = null;
+        if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0 || name.StartsWith('.'))
+        { why = "not a bare file name"; return null; }
+        bool msc = name.EndsWith(".msc", StringComparison.OrdinalIgnoreCase);
+        if (!msc && !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { why = "only .exe and .msc names start without a launch entry"; return null; }
+        var host = msc ? "mmc.exe" : name;
+        if (!allowed(host)) { why = host + " is not in allow"; return null; }
+        var full = find(name);
+        if (full == null) { why = name + " is not in the Windows system folders"; return null; }
+        if (!msc) return new[] { full };
+        var mmc = find("mmc.exe");
+        if (mmc == null) { why = "mmc.exe not found"; return null; }
+        return new[] { mmc, full };
+    }
 
     static readonly HashSet<string> Modifiers = new(StringComparer.OrdinalIgnoreCase)
         { "ctrl", "control", "alt", "shift", "win", "windows", "cmd", "command", "meta", "super", "option" };

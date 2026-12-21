@@ -1,6 +1,42 @@
 # Architecture and remote use
 
-## How it works
+cua-kraft has two modes that share the same engine and tools:
+
+| | Local unprivileged mode | Elevated / remote server mode |
+|---|---|---|
+| Start | `kraft.exe mcp` as the MCP client's stdio server | `kraft.exe bridge` (via SSH) to `kraftw.exe serve` (scheduled task) |
+| Rights | the calling user, at its own integrity level | administrator, elevated |
+| Needs | nothing but the extracted package | admin install, OpenSSH server, scheduled task, SSH key |
+| Can operate | programs of the same user at the same or a lower level | also elevated programs (installers, admin consoles) |
+| Configuration | `%LOCALAPPDATA%\cua-kraft\config.json` (optional) and `--allow` | `config.json` next to `bin\`, writable only by administrators |
+
+## Local unprivileged mode (`kraft.exe mcp`)
+
+`kraft.exe mcp` speaks MCP on stdin/stdout inside the MCP client's process tree. It needs no administrator rights,
+no OpenSSH server, no scheduled task and no key.
+
+```json
+{"mcpServers": {"kraft": {"command": "C:\\path\\to\\kraft.exe", "args": ["mcp", "--allow", "notepad.exe,mmc.exe"]}}}
+```
+
+- `--allow a.exe,b.exe` adds process names or wildcard patterns to the allow list (like `allow` in `config.json`; `deny`
+  still wins). `--config-dir <dir>` moves configuration and log (default `%LOCALAPPDATA%\cua-kraft`, log in `logs\agent.log`).
+  `config.json` there is optional and read again when it changes.
+- `launch` starts configured programs, and in this mode also programs of the Windows folder by file name when their
+  process is allowed: `{"name": "notepad.exe"}`, or `{"name": "certmgr.msc"}` with `mmc.exe` allowed. A program whose
+  manifest asks for elevation (like `mmc.exe`) is started as invoker (`run_as_invoker: true` in the result).
+- Windows blocks input and UI Automation from a lower integrity level (UIPI). A window of an elevated program
+  ("Run as administrator") is listed with `foreign: true`, and `read`/`act` on it fail at once with
+  `code: "foreign_integrity"`, `agent_elevated: false` and a `hint`, instead of timing out. Use the elevated mode for
+  installers and other elevated programs.
+- Passthrough to cua-driver is off unless `config.json` sets `"passthrough": true`; the cua-driver process then has to
+  run at least at the agent's integrity level.
+- The process ends when the client closes stdin. Programs it started keep running and do not inherit its stdio handles.
+
+## Elevated / remote server mode
+
+The original mode, unchanged: an elevated agent behind a named pipe, reached through an SSH-launched bridge from the
+same machine or a Linux controller.
 
 ```
 MCP client (Claude Desktop, ...)                  Windows (user session, elevated)
@@ -39,7 +75,7 @@ Linux controller           ├──► kraft.exe bridge ──named pipe──�
 
 ## Requirements
 
-- **Target:** Windows x64 with OpenSSH server (used on Windows 11, Windows Server 2022 and 2025).
+- **Target:** Windows x64 (used on Windows 11, Windows Server 2022 and 2025); the elevated mode also needs the OpenSSH server.
 - **Build (only when not using a release package):** a Windows machine with the .NET 8 SDK and the C++ build tools
   (Visual Studio Build Tools, workload "Desktop development with C++"; the programs are compiled ahead of time).
 - **Optional Linux controller:** Python 3, OpenSSH client and, for the session daemon, `systemd --user`.

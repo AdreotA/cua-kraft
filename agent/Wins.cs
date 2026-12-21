@@ -219,9 +219,9 @@ static partial class Wins
         // allowed, but another account or a higher integrity level (e.g. an installer's custom action running as SYSTEM):
         // Windows blocks input and UI Automation from the agent (UIPI); say so instead of failing with unclear errors
         if (w.CannotOperate)
-            throw new ToolError("foreign_integrity", "Process " + w.Proc + " runs as another account or at a higher integrity level than the agent " +
-                "(e.g. SYSTEM): Windows blocks input and UI Automation from the agent, allowing it does not help. Answer the window at the console",
-                new JsonObject { ["process"] = w.Proc, ["reason"] = DecideWins.ReasonForeign });
+            throw new ToolError("foreign_integrity", DecideWins.ForeignMessage(w.Proc, Server.Elevated),
+                new JsonObject { ["process"] = w.Proc, ["reason"] = DecideWins.ReasonForeign, ["agent_elevated"] = Server.Elevated,
+                                 ["hint"] = DecideWins.ForeignHint(Server.Elevated) });
         return w;
     }
 
@@ -244,12 +244,16 @@ static partial class Wins
         var names = string.Join(", ", hid.Select(x => "\"" + (string)x["process"] + "\""));
         var hint = hid.All(x => (string)x["reason"] == DecideWins.ReasonDenied)
             ? names + " is explicitly blocked by \"deny\" in config.json or a profile config.d\\*.json on the machine"
+            : Server.Local
+            ? "add " + names + " (or a wildcard like \"*setup*.exe\") to --allow in the MCP client's server arguments or to \"allow\" in " +
+              Path.Combine(Config.Dir, "config.json") + " (read again on the next call, no restart). The agent runs " +
+              (Server.Elevated ? "elevated" : "unprivileged: programs started \"as administrator\" cannot be operated (UIPI)")
             : "add " + names + " (or a wildcard like \"*setup*.exe\") to \"allow\" in config.json or a profile config.d\\*.json on the machine " +
                "(only changeable elevated; read again on the next call, no restart), or enable allow_children/allow_all in config.json, or add an allow_paths rule. " +
                "The agent runs elevated, so elevated programs (installers) can be operated once they are allowed";
         if (hid.Any(x => (string)x["reason"] == DecideWins.ReasonForeign))
             hint += ". Note: a process marked other_account_or_higher_integrity runs as another account or at a higher integrity " +
-                    "level than the agent (e.g. SYSTEM); allowing it does not help, kraft cannot operate it (UIPI)";
+                    "level than the agent (" + (Server.Elevated ? "e.g. SYSTEM" : "e.g. started as administrator") + "); allowing it does not help, kraft cannot operate it (UIPI)";
         return hint;
     }
 

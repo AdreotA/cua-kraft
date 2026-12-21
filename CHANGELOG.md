@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Local unprivileged mode: `kraft.exe mcp [--allow a.exe,b.exe] [--config-dir <dir>]` is a stdio MCP server that runs as
+  the calling user at its own integrity level, without administrator rights, OpenSSH server, scheduled task or key.
+  Configuration and log default to `%LOCALAPPDATA%\cua-kraft`; `config.json` is optional. The elevated pipe, bridge and
+  task mode is unchanged.
+- Local mode: `launch` starts allowed programs of the Windows folder by file name (`notepad.exe`, `certmgr.msc` with
+  `mmc.exe` allowed); a program whose manifest requires elevation is started as invoker (`run_as_invoker: true`).
+- `foreign_integrity` errors carry `agent_elevated` and a `hint`; in the local mode the message names UIPI and the way
+  out (start the program unelevated or use the elevated mode).
+
+### Fixed
+- An unprivileged agent treated an elevated process of its own user as operable when it could open the process but not
+  its token; such a process now counts as foreign (`TokenUnreadable`), so `read`/`act` fail at once instead of timing out.
+- Passthrough accepts a cua-driver at the agent's own integrity level when the agent itself is not elevated.
+
 ## 0.11.0 (2026-12-21)
 
 Event-driven effect verification and waiting, programs compiled ahead of time, faster window reads on Chromium/Electron and large native lists, and single-capture screenshots.

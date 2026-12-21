@@ -51,8 +51,9 @@ jobs:
         run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release --no-restore
       # UI Automation engine against the WinForms fixture on the runner's desktop, plus kraft.exe mcp started at medium
       # integrity over stdio (the runner is elevated, so the fixture window is foreign to it: foreign_integrity)
+      # an xunit v3 test executable: run it directly (dotnet test on the .NET 10 SDK refuses VSTest for it)
       - name: engine test
-        run: dotnet test tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-restore
+        run: dotnet run --project tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-restore
       - name: package
         shell: pwsh
         run: |

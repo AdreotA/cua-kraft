@@ -150,11 +150,10 @@ static partial class Uia
             else if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened, stepArgs.Str("action")) is string vm)
             {
                 stepArgs["verify"] = vm;
-                stepArgs["_auto_fast"] = true;   // implied by fast:true, not chosen: no quiet exit (see Decide.QuietAllowed)
+                stepArgs["_auto_fast"] = true;   // implied by fast:true, not chosen: the silence limit of full (see Decide.QuietMs)
             }
 
             var stepT = Stopwatch.StartNew();
-            if (batchTargets != null && tool == "act") ResolveAhead(parsed, i, defaultWin);
             JsonObject stepRes = null;
             ToolError stepErr = null;
             for (int attempt = 0; attempt < 2; attempt++)
@@ -261,39 +260,5 @@ static partial class Uia
         return res;
         }
         finally { batchTargets = outerTargets; }
-    }
-
-    /// The act step at index 'from' has to search its target anyway: let the same bounded walk also look for the
-    /// selectors of the later act steps on the same window (one walk instead of one per step). Only a single, complete
-    /// match is kept; everything else (not there yet, ambiguous, cut off) is searched normally when its step runs.
-    /// Never fails a batch: any error here just leaves the normal search to report it.
-    static void ResolveAhead(List<(string tool, JsonObject args)> parsed, int from, JsonNode defaultWin)
-    {
-        try
-        {
-            var spec = parsed[from].args["window"];
-            if (spec == null || parsed[from].args["target"] is not JsonObject) return;
-            var w = Wins.Resolve(spec);
-            if (TargetKey(w, parsed[from].args["target"]) is not string firstKey || batchTargets.ContainsKey(firstKey)) return;
-            string specJson = spec.ToJsonString();
-            var queries = new List<(string key, JsonObject sel, int need)>();
-            for (int j = from; j < parsed.Count; j++)
-            {
-                var (tool, args) = parsed[j];
-                if (tool != "act" || args["target"] is not JsonObject sel) continue;
-                var ws = args["window"] ?? defaultWin;
-                if (ws == null || ws.ToJsonString() != specJson) continue;
-                if (TargetKey(w, sel) is not string k || batchTargets.ContainsKey(k) || queries.Any(q => q.key == k)) continue;
-                queries.Add((k, sel, 2));
-            }
-            if (queries.Count < 2 || PendingCall(w.Pid)) return;
-            Guard(w);
-            var hits = MultiSearch(w, queries, new Deadline(4000), pass2Keys: new HashSet<string> { firstKey });
-            foreach (var q in queries)
-                if (hits.TryGetValue(q.key, out var h) && h.found.Count == 1 && h.trunc == null)
-                    batchTargets[q.key] = h.found[0].e;
-        }
-        catch (ToolError) { }
-        catch (COMException) { }
     }
 }

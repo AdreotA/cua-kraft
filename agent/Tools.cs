@@ -115,12 +115,16 @@ static partial class Tools
                 ("secret", T("boolean", "text is secret: not read back and never logged")),
                 ("method", T("string", "invoke forces UIA Invoke instead of WM_COMMAND for Win32 buttons")),
                 ("fallback", T("string", "auto: on 'unchanged' try a second way (BM_CLICK/DoDefaultAction)")),
-                ("verify", Any("full (default: waits up to verify_ms for an effect) | fast (skips close-grace and outside-field reaction polling, " +
-                    "and ends as \"unchanged\" once the program stays silent for 250 ms: no window or object event, quiet_exit:true) | " +
+                ("verify", Any("full (default: waits up to verify_ms for an effect; ends as \"unchanged\" with quiet_exit:true once the program has " +
+                    "been silent for 1000 ms: no window or object event) | fast (skips close-grace and outside-field reaction polling, " +
+                    "silence limit 250 ms) | " +
                     "events (reads nothing from the window, only listens to the program's own accessibility events: \"reacted\" once they " +
-                    "settle, \"silent\" after 250 ms without any; says that the program answered, not what changed; default budget 1000 ms) | " +
+                    "settle, \"silent\" after 250 ms without any; says that the program answered, not what changed, and a plain click often " +
+                    "\"reacts\" through focus alone; default budget 1000 ms) | " +
                     "none (send and return without waiting, effect \"sent\"); true = full, false = none")),
                 ("verify_ms", T("integer", "time to wait for the effect, default 2500 (a short budget such as 300 also ends full verification early)")),
+                ("quiet_ms", T("integer", "silence of the program after which full/fast stop waiting as \"unchanged\" (default full 1000, fast 250); " +
+                    "0 = always wait the whole verify_ms, for an action whose effect follows a silent pause (answer from a server)")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or newly opened dialog) with fresh IDs to this response")),
                 ("compact", T("boolean", "use compact read when after_read is set")),
                 ("timeout_ms", T("integer", "search and wait for an enabled target, default 10000, max 120000")),
@@ -148,8 +152,9 @@ static partial class Tools
                 ("steps", T("array", "1 to 50 objects: {tool: \"act\"|\"wait\"|\"verify\"|..., args: {...}}")),
                 ("fast", T("boolean", "default false: when true, intermediate act steps (before the last act) use verify:\"fast\" unless they set verify explicitly")),
                 ("verify", Any("full | fast | events | none (or true/false): verify mode for every act step that does not set its own; takes precedence over fast")),
-                ("reuse_targets", T("boolean", "default true: a selector is searched once per window; later act steps with the same selector reuse the element " +
-                    "while it still exists and matches and no step reported a change (selectors with index or within are always searched again)")),
+                ("reuse_targets", T("boolean", "default true: a step with the same selector and window as an earlier step reuses that element while every " +
+                    "step in between found that nothing happened (unchanged, already, silent, or a reading tool) and the element still matches and is visible; " +
+                    "after any other outcome, and for selectors with index, within or ref and list rows, the search runs again")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the final window read (also on failure, for immediate diagnosis)")),
                 ("compact", T("boolean", "use compact read when after_read is set")),
                 ("follow_window", T("boolean", "default true: if a wizard replaces its window handle (replaced_by), follow the new handle automatically")),

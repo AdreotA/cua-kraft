@@ -401,26 +401,33 @@ static partial class Native
             bool wow = IsWow64Process(proc, out var w32) && w32;
             var (pText, pMax) = Decide.LvItemTextOffsets(wow);
             const int TXT = 512;
-            var mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)(96 + TXT * 2), 0x3000, 0x04);
+            // One LVITEM per column, written once: LVM_GETITEMTEXT takes the row from wParam and only reads the
+            // structure (sub item, buffer, size), so a row costs one message and one read per cell and no write.
+            const int ITEM = 96;
+            int textAt = cols * ITEM;
+            var mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)(textAt + TXT * 2), 0x3000, 0x04);
             if (mem == IntPtr.Zero) return rows;
             if (wow && (ulong)(long)mem > uint.MaxValue) { VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000); return rows; }
-            bool ok = true;
+            var items = new byte[textAt];
+            for (int c = 0; c < cols; c++)
+            {
+                int o = c * ITEM;
+                BitConverter.GetBytes(c).CopyTo(items, o + 8);                                   // iSubItem
+                if (wow) BitConverter.GetBytes((uint)((long)mem + textAt)).CopyTo(items, o + pText);   // pszText (32-bit pointer)
+                else BitConverter.GetBytes((long)mem + textAt).CopyTo(items, o + pText);
+                BitConverter.GetBytes(TXT).CopyTo(items, o + pMax);                              // cchTextMax
+            }
+            bool ok = WriteProcessMemory(proc, mem, items, (UIntPtr)items.Length, out _);
+            var tb = new byte[TXT * 2];
             for (int i = start; i < Math.Min(total, start + max) && ok; i++)
             {
                 var row = new string[cols];
                 for (int c = 0; c < cols; c++)
                 {
-                    var b = new byte[96];
-                    BitConverter.GetBytes(c).CopyTo(b, 8);                       // iSubItem
-                    if (wow) BitConverter.GetBytes((uint)((long)mem + 96)).CopyTo(b, pText);   // pszText (32-bit pointer)
-                    else BitConverter.GetBytes((long)mem + 96).CopyTo(b, pText);
-                    BitConverter.GetBytes(TXT).CopyTo(b, pMax);                  // cchTextMax
-                    if (!WriteProcessMemory(proc, mem, b, (UIntPtr)96, out _)) { ok = false; break; }
-                    if (SendMessageTimeout(lv, LVM_GETITEMTEXTW, (IntPtr)i, mem, SMTO_ABORTIFHUNG, 2000, out var n) == IntPtr.Zero) { ok = false; mem = IntPtr.Zero; break; }
+                    if (SendMessageTimeout(lv, LVM_GETITEMTEXTW, (IntPtr)i, mem + c * ITEM, SMTO_ABORTIFHUNG, 2000, out var n) == IntPtr.Zero) { ok = false; mem = IntPtr.Zero; break; }
                     int len = Math.Clamp((int)(long)n, 0, TXT - 1);
-                    var tb = new byte[len * 2];
-                    if (len > 0) ReadProcessMemory(proc, mem + 96, tb, (UIntPtr)tb.Length, out _);
-                    row[c] = Encoding.Unicode.GetString(tb);
+                    if (len > 0 && !ReadProcessMemory(proc, mem + textAt, tb, (UIntPtr)(len * 2), out _)) len = 0;
+                    row[c] = Encoding.Unicode.GetString(tb, 0, len * 2);
                 }
                 if (ok) rows.Add(row);
             }

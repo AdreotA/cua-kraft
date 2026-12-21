@@ -19,13 +19,22 @@ public class SpeedTests
     }
 
     [Fact]
-    public void Quiet_exit_only_in_fast_mode()
+    public void Full_waits_four_times_longer_for_silence_than_fast()
     {
-        // full must keep waiting its whole budget: a delayed reaction without any event before it is not missed
-        Assert.Equal(0, Decide.QuietMs("full"));
-        Assert.Equal(0, Decide.QuietMs("none"));
-        Assert.True(Decide.QuietMs("fast") > 0);
-        Assert.True(Decide.QuietMs("fast") < 2500);
+        Assert.Equal(250, Decide.QuietMs("fast", true, null));
+        Assert.Equal(1000, Decide.QuietMs("full", false, null));
+        Assert.Equal(1000, Decide.QuietMs("full", true, null));
+        Assert.True(Decide.QuietMs("full", true, null) < 2500);
+    }
+
+    [Theory]
+    [InlineData(59, 500, 500, false)]     // always look at least once more
+    [InlineData(60, 150, 150, true)]
+    [InlineData(200, 149, 500, false)]    // the program is still raising events
+    [InlineData(200, 500, 149, false)]    // a top-level window just moved
+    public void Close_grace_ends_when_the_program_is_quiet(long graceMs, long sinceProcess, long sinceWindow, bool expected)
+    {
+        Assert.Equal(expected, Decide.GraceQuiet(graceMs, sinceProcess, sinceWindow));
     }
 
     [Theory]
@@ -66,14 +75,16 @@ public class SpeedTests
     }
 
     [Theory]
-    [InlineData("fast", true, null, true)]
-    [InlineData("fast", false, null, false)]     // implied by batch fast:true
-    [InlineData("fast", true, "auto", false)]    // second path would act twice on a late effect
-    [InlineData("full", true, null, false)]
-    [InlineData("none", true, null, false)]
-    public void Quiet_exit_only_when_chosen(string mode, bool chosen, string fallback, bool expected)
+    [InlineData("fast", true, null, 250)]
+    [InlineData("fast", false, null, 1000)]   // implied by batch fast:true: as patient as full
+    [InlineData("fast", true, "auto", 0)]     // second path would act twice on a late effect
+    [InlineData("full", false, "auto", 0)]
+    [InlineData("full", false, null, 1000)]
+    [InlineData("events", true, null, 0)]     // has its own verdict
+    [InlineData("none", true, null, 0)]
+    public void Quiet_exit_by_mode(string mode, bool chosen, string fallback, int expected)
     {
-        Assert.Equal(expected, Decide.QuietAllowed(mode, chosen, fallback));
+        Assert.Equal(expected, Decide.QuietMs(mode, chosen, fallback));
     }
 
     [Theory]
@@ -127,9 +138,7 @@ public class SpeedTests
         Assert.True(Decide.UsesSignatures("fast"));
         Assert.False(Decide.UsesSignatures("events"));
         Assert.False(Decide.UsesSignatures("none"));
-        Assert.False(Decide.QuietAllowed("events", true, null));
         Assert.True(Decide.SkipPostTargetRefresh("events", "reacted", false));
-        Assert.Equal(0, Decide.QuietMs("events"));
         // a silent "copy" button still shows in the clipboard
         Assert.Equal("clipboard_changed", Decide.ClipboardEffect("silent", true));
         Assert.Equal("silent", Decide.ClipboardEffect("silent", false));
@@ -139,9 +148,9 @@ public class SpeedTests
     [Theory]
     [InlineData("act", "unchanged", true)]
     [InlineData("act", "already", true)]
-    [InlineData("act", "sent", true)]
+    [InlineData("act", "sent", false)]        // nobody looked: search again
     [InlineData("act", "silent", true)]
-    [InlineData("act", "reacted", true)]
+    [InlineData("act", "reacted", false)]
     [InlineData("act", "changed", false)]
     [InlineData("act", "window_opened", false)]
     [InlineData("act", "dialog_opened", false)]

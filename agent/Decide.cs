@@ -769,9 +769,21 @@ static class Decide
     public static string ParseVerifyArg(string str, bool? flag) =>
         flag is bool b ? (b ? "full" : "none") : ParseVerifyMode(str);
 
-    /// Silence (ms) that ends an effect wait early as "unchanged" when WinEvent hooks are active. Only in verify fast:
-    /// full keeps waiting its whole budget, so a delayed reaction that is not preceded by any event is never missed there.
-    public static int QuietMs(string verifyMode) => verifyMode == "fast" ? 250 : 0;
+    /// Silence (ms) that ends an effect wait early as "unchanged" when WinEvent hooks are active (0: never, wait the
+    /// whole budget). An explicitly chosen fast gives up after 250 ms; full, and the fast that batch fast:true implies,
+    /// after one second without any event of the program or of a top-level window. Before fallback "auto" there is no
+    /// early end: its second path would act a second time on an effect that is only late.
+    public const int FastQuietMs = 250, FullQuietMs = 1000;
+    public static int QuietMs(string verifyMode, bool chosen, string fallback) =>
+        fallback == "auto" ? 0 : verifyMode == "fast" && chosen ? FastQuietMs : verifyMode is "fast" or "full" ? FullQuietMs : 0;
+
+    /// The close grace after a content change (full) may end early: the program raised events for this action, has been
+    /// quiet since (no object event, no top-level window event) and answers, so no window is about to close.
+    public static bool GraceQuiet(long graceMs, long sinceProcessEventMs, long sinceWindowEventMs) =>
+        graceMs >= 60 && sinceProcessEventMs >= 150 && sinceWindowEventMs >= 150;
+
+    /// Rows of a Win32 list view that go into a window signature as text (read natively, all columns).
+    public const int SigListRows = 120;
 
     /// Modes that compare the window content before and after the action (bounded UIA walks). "events" does not read the
     /// window at all: it only listens to the program's own accessibility events.
@@ -790,18 +802,12 @@ static class Decide
         : budgetOver || (elapsedMs >= EventsQuietMs && sinceWindowEventMs >= EventsQuietMs) ? "silent" : null;
 
     /// Whether a batch may keep the targets it resolved so far after this step. Reading tools change nothing; an act keeps
-    /// them when it found no change (unchanged, already) or the caller chose not to look (sent, silent, reacted).
-    /// Every other outcome (changed, a window or dialog opened or closed, menu, wait, launch ...) drops them, so the next
-    /// step searches again and sees a selector that became ambiguous.
+    /// them only when it found that nothing happened (unchanged, already, silent). Every other outcome drops them, also
+    /// the ones where nobody looked (sent, reacted): the next step searches again and reports a selector that became
+    /// ambiguous instead of acting on the element it matched before.
     public static bool BatchKeepsTargets(string tool, string effect) =>
         tool is "read" or "find" or "verify" or "windows"
-        || (tool == "act" && effect is "unchanged" or "already" or "sent" or "silent" or "reacted");
-
-    /// Whether WaitEffect may end early on silence: only for an explicitly chosen verify "fast" (not the one batch fast:true
-    /// implies for intermediate steps), and never before fallback "auto", whose second path would act a second time on a
-    /// late effect.
-    public static bool QuietAllowed(string verifyMode, bool chosen, string fallback) =>
-        verifyMode == "fast" && chosen && fallback != "auto";
+        || (tool == "act" && effect is "unchanged" or "already" or "silent");
 
     /// A Chromium window shows no web content and the desktop has not been composed for this long: the display is
     /// probably off (Chromium then treats the window as occluded), so read/find wake it once.

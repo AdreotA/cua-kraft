@@ -833,7 +833,7 @@ static partial class Uia
     /// in verify and wait.any. Numeric Win32 aids are resolved in one EnumChildWindows pass first; stage 1 skips lists/tables
     /// and scrollbars; stage 2 runs only for still-unmatched queries (and is skipped when stopOnAny already has a match).
     static Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)> MultiSearch(
-        Win w, List<(string key, JsonObject sel, int need)> queries, Deadline dl, bool stopOnAny = false, HashSet<string> pass2Keys = null)
+        Win w, List<(string key, JsonObject sel, int need)> queries, Deadline dl, bool stopOnAny = false)
     {
         var res = new Dictionary<string, (List<(IUIAutomationElement e, int depth)> found, string trunc)>();
         var found = new List<(IUIAutomationElement e, int depth)>[queries.Count];
@@ -936,9 +936,7 @@ static partial class Uia
             }
 
             tr1 = runPass(e => ListRoles.Contains(Role(e)) || (!anyScrollTarget && Role(e) == "ScrollBar"), remaining);
-            // pass2Keys: only these queries may descend into lists/tables (a batch resolving targets of later steps ahead
-            // of time must not pay for a list walk of a target that does not exist yet)
-            var missed = remaining.Where(i => found[i].Count == 0 && (pass2Keys == null || pass2Keys.Contains(queries[i].key))).ToList();
+            var missed = remaining.Where(i => found[i].Count == 0).ToList();
             ranPass2 = missed.Count > 0 && !dl.Over && !(stopOnAny && anyMatched);
             tr2 = ranPass2 ? runPass(null, missed) : null;
             missedSet = missed.ToHashSet();
@@ -1013,27 +1011,37 @@ static partial class Uia
     /// Targets the running batch has resolved (key: window handle and selector). Only set while a batch runs, see Batch.
     [ThreadStatic] static Dictionary<string, IUIAutomationElement> batchTargets;
 
-    /// Key of a selector whose unique match a batch may reuse; null outside a batch and for selectors that depend on
-    /// their surroundings (index, within, ref, list rows, own limits).
+    /// Key of a selector whose unique match a batch may reuse while nothing changed (see Decide.BatchKeepsTargets); null
+    /// outside a batch and for selectors that depend on their surroundings (index, within, ref, list rows, own limits).
     static string TargetKey(Win w, JsonNode sel) =>
         batchTargets != null && sel is JsonObject s && s["index"] == null && CanBatchSearch(sel) ? (long)w.H + "|" + s.ToJsonString() : null;
 
-    /// The element an earlier step of the batch found for this selector, if it still matches, has a rectangle and sits in
-    /// a visible native window of this top-level window (a few calls instead of a walk over the whole window). A control
-    /// on a hidden wizard or tab page keeps answering UIA, but a search would not find it any more: it must not be
-    /// reused. Otherwise forgotten: the normal search runs.
+    /// The element an earlier step of the batch found for this selector, if it still matches, has a rectangle, is still
+    /// attached, and its own native window (the control itself or one of its two parents) is visible inside this
+    /// top-level window. A control on a hidden wizard or tab page keeps answering UIA, but a search would not find it
+    /// any more: it must not be reused. Two to four calls instead of a walk over the whole window. Otherwise forgotten:
+    /// the normal search runs.
     static IUIAutomationElement BatchTarget(Win w, string key, JsonObject s)
     {
         if (key == null || !batchTargets.TryGetValue(key, out var raw)) return null;
         try
         {
             var el = raw.BuildUpdatedCache(cr);
-            if (Match(el, s) && Get(el, P_Rect) is double[] r && r.Length == 4 && r[2] > 0 && r[3] > 0
-                && NativeAncestor(el) is var h && h != IntPtr.Zero && Native.IsWindowVisible(h)
-                && (h == w.H || Native.GetAncestor(h, 2 /* GA_ROOT */) == w.H))
-                return el;
+            if (Match(el, s) && Get(el, P_Rect) is double[] r && r.Length == 4 && r[2] > 0 && r[3] > 0)
+            {
+                var cur = el;
+                var h = NativeHwnd(cur);
+                bool attached = true;
+                for (int i = 0; i < 3 && h == IntPtr.Zero && attached; i++)
+                {
+                    cur = walker.GetParentElementBuildCache(cur, crSearch);
+                    if (cur == null) attached = false; else h = NativeHwnd(cur);
+                }
+                if (attached && (h == IntPtr.Zero || (Native.IsWindowVisible(h) && (h == w.H || Native.GetAncestor(h, 2 /* GA_ROOT */) == w.H))))
+                    return el;
+            }
         }
-        catch (COMException) { }
+        catch (Exception) { }   // the COM layer maps some results to other exception types: any failure means search again
         batchTargets.Remove(key);
         return null;
     }
@@ -1563,17 +1571,20 @@ static partial class Uia
     // ------------------------------------------------------------ Verification after actions
 
     /// Short fingerprint of the window content (bounded) to detect "something changed".
-    static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null)
+    /// covered: filled with the RuntimeIds of all elements when the walk saw the whole window (nothing cut off).
+    static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null, HashSet<string> covered = null)
     {
-        try { return Signature(auto.ElementFromHandleBuildCache(h, values ? crSig : crSigNoVal), maxEl, ms, values, excludeRid); }
+        try { return Signature(auto.ElementFromHandleBuildCache(h, values ? crSig : crSigNoVal), maxEl, ms, values, excludeRid, covered); }
         catch { return null; }
     }
 
     /// Surroundings of an element in web content (four levels up), as signature: pages nest deeper and wider than the
     /// window signature reaches, so a button that only changes the field next to it was reported as unchanged. null: not a browser window.
-    static (Func<string> now, string before)? NearSignature(Win w, IUIAutomationElement e)
+    static (Func<string> now, string before)? NearSignature(Win w, IUIAutomationElement e, HashSet<string> covered = null)
     {
         if (w.Cls != "Chrome_WidgetWin_1" && w.Cls != Decide.GeckoClass) return null;
+        // small page: the window signature saw everything, the element and with it all its surroundings included
+        if (covered != null && RidKey(e) is string ek && covered.Contains(ek)) return null;
         try
         {
             var up = e;
@@ -1589,15 +1600,28 @@ static partial class Uia
         catch { return null; }
     }
 
-    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null)
+    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null, HashSet<string> covered = null)
     {
         try
         {
             // excludeRid: leave out this element and its subtree (the field that was just written: its own list items,
             // edit part and selection state are not a reaction of the window)
             Func<IUIAutomationElement, bool> skip = excludeRid == null ? null : e => RidKey(e) == excludeRid;
-            var nodes = Walk(root, maxEl, 12, 60, 0, new Deadline(ms), out var trunc, noDescend: skip, cache: values ? crSig : crSigNoVal);
+            // Win32 list views: rows, cells and selection natively instead of through the UIA proxy. One proxy call per
+            // cell made the signature of a console window with a short list cost a second and cut longer lists off by time.
+            Dictionary<string, IntPtr> lists = null;
+            Func<IUIAutomationElement, bool> noDescend = e =>
+            {
+                if (skip != null && skip(e)) return true;
+                if (!ListRoles.Contains(Role(e)) || RidKey(e) is not string k) return false;
+                var h = NativeHwnd(e);
+                if (h == IntPtr.Zero || Native.Class(h) != "SysListView32") return false;
+                (lists ??= new())[k] = h;
+                return true;
+            };
+            var nodes = Walk(root, maxEl, 12, 60, 0, new Deadline(ms), out var trunc, noDescend: noDescend, cache: values ? crSig : crSigNoVal);
             var sb = new StringBuilder(trunc == "time" ? "T\n" : "C\n");
+            bool complete = trunc == null;
             foreach (var n in nodes)
             {
                 if (skip != null && n.Parent >= 0 && skip(n.E)) continue;
@@ -1605,7 +1629,20 @@ static partial class Uia
                   .Append(B(n.E, P_Selected) ? 's' : '-').Append(B(n.E, P_Enabled) ? 'e' : 'd');
                 if (values && !IsSecret(n.E)) sb.Append('|').Append(S(n.E, P_Value));
                 sb.Append('\n');
+                bool nativeList = false;
+                if (lists != null && RidKey(n.E) is string lk && lists.TryGetValue(lk, out var lv))
+                {
+                    nativeList = true;
+                    var rows = Native.ListViewRows(lv, 0, Decide.SigListRows, out int total);
+                    // a list that does not answer gives the same line before and after: no change reported from it
+                    sb.Append("LV|").Append(total < 0 ? "?" : total.ToString()).Append('|')
+                      .Append(total < 0 ? "" : string.Join(",", Native.ListViewSelected(lv, 20))).Append('\n');
+                    foreach (var r in rows) sb.Append(string.Join("\t", r)).Append('\n');
+                }
+                if (n.DepthCut || n.More || n.Err != null || (n.Pending && !nativeList)) complete = false;
             }
+            if (covered != null && complete)
+                foreach (var n in nodes) if (RidKey(n.E) is string ck) covered.Add(ck);
             return sb.ToString();
         }
         catch { return null; }
@@ -1642,15 +1679,17 @@ static partial class Uia
         public bool Quiet;
         /// verify events: object events of the program since the action (-1: not counted).
         public long Events = -1;
+        /// verify events: the budget ended while the program did not answer, so its silence says nothing.
+        public bool Busy;
     }
 
     /// Waits up to verifyMs for an effect. want(): desired element state reached (or null = not checkable).
     /// ev: object events of the window's process, watched since before the action. Events only wake the loop early and
-    /// trigger a signature check once a burst has settled; in verify fast a silent program (no window or object event
-    /// for QuietMs, the last state/signature check unchanged, the window responsive) ends the wait early as "unchanged".
+    /// trigger a signature check once a burst has settled; a silent program (no window or object event for quietMs,
+    /// the last state/signature check unchanged, the window responsive) ends the wait early as "unchanged".
     static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
                              (Func<string> now, string before)? near = null, string verifyMode = "full", bool wantImmediate = false,
-                             WinEvents.Watch ev = null, bool quiet = false, long evSeq0 = 0)
+                             WinEvents.Watch ev = null, int quietMs = 0, long evSeq0 = -1)
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
@@ -1659,7 +1698,7 @@ static partial class Uia
         int closeGrace = Decide.CloseGraceMs(verifyMode);
         bool first = true;
         bool hooked = ev != null && ev.Hooked;
-        int quietMs = hooked && quiet ? Decide.QuietMs(verifyMode) : 0;
+        if (!hooked) quietMs = 0;
         long evAtSig = long.MinValue;          // process event count at the last signature check
         long lastSigCost = 0;                  // how long the last signature walk took
         long win0 = WinEvents.WindowSeq;       // window events at the start (any new one means: look, and not quiet)
@@ -1699,8 +1738,12 @@ static partial class Uia
                 if (want == null)
                 {
                     var verdict = Decide.EventsVerdict(v.Events, ev.SinceLastMs, dl.Ms, sinceWin, dl.Over);
-                    // a program busy inside its handler raises no events: silence then proves nothing yet
-                    if (verdict == "silent" && !dl.Over && !Native.Responsive(w.H, 150)) verdict = null;
+                    // a program busy inside its handler raises no events: silence then proves nothing
+                    if (verdict == "silent" && !Native.Responsive(w.H, 150))
+                    {
+                        if (!dl.Over) continue;
+                        v.Effect = "unchanged"; v.Busy = true; return v;
+                    }
                     if (verdict != null) { v.Effect = verdict; return v; }
                 }
                 else if (dl.Over) { v.Effect = "unchanged"; return v; }
@@ -1732,11 +1775,17 @@ static partial class Uia
                         while (!g.Over)
                         {
                             WinEvents.Sleep((int)Math.Min(70, Math.Max(1, g.Left)));
+                            long winG = WinEvents.WindowSeq;
+                            if (winG != win0) { win0 = winG; lastWinTick = Environment.TickCount64; }
                             Wins.PollDiff(before, beforeSet, out var allOp2, out var cl2);
                             v.AllOpened = allOp2;
                             if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
                             var o2 = FilterOpened(w, allOp2).Where(x => expectMenu || !x.IsMenu).ToList();
                             if (o2.Count > 0) { v.Effect = "window_opened"; v.Opened = o2; v.Closed = cl2; return v; }
+                            // the program told about this action through events and has gone quiet again: nothing is closing
+                            if (hooked && evSeq0 >= 0 && ev.Seq > evSeq0
+                                && Decide.GraceQuiet(g.Ms, ev.SinceLastMs, Environment.TickCount64 - lastWinTick)
+                                && Native.Responsive(w.H, 100)) break;
                         }
                     }
                     v.Effect = "changed"; return v;

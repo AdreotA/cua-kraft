@@ -145,7 +145,7 @@ static partial class Uia
         using var evWatch = verifyMode == "none" ? null : WinEvents.WatchProcess(w.Pid);
         // silence of the window's own process proves nothing when another process draws its content (UWP frame host,
         // WebView2), and a quiet "unchanged" must not trigger the second path of fallback:auto (double action)
-        bool ownEvents = evWatch != null && evWatch.Hooked && verifyMode is "fast" or "events" && !Native.HasForeignChild(w.H, w.Pid);
+        bool ownEvents = evWatch != null && evWatch.Hooked && !Native.HasForeignChild(w.H, w.Pid);
         string eventsNote = null;
         if (verifyMode == "events" && !ownEvents)
         {
@@ -155,7 +155,10 @@ static partial class Uia
         }
         bool evMode = verifyMode == "events";
         if (evMode && a["verify_ms"] == null) verifyMs = Decide.EventsDefaultVerifyMs;
-        bool quiet = Decide.QuietAllowed(verifyMode, a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback")) && ownEvents;
+        // quiet_ms: the caller's own silence limit (0 = wait the whole verify_ms); never before fallback "auto"
+        int quietMs = !ownEvents || a.Str("fallback") == "auto" ? 0
+            : Math.Clamp(a.Int("quiet_ms", Decide.QuietMs(verifyMode, a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback"))), 0, 15000);
+        if (verifyMode is not ("fast" or "full")) quietMs = 0;
         var kids0 = Decide.NeedsChildProcessSnapshot(action, verifyMode, ext != null)
             ? Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet()
             : null;
@@ -183,8 +186,9 @@ static partial class Uia
             case "invoke":
                 if (Decide.UsesSignatures(verifyMode))
                 {
-                    sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode));
-                    near = NearSignature(w, e);
+                    var covered = new HashSet<string>();
+                    sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode), covered: covered);
+                    near = NearSignature(w, e, covered);
                 }
                 lastFire = null;
                 method = DoInvoke(e, a.Str("method"));
@@ -477,7 +481,7 @@ static partial class Uia
         var v = method == "none" ? new Verify { Effect = "already" }
               : verifyMode == "none" ? new Verify { Effect = "sent" }
               : unverifiable ? new Verify { Effect = "unverifiable" }
-              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch, quiet: quiet, evSeq0: evSeq0);
+              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch, quietMs: quietMs, evSeq0: evSeq0);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());
@@ -491,7 +495,7 @@ static partial class Uia
                 v = WaitEffect(w, before, verifyMs, null, sig0, verifyMode: verifyMode, ev: evWatch);
             }
         }
-        if (kids0 != null && verifyMode != "none" && v.Effect is "unchanged" or "silent" && (action is "invoke" or "click" || ext != null))
+        if (kids0 != null && verifyMode != "none" && v.Effect is "unchanged" or "silent" or "reacted" && (action is "invoke" or "click" || ext != null))
         {
             // The button started another program whose window takes seconds (real case: "Monitor" in a setup program,
             // window after 5 to 10 s). Wait for it instead of reporting "unchanged".
@@ -601,6 +605,9 @@ static partial class Uia
         if (v.Effect == "silent" && res["hint"] == null)
             res["hint"] = "No accessibility event from the program after the action: probably no effect. verify events does not read " +
                           "the window; check with read, wait or verify when it matters";
+        if (v.Busy)
+            res["hint"] = "The program did not answer until the end of verify_ms (busy): that it raised no event says nothing. " +
+                          "Check with wait or verify once it answers";
         if (v.Quiet && res["hint"] is JsonNode qh)
             res["hint"] = (string)qh + ". verify " + verifyMode + " ended early: the program stayed silent (no window or object event); " +
                           "a reaction that starts later is not seen, confirm with wait or verify when it matters";

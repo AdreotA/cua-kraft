@@ -1016,11 +1016,12 @@ static partial class Uia
     static string TargetKey(Win w, JsonNode sel) =>
         batchTargets != null && sel is JsonObject s && s["index"] == null && CanBatchSearch(sel) ? (long)w.H + "|" + s.ToJsonString() : null;
 
-    /// The element an earlier step of the batch found for this selector, if it still matches, has a rectangle, is still
-    /// attached, and its own native window (the control itself or one of its two parents) is visible inside this
-    /// top-level window. A control on a hidden wizard or tab page keeps answering UIA, but a search would not find it
-    /// any more: it must not be reused. Two to four calls instead of a walk over the whole window. Otherwise forgotten:
-    /// the normal search runs.
+    /// The element an earlier step of the batch found for this selector, if it still matches, has a rectangle and is
+    /// still attached. If the control itself or one of its three nearest ancestors has a native window, that window
+    /// must be visible inside this top-level window: a control on a hidden wizard or tab page keeps answering UIA, but
+    /// a search would not find it any more and it must not be reused. Elements without a native window that close (web
+    /// content, WPF) are taken on match, rectangle and parent alone. Two to five calls instead of a walk over the
+    /// whole window. Otherwise forgotten: the normal search runs.
     static IUIAutomationElement BatchTarget(Win w, string key, JsonObject s)
     {
         if (key == null || !batchTargets.TryGetValue(key, out var raw)) return null;
@@ -1619,7 +1620,8 @@ static partial class Uia
                 (lists ??= new())[k] = h;
                 return true;
             };
-            var nodes = Walk(root, maxEl, 12, 60, 0, new Deadline(ms), out var trunc, noDescend: noDescend, cache: values ? crSig : crSigNoVal);
+            var sigDl = new Deadline(ms);
+            var nodes = Walk(root, maxEl, 12, 60, 0, sigDl, out var trunc, noDescend: noDescend, cache: values ? crSig : crSigNoVal);
             var sb = new StringBuilder(trunc == "time" ? "T\n" : "C\n");
             bool complete = trunc == null;
             foreach (var n in nodes)
@@ -1633,11 +1635,18 @@ static partial class Uia
                 if (lists != null && RidKey(n.E) is string lk && lists.TryGetValue(lk, out var lv))
                 {
                     nativeList = true;
-                    var rows = Native.ListViewRows(lv, 0, Decide.SigListRows, out int total);
-                    // a list that does not answer gives the same line before and after: no change reported from it
+                    // Rows with their check box state (lists with check boxes: a tick is a change) and up to
+                    // SigListCols columns, inside the time budget of this signature (at least 150 ms for the list).
+                    var states = new List<int>();
+                    var rows = Native.ListViewRows(lv, 0, Decide.SigListRows, out int total, states: states,
+                        budgetMs: Math.Max(150, sigDl.Left), maxCols: Decide.SigListCols);
+                    // A list that does not answer both times gives the same line before and after. One that answers
+                    // only one of the two times, or is cut off at a different row, reads as a change (as a UIA walk
+                    // cut off by time did before).
                     sb.Append("LV|").Append(total < 0 ? "?" : total.ToString()).Append('|')
                       .Append(total < 0 ? "" : string.Join(",", Native.ListViewSelected(lv, 20))).Append('\n');
-                    foreach (var r in rows) sb.Append(string.Join("\t", r)).Append('\n');
+                    for (int ri = 0; ri < rows.Count; ri++)
+                        sb.Append(ri < states.Count ? states[ri] : 0).Append('\t').Append(string.Join("\t", rows[ri])).Append('\n');
                 }
                 if (n.DepthCut || n.More || n.Err != null || (n.Pending && !nativeList)) complete = false;
             }
@@ -1782,7 +1791,8 @@ static partial class Uia
                             if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
                             var o2 = FilterOpened(w, allOp2).Where(x => expectMenu || !x.IsMenu).ToList();
                             if (o2.Count > 0) { v.Effect = "window_opened"; v.Opened = o2; v.Closed = cl2; return v; }
-                            // the program told about this action through events and has gone quiet again: nothing is closing
+                            // the program raised events since the action started and has been quiet for the whole of
+                            // this look-again time (GraceQuiet: at least 150 ms): nothing is closing
                             if (hooked && evSeq0 >= 0 && ev.Seq > evSeq0
                                 && Decide.GraceQuiet(g.Ms, ev.SinceLastMs, Environment.TickCount64 - lastWinTick)
                                 && Native.Responsive(w.H, 100)) break;

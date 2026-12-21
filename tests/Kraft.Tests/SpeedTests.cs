@@ -28,8 +28,8 @@ public class SpeedTests
     }
 
     [Theory]
-    [InlineData(59, 500, 500, false)]     // always look at least once more
-    [InlineData(60, 150, 150, true)]
+    [InlineData(149, 500, 500, false)]    // the silence must lie after the change, not before it
+    [InlineData(150, 150, 150, true)]
     [InlineData(200, 149, 500, false)]    // the program is still raising events
     [InlineData(200, 500, 149, false)]    // a top-level window just moved
     public void Close_grace_ends_when_the_program_is_quiet(long graceMs, long sinceProcess, long sinceWindow, bool expected)
@@ -167,5 +167,30 @@ public class SpeedTests
     public void Batch_keeps_targets_only_while_nothing_changed(string tool, string effect, bool expected)
     {
         Assert.Equal(expected, Decide.BatchKeepsTargets(tool, effect));
+    }
+
+    [Fact]
+    public void Batch_drops_targets_when_the_program_did_not_answer()
+    {
+        Assert.True(Decide.BatchKeepsTargets("act", "unchanged"));
+        Assert.False(Decide.BatchKeepsTargets("act", "unchanged", busy: true));   // nobody could look
+        Assert.True(Decide.BatchKeepsTargets("read", null, busy: true));
+    }
+
+    [Theory]
+    [InlineData(true, "full", null, false, null, 1000)]
+    [InlineData(true, "fast", null, true, null, 250)]
+    [InlineData(true, "full", 400, false, null, 400)]
+    [InlineData(true, "full", 0, false, null, 0)]         // wait the whole verify_ms
+    [InlineData(true, "full", -5, false, null, 0)]
+    [InlineData(true, "full", 1, false, null, 100)]       // a few milliseconds of silence say nothing
+    [InlineData(true, "fast", 99999, true, null, 15000)]
+    [InlineData(true, "full", 400, false, "auto", 0)]     // never before fallback auto, also when asked for
+    [InlineData(false, "full", 400, false, null, 0)]      // no own event hook: silence is not known
+    [InlineData(true, "events", 400, true, null, 0)]      // has its own verdict
+    [InlineData(true, "none", 400, true, null, 0)]
+    public void Silence_limit_of_a_call(bool ownEvents, string mode, int? requested, bool chosen, string fallback, int expected)
+    {
+        Assert.Equal(expected, Decide.EffectiveQuietMs(ownEvents, mode, requested, chosen, fallback));
     }
 }

@@ -200,7 +200,7 @@ static partial class Uia
                 continue;
             }
 
-            if (batchTargets != null && !Decide.BatchKeepsTargets(tool, stepRes.Str("effect"))) batchTargets.Clear();
+            if (batchTargets != null && !Decide.BatchKeepsTargets(tool, stepRes.Str("effect"), stepRes.Bool("busy", false))) batchTargets.Clear();
             // Track window handle/selector across steps lazily (avoids extra Wins.Resolve/All calls between steps).
             lastClosed = stepRes.Str("effect") == "window_closed";
             if (stepRes["opened"] is JsonArray oa && oa.Count > 0 && oa[0]?["hwnd"] is JsonValue ohv && ohv.TryGetValue<long>(out var oh))

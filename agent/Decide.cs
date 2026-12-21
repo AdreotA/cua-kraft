@@ -773,6 +773,12 @@ static class Decide
     /// full keeps waiting its whole budget, so a delayed reaction that is not preceded by any event is never missed there.
     public static int QuietMs(string verifyMode) => verifyMode == "fast" ? 250 : 0;
 
+    /// Whether WaitEffect may end early on silence: only for an explicitly chosen verify "fast" (not the one batch fast:true
+    /// implies for intermediate steps), and never before fallback "auto", whose second path would act a second time on a
+    /// late effect.
+    public static bool QuietAllowed(string verifyMode, bool chosen, string fallback) =>
+        verifyMode == "fast" && chosen && fallback != "auto";
+
     /// A Chromium window shows no web content and the desktop has not been composed for this long: the display is
     /// probably off (Chromium then treats the window as occluded), so read/find wake it once.
     public const long WebWakeComposeAgeMs = 5000;
@@ -829,7 +835,17 @@ static class Decide
 
     /// Containers inside web content whose direct children are fetched in one FindAllBuildCache(TreeScope_Children) call.
     /// Lists, tables, trees and grids stay excluded: they can hold thousands of rows that the bounded walk must not fetch.
+    /// Document and Custom are batched too, but Chromium hides generic divs, so a flat page can hang thousands of children
+    /// directly below them and one batch call is bounded only by the UIA transaction timeout: such a container is
+    /// remembered after its first batch (IsFlatBatch) and walked child by child from then on; a failed batch also falls
+    /// back to the walk.
     public static bool BatchDocChildrenRole(string role) => role is "Document" or "Group" or "Pane" or "Custom" or "Header" or "ToolBar" or "Tab" or "StatusBar";
+
+    /// Web container roles that can be flat (thousands of direct children).
+    public static bool MayBeFlat(string role) => role is "Document" or "Custom" or "Group" or "Pane";
+
+    /// A batch returned far more children than the walk shows: walk this container child by child next time.
+    public static bool IsFlatBatch(int children, int kidMax) => children > Math.Max(160, 4 * kidMax);
 
     /// Leaves known from their context, which IsLeafElement cannot see: a menu item whose ExpandCollapse state is
     /// LeafNode (3, no submenu), a button of a window's title bar (minimize/maximize/close), and check boxes and radio

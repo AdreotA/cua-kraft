@@ -332,6 +332,14 @@ static partial class Native
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumChildProc cb, IntPtr l);
     public const uint LVM_GETITEMCOUNT = 0x1004, LVM_GETITEMRECT = 0x100E, LVM_GETHEADER = 0x101F, LVM_GETITEMTEXTW = 0x1073, HDM_GETITEMCOUNT = 0x1200;
 
+    /// Whether a child window of parent belongs to another process (UWP frame host, WebView2, embedded programs).
+    public static bool HasForeignChild(IntPtr parent, int pid)
+    {
+        bool found = false;
+        EnumChildWindows(parent, (h, _) => { if (Pid(h) != pid) { found = true; return false; } return true; }, IntPtr.Zero);
+        return found;
+    }
+
     public static List<IntPtr> Children(IntPtr parent)
     {
         var l = new List<IntPtr>();

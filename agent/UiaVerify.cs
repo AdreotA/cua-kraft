@@ -138,6 +138,7 @@ static partial class Uia
         Win w = null;
         var outcomes = new Decide.CheckOutcome[checks.Count];
         int polls = 0;
+        using var evh = new WinEvents.Holder();   // with wait_ms: wake on window events and on object events of the program
         while (true)
         {
             polls++;
@@ -147,6 +148,7 @@ static partial class Uia
             {
                 try { w = Wins.Resolve(a["window"]); Guard(w); }
                 catch (ToolError te) when (te.Code == "window_not_found") { winErr = "window_not_found"; }
+                if (w != null && waitMs > 0) evh.Follow(w.Pid);
             }
             List<Win> allWins = needWinList ? Wins.All() : null;
             // Batch multiple independent element selectors on w into a single UIA walk instead of N walks.
@@ -192,7 +194,7 @@ static partial class Uia
                 outcomes[i] = look.special != null ? new(false, null, c.Expected, look.special) : Decide.EvalCheck(c.Kind, c.Expected, look.actual);
             }
             if (outcomes.All(o => o.Ok) || wait.Over || hard.Over) break;
-            Thread.Sleep(Decide.WaitPollMs(wait.Ms));
+            WinEvents.Sleep((int)Math.Min(Decide.WaitPollMs(wait.Ms), Math.Max(1, wait.Left)));
         }
         var arr = new JsonArray();
         for (int i = 0; i < checks.Count; i++)

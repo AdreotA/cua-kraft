@@ -764,6 +764,33 @@ static class Decide
         string.IsNullOrEmpty(mode) ? "full" :
         mode.ToLowerInvariant() switch { "full" => "full", "fast" => "fast", "none" => "none", _ => null };
 
+    /// verify as given by the caller: a string (full|fast|none) or a boolean (true = full, false = none).
+    /// Returns null for an unknown value.
+    public static string ParseVerifyArg(string str, bool? flag) =>
+        flag is bool b ? (b ? "full" : "none") : ParseVerifyMode(str);
+
+    /// Silence (ms) that ends an effect wait early as "unchanged" when WinEvent hooks are active. Only in verify fast:
+    /// full keeps waiting its whole budget, so a delayed reaction that is not preceded by any event is never missed there.
+    public static int QuietMs(string verifyMode) => verifyMode == "fast" ? 250 : 0;
+
+    /// A Chromium window shows no web content and the desktop has not been composed for this long: the display is
+    /// probably off (Chromium then treats the window as occluded), so read/find wake it once.
+    public const long WebWakeComposeAgeMs = 5000;
+
+    /// Time budget (ms) of one window signature walk in the effect check. fast keeps it short: a slow provider (MMC list
+    /// proxies, about 1 s for a full walk) would otherwise cost more than the whole quiet wait; a cut-off signature is
+    /// compared on its common prefix.
+    public static int SigBudgetMs(string verifyMode) => verifyMode == "fast" ? 400 : 1200;
+
+    /// Settle time (ms) after the last object event of the program before the window is looked at again
+    /// (events come in bursts; the state is complete only after the burst).
+    public const int EventSettleMs = 40;
+
+    /// Whether a program has been silent long enough to call the action's effect "unchanged" early: no object event of
+    /// its process and no top-level window event for quietMs, and at least quietMs since the action.
+    public static bool QuietEnough(long elapsedMs, long sinceProcessEventMs, long sinceWindowEventMs, int quietMs) =>
+        quietMs > 0 && elapsedMs >= quietMs && sinceProcessEventMs >= quietMs && sinceWindowEventMs >= quietMs;
+
     /// Extra time after a content change to see whether the window closes right after (e.g. a Save dialog).
     /// Skipped in fast mode so wizard steps do not pay 350 ms on every click.
     public static int CloseGraceMs(string verifyMode) => verifyMode == "fast" ? 0 : 350;
@@ -799,6 +826,19 @@ static class Decide
     public static bool BatchChildrenRole(string role) => role is
         "Window" or "Pane" or "Group" or "Tab" or "MenuBar" or "TitleBar" or "ToolBar"
         or "ComboBox" or "StatusBar" or "Header" or "ScrollBar" or "Menu";
+
+    /// Containers inside web content whose direct children are fetched in one FindAllBuildCache(TreeScope_Children) call.
+    /// Lists, tables, trees and grids stay excluded: they can hold thousands of rows that the bounded walk must not fetch.
+    public static bool BatchDocChildrenRole(string role) => role is "Document" or "Group" or "Pane" or "Custom" or "Header" or "ToolBar" or "Tab" or "StatusBar";
+
+    /// Leaves known from their context, which IsLeafElement cannot see: a menu item whose ExpandCollapse state is
+    /// LeafNode (3, no submenu), a button of a window's title bar (minimize/maximize/close), and check boxes and radio
+    /// buttons in web content (their children are presentational by ARIA, Chromium exposes none). Saves one
+    /// GetFirstChild call into the program per such element.
+    public static bool IsLeafInContext(string role, string parentRole, bool inDoc, int expandState) =>
+        (role == "MenuItem" && expandState == 3)
+        || (role == "Button" && parentRole == "TitleBar")
+        || (inDoc && role is "CheckBox" or "RadioButton");
 
     /// Elements guaranteed to have no meaningful child controls in UIA (avoids wasted GetFirstChild COM calls).
     /// Covers universal UIA leaf roles and classic Win32/WinForms leaf classes (never WPF/Web buttons or TabItems).

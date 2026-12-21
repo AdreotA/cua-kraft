@@ -74,6 +74,10 @@ static partial class Uia
         bool compact = a.Bool("compact", false);
         bool stopOnError = a.Bool("stop_on_error", true);
         bool batchFast = a.Bool("fast", false);
+        // verify for every act step that does not set its own (e.g. none or fast for a run of deliberate clicks)
+        string batchVerify = a["verify"] == null ? null
+            : Decide.ParseVerifyArg(a.Str("verify"), a["verify"] is JsonValue bvv && bvv.TryGetValue<bool>(out var bvb) ? bvb : null)
+              ?? throw new ToolError("bad_args", "verify: full | fast | none (or true = full, false = none)");
         bool followWindow = a.Bool("follow_window", true);
 
         var parsed = new List<(string tool, JsonObject args)>(steps.Count);
@@ -136,7 +140,9 @@ static partial class Uia
 
             bool nextUsesOpened = i + 1 < parsed.Count && parsed[i + 1].args["window"] is JsonValue nwv
                 && nwv.TryGetValue<string>(out var nws) && string.Equals(nws, "opened", StringComparison.OrdinalIgnoreCase);
-            if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened, stepArgs.Str("action")) is string vm)
+            if (batchVerify != null && tool == "act" && stepArgs["verify"] == null)
+                stepArgs["verify"] = batchVerify;
+            else if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened, stepArgs.Str("action")) is string vm)
                 stepArgs["verify"] = vm;
 
             var stepT = Stopwatch.StartNew();

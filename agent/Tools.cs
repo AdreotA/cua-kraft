@@ -75,6 +75,7 @@ static partial class Tools
                 ("max_depth", T("integer", "default 30")), ("offset", T("integer", "skip the first n children of the root (page through lists)")),
                 ("timeout_ms", T("integer", "default 4000, max 20000")), ("rects", T("boolean", "append screen rectangles (physical pixels)")),
                 ("format", T("string", "text (default) or json")),
+                ("cells", T("boolean", "also walk the cells of every row of a Win32 list view whose rows are listed natively (more rows than max_children); default false: rows keep their IDs, cell texts come from the native row list")),
                 ("compact", T("boolean", "omit empty layout containers (Pane, Group, Image, TitleBar) and flatten depth; keeps interactive controls, values and non-empty Text")),
                 ("since", T("string", "snapshot ID from an earlier read of this window (\"s12\") or \"latest\": only the changes (+ new, ~ changed, - removed); " +
                     "unchanged and changed elements keep their IDs, new ones get new IDs, removed IDs expire. Needs the same within/offset/view/max_*/rects/compact as that read")),
@@ -114,8 +115,10 @@ static partial class Tools
                 ("secret", T("boolean", "text is secret: not read back and never logged")),
                 ("method", T("string", "invoke forces UIA Invoke instead of WM_COMMAND for Win32 buttons")),
                 ("fallback", T("string", "auto: on 'unchanged' try a second way (BM_CLICK/DoDefaultAction)")),
-                ("verify", T("string", "full (default) | fast (skip close-grace and outside-field reaction polling) | none (send and return without waiting)")),
-                ("verify_ms", T("integer", "time to wait for the effect, default 2500")),
+                ("verify", Any("full (default: waits up to verify_ms for an effect) | fast (skips close-grace and outside-field reaction polling, " +
+                    "and ends as \"unchanged\" once the program stays silent for 250 ms: no window or object event, quiet_exit:true) | " +
+                    "none (send and return without waiting, effect \"sent\"); true = full, false = none")),
+                ("verify_ms", T("integer", "time to wait for the effect, default 2500 (a short budget such as 300 also ends full verification early)")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or newly opened dialog) with fresh IDs to this response")),
                 ("compact", T("boolean", "use compact read when after_read is set")),
                 ("timeout_ms", T("integer", "search and wait for an enabled target, default 10000, max 120000")),
@@ -142,6 +145,7 @@ static partial class Tools
             Obj(("window", Any("Optional default " + WinDesc + " inherited by steps that omit window; a step may also set window:\"opened\" to target the window opened by an earlier step")),
                 ("steps", T("array", "1 to 50 objects: {tool: \"act\"|\"wait\"|\"verify\"|..., args: {...}}")),
                 ("fast", T("boolean", "default false: when true, intermediate act steps (before the last act) use verify:\"fast\" unless they set verify explicitly")),
+                ("verify", Any("full | fast | none (or true/false): verify mode for every act step that does not set its own; takes precedence over fast")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the final window read (also on failure, for immediate diagnosis)")),
                 ("compact", T("boolean", "use compact read when after_read is set")),
                 ("follow_window", T("boolean", "default true: if a wizard replaces its window handle (replaced_by), follow the new handle automatically")),
@@ -174,7 +178,8 @@ static partial class Tools
                 ("show_text", T("boolean", "start: show typed/set text in captions (default true; never for secret input or password fields)")),
                 ("max_steps", T("integer", "start: default 300, max 1000"))), "action"),
         Tool("screenshot", "Image of a window (allowlist) or the desktop, fully rendered and DPI-correct. auto: screen crop " +
-            "if the window is unobstructed, otherwise PrintWindow(PW_RENDERFULLCONTENT) with a stability check. Result: image plus rect " +
+            "if the window is unobstructed, otherwise PrintWindow(PW_RENDERFULLCONTENT): one capture with content is returned at once, a blank " +
+            "(one-colour) capture is repeated until two agree (stable:true always compares two). Result: image plus rect " +
             "(physical screen pixels), scale, method, complete. Screen point = rect[0..1] + image point / scale; never converted implicitly. " +
             "Black edge lines of the window border (DWM, missing in PrintWindow) are trimmed: border_trimmed [l,t,r,b], rect shrinks with them.",
             Obj(("window", Any(WinDesc)), ("desktop", T("boolean", "entire screen (all monitors), instead of window")),
@@ -182,7 +187,8 @@ static partial class Tools
                 ("restore", T("boolean", "minimized window: restore it without activating, take the image, minimize it again")),
                 ("method", T("string", "auto (default) | screen | printwindow")), ("format", T("string", "jpeg (default) | png")),
                 ("quality", T("integer", "JPEG quality 1-100, default 80")),
-                ("max_dim", T("integer", "long edge at most this long (0 = full resolution, default)")))),
+                ("max_dim", T("integer", "long edge at most this long (0 = full resolution, default)")),
+                ("stable", T("boolean", "PrintWindow: capture until two consecutive images are pixel-identical even if the first has content (window still painting), default false")))),
     };
 
     /// Time budget per tool (ms); after that the server responds with timeout.

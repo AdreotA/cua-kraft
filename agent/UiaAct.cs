@@ -65,7 +65,8 @@ static partial class Uia
 
     public static JsonObject Act(JsonObject a)
     {
-        var verifyMode = Decide.ParseVerifyMode(a.Str("verify")) ?? throw new ToolError("bad_args", "verify: full | fast | none");
+        var verifyMode = Decide.ParseVerifyArg(a.Str("verify"), a["verify"] is JsonValue vbv && vbv.TryGetValue<bool>(out var vb) ? vb : null)
+            ?? throw new ToolError("bad_args", "verify: full | fast | none (or true = full, false = none)");
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
         if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         bool afterCompact = a.Bool("compact", false);
@@ -139,6 +140,9 @@ static partial class Uia
         long searchMs = t0.ElapsedMilliseconds;
         var role = Role(e);
         var before = verifyMode == "none" ? null : Wins.All();
+        // object events of the program from before the action on: wake the effect check at once, and in verify fast end it
+        // early when the program stays silent
+        using var evWatch = verifyMode == "none" ? null : WinEvents.WatchProcess(w.Pid);
         var kids0 = Decide.NeedsChildProcessSnapshot(action, verifyMode, ext != null)
             ? Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet()
             : null;
@@ -163,7 +167,7 @@ static partial class Uia
             case "invoke":
                 if (verifyMode != "none")
                 {
-                    sig0 = Signature(w.H);
+                    sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode));
                     near = NearSignature(w, e);
                 }
                 lastFire = null;
@@ -245,7 +249,7 @@ static partial class Uia
                 break;
             case "click":
                 // Mouse messages to the window under the element's centre (Win32 buttons that ignore BN_CLICKED, custom-drawn UIs)
-                if (verifyMode != "none") sig0 = Signature(w.H);
+                if (verifyMode != "none") sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode));
                 method = DoClick(e, w, res);
                 break;
             case "set_value":
@@ -457,7 +461,7 @@ static partial class Uia
         var v = method == "none" ? new Verify { Effect = "already" }
               : verifyMode == "none" ? new Verify { Effect = "sent" }
               : unverifiable ? new Verify { Effect = "unverifiable" }
-              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate);
+              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());
@@ -468,7 +472,7 @@ static partial class Uia
             if (m2 != null)
             {
                 method += " -> " + m2;
-                v = WaitEffect(w, before, verifyMs, null, sig0, verifyMode: verifyMode);
+                v = WaitEffect(w, before, verifyMs, null, sig0, verifyMode: verifyMode, ev: evWatch);
             }
         }
         if (kids0 != null && verifyMode != "none" && v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
@@ -557,6 +561,7 @@ static partial class Uia
         res["effect"] = v.Effect;
         res["verified"] = v.Effect != "unchanged" && v.Effect != "unverifiable" && v.Effect != "sent";
         if (verifyMode != "full") res["verify_mode"] = verifyMode;
+        if (v.Quiet) res["quiet_exit"] = true;
         // List rows: what is selected in the list now (check this before an action on "the current selection")
         if (action == "select" && role == "ListItem" && ListItemHandle(e) is var (slv, _) && slv != IntPtr.Zero)
             try { res["list"] = ListState(slv); } catch { }
@@ -576,6 +581,9 @@ static partial class Uia
             res["hint"] = action == "click"
                 ? "Mouse messages sent, no effect detected. Do not blindly repeat: check with read"
                 : Decide.UnchangedHint(action, method, WinCtlId(e));
+        if (v.Quiet && res["hint"] is JsonNode qh)
+            res["hint"] = (string)qh + ". verify fast ended early: the program stayed silent (no window or object event); " +
+                          "a reaction that starts later is not seen, confirm with wait or verify when it matters";
         res["ms"] = t0.ElapsedMilliseconds;
         res["t"] = new JsonObject { ["search"] = searchMs, ["action"] = actMs - searchMs, ["verify"] = verifyDone - actMs, ["rest"] = t0.ElapsedMilliseconds - verifyDone };
         if (afterRead != null) AttachAfterRead(res, w, afterRead, afterCompact);

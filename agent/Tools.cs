@@ -123,7 +123,7 @@ static partial class Tools
                     "\"reacts\" through focus alone; default budget 1000 ms) | " +
                     "none (send and return without waiting, effect \"sent\"); true = full, false = none")),
                 ("verify_ms", T("integer", "time to wait for the effect, default 2500 (a short budget such as 300 also ends full verification early)")),
-                ("quiet_ms", T("integer", "silence of the program after which full/fast stop waiting as \"unchanged\" (default full 1000, fast 250); " +
+                ("quiet_ms", T("integer", "silence of the program after which full/fast stop waiting as \"unchanged\" (default full 1000, fast 250, at least 100); " +
                     "0 = always wait the whole verify_ms, for an action whose effect follows a silent pause (answer from a server)")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or newly opened dialog) with fresh IDs to this response")),
                 ("compact", T("boolean", "use compact read when after_read is set")),

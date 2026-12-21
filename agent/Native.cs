@@ -382,9 +382,13 @@ static partial class Native
     /// Rows of a foreign SysListView32 via LVM_GETITEMTEXTW: LVITEM + text buffer in the target process.
     /// For lists whose items the UIA proxy does not return (MMC on Server 2022, measured 2026-10-29) and for the fast
     /// row lookup by name. 64-bit and 32-bit (WOW64) target processes: the LVITEMW layout differs from pszText on.
-    /// cols: number of columns to read (default all, at most 8). total is -1 if the list did not answer in time.
-    public static List<string[]> ListViewRows(IntPtr lv, int start, int max, out int total, int cols = 0)
+    /// cols: number of columns to read (default all, at most maxCols). total is -1 if the list did not answer in time.
+    /// states: filled per row with the state image index (0 none, 1 unchecked, 2 checked: lists with check boxes).
+    /// budgetMs: stop reading rows after this time (0 = no limit); the rows read so far are returned.
+    public static List<string[]> ListViewRows(IntPtr lv, int start, int max, out int total, int cols = 0,
+        List<int> states = null, long budgetMs = 0, int maxCols = 8)
     {
+        long t0 = Environment.TickCount64;
         // total -1: the list did not answer in time (not the same as an empty list)
         total = TrySend(lv, LVM_GETITEMCOUNT, 0, 0, 2000, out var cnt) ? (int)(long)cnt : -1;
         var rows = new List<string[]>();
@@ -392,7 +396,7 @@ static partial class Native
         if (cols <= 0)
         {
             var hdr = Send(lv, LVM_GETHEADER, 0, 0, 2000);
-            cols = Math.Clamp(hdr == IntPtr.Zero ? 1 : (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 2000), 1, 8);
+            cols = Math.Clamp(hdr == IntPtr.Zero ? 1 : (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 2000), 1, Math.Max(1, maxCols));
         }
         var proc = OpenProcess(0x0008 | 0x0020 | 0x0010 | 0x0400, false, Pid(lv));
         if (proc == IntPtr.Zero) return rows;
@@ -401,8 +405,9 @@ static partial class Native
             bool wow = IsWow64Process(proc, out var w32) && w32;
             var (pText, pMax) = Decide.LvItemTextOffsets(wow);
             const int TXT = 512;
-            // One LVITEM per column, written once: LVM_GETITEMTEXT takes the row from wParam and only reads the
-            // structure (sub item, buffer, size), so a row costs one message and one read per cell and no write.
+            // One LVITEM per column, all written with one call per row: LVM_GETITEMTEXT takes the row from wParam, but
+            // the control may write into the structure (it is allowed to point pszText at its own text), so the
+            // structures are fresh for every row. A row costs one write, and one message and one read per cell.
             const int ITEM = 96;
             int textAt = cols * ITEM;
             var mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)(textAt + TXT * 2), 0x3000, 0x04);
@@ -417,10 +422,12 @@ static partial class Native
                 else BitConverter.GetBytes((long)mem + textAt).CopyTo(items, o + pText);
                 BitConverter.GetBytes(TXT).CopyTo(items, o + pMax);                              // cchTextMax
             }
-            bool ok = WriteProcessMemory(proc, mem, items, (UIntPtr)items.Length, out _);
+            bool ok = true;
             var tb = new byte[TXT * 2];
             for (int i = start; i < Math.Min(total, start + max) && ok; i++)
             {
+                if (budgetMs > 0 && Environment.TickCount64 - t0 >= budgetMs) break;
+                if (!WriteProcessMemory(proc, mem, items, (UIntPtr)items.Length, out _)) break;
                 var row = new string[cols];
                 for (int c = 0; c < cols; c++)
                 {
@@ -429,7 +436,13 @@ static partial class Native
                     if (len > 0 && !ReadProcessMemory(proc, mem + textAt, tb, (UIntPtr)(len * 2), out _)) len = 0;
                     row[c] = Encoding.Unicode.GetString(tb, 0, len * 2);
                 }
-                if (ok) rows.Add(row);
+                if (!ok) break;
+                if (states != null)
+                {
+                    if (SendMessageTimeout(lv, LVM_GETITEMSTATE, (IntPtr)i, (IntPtr)LVIS_STATEIMAGEMASK, SMTO_ABORTIFHUNG, 2000, out var st) == IntPtr.Zero) { ok = false; mem = IntPtr.Zero; break; }
+                    states.Add((int)(((long)st & LVIS_STATEIMAGEMASK) >> 12));
+                }
+                rows.Add(row);
             }
             // On timeout (mem = 0) do not free: the message could still read the buffer
             if (mem != IntPtr.Zero) VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000);
@@ -440,6 +453,7 @@ static partial class Native
 
 
     public const uint LVM_GETNEXTITEM = 0x1000 + 12;
+    public const int LVIS_STATEIMAGEMASK = 0xF000;
 
     /// Indices of the selected rows of a SysListView32 (LVM_GETNEXTITEM with LVNI_SELECTED, no buffer needed).
     public static List<int> ListViewSelected(IntPtr lv, int max = 20)

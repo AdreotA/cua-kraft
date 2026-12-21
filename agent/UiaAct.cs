@@ -156,9 +156,8 @@ static partial class Uia
         bool evMode = verifyMode == "events";
         if (evMode && a["verify_ms"] == null) verifyMs = Decide.EventsDefaultVerifyMs;
         // quiet_ms: the caller's own silence limit (0 = wait the whole verify_ms); never before fallback "auto"
-        int quietMs = !ownEvents || a.Str("fallback") == "auto" ? 0
-            : Math.Clamp(a.Int("quiet_ms", Decide.QuietMs(verifyMode, a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback"))), 0, 15000);
-        if (verifyMode is not ("fast" or "full")) quietMs = 0;
+        int quietMs = Decide.EffectiveQuietMs(ownEvents, verifyMode, a["quiet_ms"] == null ? null : a.Int("quiet_ms", 0),
+            a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback"));
         var kids0 = Decide.NeedsChildProcessSnapshot(action, verifyMode, ext != null)
             ? Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet()
             : null;
@@ -605,6 +604,7 @@ static partial class Uia
         if (v.Effect == "silent" && res["hint"] == null)
             res["hint"] = "No accessibility event from the program after the action: probably no effect. verify events does not read " +
                           "the window; check with read, wait or verify when it matters";
+        if (v.Busy) res["busy"] = true;
         if (v.Busy)
             res["hint"] = "The program did not answer until the end of verify_ms (busy): that it raised no event says nothing. " +
                           "Check with wait or verify once it answers";

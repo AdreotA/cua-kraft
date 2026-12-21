@@ -777,13 +777,28 @@ static class Decide
     public static int QuietMs(string verifyMode, bool chosen, string fallback) =>
         fallback == "auto" ? 0 : verifyMode == "fast" && chosen ? FastQuietMs : verifyMode is "fast" or "full" ? FullQuietMs : 0;
 
-    /// The close grace after a content change (full) may end early: the program raised events for this action, has been
-    /// quiet since (no object event, no top-level window event) and answers, so no window is about to close.
+    /// The close grace after a content change (full) may end early: the program raised events since the action started,
+    /// and for at least 150 ms after the change was seen there was no object event and no top-level window event, and
+    /// it answers, so no window is about to close. The grace itself must have run that long: the last event may be
+    /// older than the change (it can date from before the walk that found it).
+    public const int GraceQuietMs = 150;
     public static bool GraceQuiet(long graceMs, long sinceProcessEventMs, long sinceWindowEventMs) =>
-        graceMs >= 60 && sinceProcessEventMs >= 150 && sinceWindowEventMs >= 150;
+        graceMs >= GraceQuietMs && sinceProcessEventMs >= GraceQuietMs && sinceWindowEventMs >= GraceQuietMs;
 
-    /// Rows of a Win32 list view that go into a window signature as text (read natively, all columns).
-    public const int SigListRows = 120;
+    /// The silence limit an act call really uses. 0 (wait the whole verify_ms) without an own event hook, before
+    /// fallback "auto" and in modes without signatures; requested (quiet_ms) 0 or less also means 0. A requested value
+    /// is at least QuietFloorMs: a few milliseconds of silence say nothing about a program.
+    public const int QuietFloorMs = 100, QuietCeilMs = 15000;
+    public static int EffectiveQuietMs(bool ownEvents, string verifyMode, int? requested, bool chosen, string fallback)
+    {
+        if (!ownEvents || fallback == "auto" || verifyMode is not ("fast" or "full")) return 0;
+        int q = requested ?? QuietMs(verifyMode, chosen, fallback);
+        return q <= 0 ? 0 : Math.Clamp(q, QuietFloorMs, QuietCeilMs);
+    }
+
+    /// Rows and columns of a Win32 list view that go into a window signature (read natively: cell texts and the check
+    /// box state of each row).
+    public const int SigListRows = 120, SigListCols = 16;
 
     /// Modes that compare the window content before and after the action (bounded UIA walks). "events" does not read the
     /// window at all: it only listens to the program's own accessibility events.
@@ -804,10 +819,11 @@ static class Decide
     /// Whether a batch may keep the targets it resolved so far after this step. Reading tools change nothing; an act keeps
     /// them only when it found that nothing happened (unchanged, already, silent). Every other outcome drops them, also
     /// the ones where nobody looked (sent, reacted): the next step searches again and reports a selector that became
-    /// ambiguous instead of acting on the element it matched before.
-    public static bool BatchKeepsTargets(string tool, string effect) =>
+    /// ambiguous instead of acting on the element it matched before. busy: the program did not answer until the end of
+    /// the wait, so "unchanged" only means that nobody could look.
+    public static bool BatchKeepsTargets(string tool, string effect, bool busy = false) =>
         tool is "read" or "find" or "verify" or "windows"
-        || (tool == "act" && effect is "unchanged" or "already" or "silent");
+        || (tool == "act" && !busy && effect is "unchanged" or "already" or "silent");
 
     /// A Chromium window shows no web content and the desktop has not been composed for this long: the display is
     /// probably off (Chromium then treats the window as occluded), so read/find wake it once.

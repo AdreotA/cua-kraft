@@ -53,8 +53,32 @@ public class SpeedTests
     }
 
     [Theory]
+    [InlineData(40, 40, false)]
+    [InlineData(160, 40, false)]
+    [InlineData(161, 40, true)]
+    [InlineData(5000, 40, true)]
+    [InlineData(500, 200, false)]
+    [InlineData(801, 200, true)]
+    public void Flat_web_container_detected(int children, int kidMax, bool expected)
+    {
+        Assert.Equal(expected, Decide.IsFlatBatch(children, kidMax));
+    }
+
+    [Theory]
+    [InlineData("fast", true, null, true)]
+    [InlineData("fast", false, null, false)]     // implied by batch fast:true
+    [InlineData("fast", true, "auto", false)]    // second path would act twice on a late effect
+    [InlineData("full", true, null, false)]
+    [InlineData("none", true, null, false)]
+    public void Quiet_exit_only_when_chosen(string mode, bool chosen, string fallback, bool expected)
+    {
+        Assert.Equal(expected, Decide.QuietAllowed(mode, chosen, fallback));
+    }
+
+    [Theory]
     [InlineData("Group", true)]
-    [InlineData("Document", true)]
+    [InlineData("Pane", true)]
+    [InlineData("Document", true)]    // flat pages are remembered after one batch (IsFlatBatch)
     [InlineData("Custom", true)]
     [InlineData("List", false)]
     [InlineData("Table", false)]

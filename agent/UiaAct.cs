@@ -143,6 +143,10 @@ static partial class Uia
         // object events of the program from before the action on: wake the effect check at once, and in verify fast end it
         // early when the program stays silent
         using var evWatch = verifyMode == "none" ? null : WinEvents.WatchProcess(w.Pid);
+        // silence of the window's own process proves nothing when another process draws its content (UWP frame host,
+        // WebView2), and a quiet "unchanged" must not trigger the second path of fallback:auto (double action)
+        bool quiet = Decide.QuietAllowed(verifyMode, a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback"))
+                     && evWatch != null && !Native.HasForeignChild(w.H, w.Pid);
         var kids0 = Decide.NeedsChildProcessSnapshot(action, verifyMode, ext != null)
             ? Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet()
             : null;
@@ -461,7 +465,7 @@ static partial class Uia
         var v = method == "none" ? new Verify { Effect = "already" }
               : verifyMode == "none" ? new Verify { Effect = "sent" }
               : unverifiable ? new Verify { Effect = "unverifiable" }
-              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch);
+              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch, quiet: quiet);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());

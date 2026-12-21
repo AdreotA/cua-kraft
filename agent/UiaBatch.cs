@@ -143,7 +143,10 @@ static partial class Uia
             if (batchVerify != null && tool == "act" && stepArgs["verify"] == null)
                 stepArgs["verify"] = batchVerify;
             else if (Decide.BatchStepVerify(tool, batchFast, i, lastAct, stepArgs["verify"] != null, nextUsesOpened, stepArgs.Str("action")) is string vm)
+            {
                 stepArgs["verify"] = vm;
+                stepArgs["_auto_fast"] = true;   // implied by fast:true, not chosen: no quiet exit (see Decide.QuietAllowed)
+            }
 
             var stepT = Stopwatch.StartNew();
             JsonObject stepRes = null;

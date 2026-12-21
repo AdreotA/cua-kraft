@@ -284,6 +284,10 @@ static partial class Uia
     /// Web content: fetch the children of page containers in one call (see Decide.BatchDocChildrenRole).
     static bool DocBatchDefault = true;
 
+    /// Web containers that answered a batch with far more children than any walk shows (flat pages): walked child by
+    /// child from then on, so the unbounded batch call is paid at most once per container.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> flatDocs = new();
+
     static List<Node> Walk(IUIAutomationElement root, int maxEl, int maxDepth, int maxKids, int offset, Deadline dl,
                            out string trunc, Func<IUIAutomationElement, bool> stopAt = null, Func<IUIAutomationElement, bool> noDescend = null,
                            IUIAutomationTreeWalker tw = null, Func<IUIAutomationElement, int> kidsOf = null,
@@ -311,13 +315,19 @@ static partial class Uia
             if (dl.Over) { trunc = "time"; n.Pending = true; break; }
             int k = 0, skip = i == 0 ? offset : 0, kidMax = kidsOf?.Invoke(n.E) ?? maxKids;
             bool childInDoc = n.InDoc || role == "Document";
-            if (tw == walker && skip == 0 && (n.InDoc || role == "Document" ? docBatch && Decide.BatchDocChildrenRole(role) : Decide.BatchChildrenRole(role))
+            string flatKey = childInDoc && Decide.MayBeFlat(role) ? RidKey(n.E) : null;
+            if (tw == walker && skip == 0 && (childInDoc ? docBatch && Decide.BatchDocChildrenRole(role) && !(flatKey != null && flatDocs.ContainsKey(flatKey))
+                                                         : Decide.BatchChildrenRole(role))
                 && kidsCache.TryGetValue(cReq, out var kReq))
             {
-                IUIAutomationElementArray arr;
-                try { arr = n.E.BuildUpdatedCache(kReq).GetCachedChildren(); }
-                catch (COMException ex) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; }
+                IUIAutomationElementArray arr = null;
+                bool got = false;
+                try { arr = n.E.BuildUpdatedCache(kReq).GetCachedChildren(); got = true; }
+                catch (COMException ex) { if (!childInDoc) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; } }
+                // web content: a failed batch (timeout on a large container) falls back to walking child by child
+                if (got) {
                 int len = arr?.Length ?? 0;
+                if (flatKey != null && Decide.IsFlatBatch(len, kidMax)) flatDocs.TryAdd(flatKey, 0);
                 for (int j = 0; j < len; j++)
                 {
                     if (dl.Over) { trunc = "time"; break; }
@@ -332,6 +342,7 @@ static partial class Uia
                 }
                 if (trunc != null) break;
                 continue;
+                }
             }
             IUIAutomationElement c0;
             try { c0 = tw.GetFirstChildElementBuildCache(n.E, cReq); }
@@ -403,6 +414,16 @@ static partial class Uia
             // service list, cut off by time, against about 1 s)
             rowsNative: a.Bool("cells", false) ? null : e => Role(e) == "List" && NativeListLarger(e, maxKids));
         long tWalk = dl.Ms;
+        if (whole && !a.Bool("_woken", false) && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w) && WakeForWeb(w))
+        {
+            // the display was off: Chromium counts every window as occluded then and hides the page. Read once more,
+            // before IDs or a snapshot of the empty tree are stored (since:"latest" compares with the caller's snapshot).
+            var again = (JsonObject)a.DeepClone();
+            again["_woken"] = true;
+            var r2 = Read(again);
+            r2["display_woken"] = true;
+            return r2;
+        }
         bool compact = a.Bool("compact", false);
         int rawCount = nodes.Count;
         // Pre-compute layout labels against the full sibling list before compact filtering drops sibling Text containers.
@@ -602,15 +623,6 @@ static partial class Uia
         var hints = new List<string>();
         if (whole && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w))
         {
-            if (!a.Bool("_woken", false) && WakeForWeb(w))
-            {
-                // the display was off: Chromium counts every window as occluded then and hides the page. Read once more.
-                var again = (JsonObject)a.DeepClone();
-                again["_woken"] = true;
-                var r2 = Read(again);
-                r2["display_woken"] = true;
-                return r2;
-            }
             res["web_content"] = "none";
             hints.Add(WebEmptyHint);
         }
@@ -1599,7 +1611,7 @@ static partial class Uia
     /// for QuietMs, the last state/signature check unchanged, the window responsive) ends the wait early as "unchanged".
     static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
                              (Func<string> now, string before)? near = null, string verifyMode = "full", bool wantImmediate = false,
-                             WinEvents.Watch ev = null)
+                             WinEvents.Watch ev = null, bool quiet = false)
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
@@ -1608,7 +1620,7 @@ static partial class Uia
         int closeGrace = Decide.CloseGraceMs(verifyMode);
         bool first = true;
         bool hooked = ev != null && ev.Hooked;
-        int quietMs = hooked ? Decide.QuietMs(verifyMode) : 0;
+        int quietMs = hooked && quiet ? Decide.QuietMs(verifyMode) : 0;
         long evAtSig = long.MinValue;          // process event count at the last signature check
         long lastSigCost = 0;                  // how long the last signature walk took
         long win0 = WinEvents.WindowSeq;       // window events at the start (any new one means: look, and not quiet)

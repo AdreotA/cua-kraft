@@ -84,6 +84,11 @@ static class WinEvents
             var h2 = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE, IntPtr.Zero, globalProc, 0, 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             active = h1 != IntPtr.Zero && h2 != IntPtr.Zero;
+            if (!active)
+            {
+                if (h1 != IntPtr.Zero) UnhookWinEvent(h1);
+                if (h2 != IntPtr.Zero) UnhookWinEvent(h2);
+            }
         }
         catch { active = false; }
         finally { ready.Set(); }
@@ -108,7 +113,9 @@ static class WinEvents
         {
             // only windows themselves (not their content objects), and only top-level ones matter for open/close
             if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || hwnd == IntPtr.Zero) return;
-            if (Native.GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return;
+            // a destroyed window has no ancestor any more (NULL): count it, it may be the top-level window that closed
+            var top = Native.GetAncestor(hwnd, 2 /* GA_ROOT */);
+            if (top != IntPtr.Zero && top != hwnd) return;
         }
         else if (ev is not (EVENT_SYSTEM_FOREGROUND or EVENT_SYSTEM_DIALOGSTART or EVENT_SYSTEM_DIALOGEND)
                  && (ev < EVENT_SYSTEM_MENUSTART || ev > EVENT_SYSTEM_MENUPOPUPEND)) return;

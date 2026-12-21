@@ -362,10 +362,12 @@ static partial class Native
         return l;
     }
 
-    public static List<IntPtr> ChildrenOfClass(IntPtr parent, string cls)
+    public static List<IntPtr> ChildrenOfClass(IntPtr parent, string cls) => ChildrenOfClass(parent, c => c == cls);
+
+    public static List<IntPtr> ChildrenOfClass(IntPtr parent, Func<string, bool> cls)
     {
         var l = new List<IntPtr>();
-        EnumChildWindows(parent, (h, _) => { if (IsWindowVisible(h) && Class(h) == cls) l.Add(h); return true; }, IntPtr.Zero);
+        EnumChildWindows(parent, (h, _) => { if (IsWindowVisible(h) && cls(Class(h))) l.Add(h); return true; }, IntPtr.Zero);
         return l;
     }
 

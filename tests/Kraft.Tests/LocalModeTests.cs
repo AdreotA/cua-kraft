@@ -92,3 +92,39 @@ public class LocalModeTests
         Assert.Contains("not running elevated", Decide.UpstreamServer(exe, exe, true, me, me, 0x2000, Decide.Signature.Valid, false));
     }
 }
+
+public class JsonRpcCountTests
+{
+    [Theory]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}", 1)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"error\":{\"code\":-32601,\"message\":\"x\"}}", 1)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"text\":\"\\\"id\\\"\"}}", 0)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"roots/list\"}", 0)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse\"}}", 0)]
+    [InlineData("not json \"id\"", 0)]
+    [InlineData("[{\"id\":1,\"result\":{}},{\"id\":2,\"error\":{}},{\"method\":\"x\"}]", 2)]
+    [InlineData("{\"id\":1,\"id\":2,\"result\":{}}", 0)]
+    public void ResponsesAreCountedByStructureNotByText(string line, int expected) =>
+        Assert.Equal(expected, Decide.JsonRpcCount(line, response: true));
+
+    [Theory]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{}}", 1)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", 0)]
+    [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}", 0)]
+    [InlineData("[{\"id\":1,\"method\":\"a\"},{\"id\":2,\"method\":\"b\"},{\"method\":\"c\"}]", 2)]
+    [InlineData("", 0)]
+    public void RequestsNeedMethodAndId(string line, int expected) =>
+        Assert.Equal(expected, Decide.JsonRpcCount(line, response: false));
+}
+
+public class ListViewClassTests
+{
+    [Theory]
+    [InlineData("SysListView32", true)]
+    [InlineData("WindowsForms10.SysListView32.app.0.141b42a_r6_ad1", true)]
+    [InlineData("WindowsForms10.SysListView32", false)]
+    [InlineData("SysListView", false)]
+    [InlineData("syslistview32", false)]
+    [InlineData(null, false)]
+    public void WinFormsListViewIsANativeListView(string cls, bool expected) => Assert.Equal(expected, Decide.IsListViewClass(cls));
+}

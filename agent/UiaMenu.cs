@@ -872,10 +872,13 @@ static partial class Uia
             for (var dl = new Deadline(3000); !dl.Over; Thread.Sleep(60))
             {
                 if (sp.CurrentIsSelected == 0) continue;
-                var box = sp.CurrentSelectionContainer;
-                if (box == null || box.GetCurrentPattern(10001 /* Selection */) is not IUIAutomationSelectionPattern all) return true;
-                if (all.GetCurrentSelection() is not { } rows) continue;
-                if (rows.Length == 1 && auto.CompareElements(rows.GetElement(0), row) != 0) return true;
+                // polled every 60 ms: release the per-round wrappers at once instead of leaving them to the finalizer
+                using var box = sp.CurrentSelectionContainer;
+                using var all = box?.GetCurrentPattern(10001 /* Selection */) as IUIAutomationSelectionPattern;
+                if (all == null) return true;
+                using var rows = all.GetCurrentSelection();
+                if (rows == null) continue;
+                if (rows.Length == 1) { using var only = rows.GetElement(0); if (auto.CompareElements(only, row) != 0) return true; }
                 // Newer WinForms accessibility: Select adds the row to the selection instead of replacing it. In a list
                 // RemoveFromSelection does nothing either: clear the selection of the list itself, then select the row again.
                 var lv = NativeAncestor(row);
@@ -924,30 +927,5 @@ static partial class Uia
         Native.PostClick(ctl, cp, true);
         steps.Add("right click (" + cp.X + "," + cp.Y + ") to " + Native.Class(ctl));
         return WaitPopup(w.Pid, known, 2500);
-    }
-
-    /// Diagnostics: time for repeated Current queries of an element (no action).
-    public static JsonObject Probe(JsonObject a)
-    {
-        var w = Wins.Resolve(a["window"]);
-        var e = One(w, a["target"], new Deadline(5000), out var id, collectHints: true);
-        var arr = new JsonArray();
-        for (int i = 0; i < 3; i++)
-        {
-            var sw = Stopwatch.StartNew();
-            var v = e.GetCurrentPropertyValue(P_Expand);
-            arr.Add(sw.ElapsedMilliseconds + "ms expand=" + v);
-            sw.Restart();
-            var n = e.CurrentName;
-            arr.Add(sw.ElapsedMilliseconds + "ms name");
-        }
-        var h = NativeAncestor(e);
-        arr.Add("ancestor hwnd=" + (long)h + " class=" + (h != IntPtr.Zero ? Native.Class(h) : ""));
-        var lp = Pat<IUIAutomationLegacyIAccessiblePattern>(e, PT_Legacy);
-        try { arr.Add("legacy childId=" + (lp == null ? "no pattern" : lp.CurrentChildId.ToString())); } catch (Exception ex) { arr.Add("legacy err " + ex.Message); }
-        try { var rid = (int[])e.GetRuntimeId(); arr.Add("runtimeId=" + string.Join(",", rid.Select(x => "0x" + x.ToString("X")))); } catch (Exception ex) { arr.Add("rid err " + ex.Message); }
-        if (h != IntPtr.Zero) arr.Add("caret=0x" + ((long)Native.Send(h, Native.TVM_GETNEXTITEM, 9, 0, 1000)).ToString("X") + " root=0x" + ((long)Native.Send(h, Native.TVM_GETNEXTITEM, 0, 0, 1000)).ToString("X"));
-        try { arr.Add("framework=" + e.CurrentFrameworkId + " provider=" + e.CurrentProviderDescription); } catch { }
-        return new JsonObject { ["probe"] = arr };
     }
 }

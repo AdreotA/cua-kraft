@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Neutral WinForms test application for the engine tests (tests/Kraft.Engine.Tests) and the benchmark suite
+       (bench/). Every user-visible reaction is written to the status label and, with log=<file>, appended to a log file
+       so results can be checked outside the tool under test. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>kraft-fixture</AssemblyName>
+    <RootNamespace>KraftFixture</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

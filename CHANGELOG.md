@@ -11,8 +11,36 @@
   `mmc.exe` allowed); a program whose manifest requires elevation is started as invoker (`run_as_invoker: true`).
 - `foreign_integrity` errors carry `agent_elevated` and a `hint`; in the local mode the message names UIPI and the way
   out (start the program unelevated or use the elevated mode).
+- Engine tests on a real Windows desktop (`tests/Kraft.Engine.Tests`, run in CI on `windows-latest`): the whole agent
+  compiled against the neutral WinForms fixture `bench/fixture` (duplicate button names, unnamed combo box, check box,
+  edit field, 2000-row list view with context menu, menu bar with submenu, modal dialog). Covers the COM vtable bindings,
+  `read`, `find`, `act`, `menu`, `batch`, `wait`, `verify`, `windows`, and `kraft.exe mcp` started at medium integrity
+  over stdio, including `foreign_integrity` for an elevated window. Every effect is checked in the fixture's own log.
+- COM wrappers implement `IDisposable`; temporary arrays, conditions and probe elements on hot paths are released at
+  once instead of waiting for the finalizer. A call through a disposed wrapper throws `ObjectDisposedException`.
+
+### Changed
+- **Breaking:** `passthrough` and `desktop_capture` are off unless `config.json` turns them on. Configurations written
+  before this release without these keys now get them off; add `"passthrough": true` or `"desktop_capture": true` to
+  keep the previous behaviour.
+- **Breaking:** the recorder writes English only; the `record` option `lang` is gone. `set_toggle` accepts `on`/`off`
+  (and `true`/`false`) only.
+- The hidden diagnostic tool `probe` is removed (it was not listed in `tools/list`).
+- The installer keeps the previous version as `bin-old-<time stamp>` and still recognises and prunes backup folders of
+  earlier versions. Package and staging names in the deploy scripts are English.
+- Live tests address message box buttons and dialog fields by control ID instead of their German captions;
+  `befunde_062.py` and `befunde_070.py` are now `findings_062.py` and `findings_070.py`.
+- The pre-push hook refuses every local branch that is not itself a `feat/<name>` branch (`ci/pre-push`).
 
 ### Fixed
+- Win32 list views of WinForms programs (`WindowsForms10.SysListView32.*`) get the native row handling of
+  `SysListView32` (row search, read, signatures): a row of a 2000-row WinForms list is found in about 0.2 s instead of
+  running into the search time limit.
+- `act select` on a WinForms list view row replaces the selection: WinForms added the row to the selection, so the
+  program saw several selected rows.
+- The bridge (`kraft.exe bridge`) counted every response line containing the text `"id"` as an answer, so a notification
+  quoting it could end the wait for a pending answer early; requests and responses are now recognised by their JSON
+  structure.
 - An unprivileged agent treated an elevated process of its own user as operable when it could open the process but not
   its token; such a process now counts as foreign (`TokenUnreadable`), so `read`/`act` fail at once instead of timing out.
 - Passthrough accepts a cua-driver at the agent's own integrity level when the agent itself is not elevated.

@@ -21,7 +21,7 @@ public class ConfigTests : IDisposable
     void Profile(string name, string json) => File.WriteAllText(Path.Combine(dir, "config.d", name), json);
 
     [Fact]
-    public void OhneConfigIstNichtsErlaubt()
+    public void WithoutConfigNothingIsAllowed()
     {
         Config.Load();
         Assert.Empty(Config.Allow);
@@ -30,7 +30,7 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void ProfileErgaenzenAllowLaunchUndSperre()
+    public void ProfilesExtendAllowLaunchAndDenyList()
     {
         Main("""{"allow":["mmc.exe"],"launch":{"a":["x.exe"]}}""");
         Profile("50-b.json", """{"allow":["notepad.exe"],"launch":{"b":["y.exe","--z"]},"passthrough_deny":["press_key"],"redact":[{"aid":"secret"}]}""");
@@ -47,7 +47,7 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void ProfilKannSperreNichtLockern()
+    public void ProfileCannotLoosenDenyList()
     {
         Main("""{"allow":[]}""");
         Profile("50-x.json", """{"passthrough_deny":[]}""");
@@ -61,7 +61,7 @@ public class ConfigTests : IDisposable
     [InlineData("desktop_capture", "true")]
     [InlineData("upstream_pipe", "\"x\"")]
     [InlineData("idle_minutes", "999")]
-    public void KernschalterNurInConfigJson(string key, string value)
+    public void CoreSwitchesOnlyInConfigJson(string key, string value)
     {
         Main("""{"allow":[]}""");
         Profile("50-x.json", "{\"" + key + "\":" + value + "}");
@@ -70,7 +70,7 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void ProfilOhneObjektIstFehler()
+    public void ProfileWithoutObjectIsAnError()
     {
         Main("""{}""");
         Profile("50-x.json", """[1,2]""");
@@ -117,10 +117,10 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void AllowPathsNurMitGeschuetztemStammUndPruefung()
+    public void AllowPathsOnlyWithProtectedStemAndCheck()
     {
         Main("""{"allow":["mmc.exe"]}""");
-        Profile("60-pfad.json", """{"allow_paths":["C:\\Safe\\**\\Setup*.exe",{"path":"C:\\Safe\\Inst*.exe","launch":true},"C:\\Open\\x.exe","C:\\Data\\*\\x.exe"]}""");
+        Profile("60-path.json", """{"allow_paths":["C:\\Safe\\**\\Setup*.exe",{"path":"C:\\Safe\\Inst*.exe","launch":true},"C:\\Open\\x.exe","C:\\Data\\*\\x.exe"]}""");
         Config.StemCheck = stem => stem.StartsWith(@"C:\Open") ? stem + ": S-1-5-11 may write it" : null;
         Config.FileCheck = (file, stem, fresh) => file.Contains("Bad") ? "writable" : null;
         try
@@ -140,7 +140,7 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void AllowPathsOhnePruefungVerweigert()
+    public void AllowPathsWithoutCheckAreRefused()
     {
         Main("""{"allow_paths":["C:\\Safe\\a.exe"]}""");
         Config.Load();
@@ -148,46 +148,46 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void GeaenderteProfileWerdenNeuGelesen()
+    public void ChangedProfilesAreReadAgain()
     {
         Main("""{"instance":"kraft-t","allow":["mmc.exe"],"launch":{"a":["x.exe"]}}""");
         Config.Load();
         Assert.Null(Config.ReloadIfChanged());                 // unchanged
-        Profile("50-neu.json", """{"allow":["neu.exe"],"launch":{"b":["y.exe"]}}""");
+        Profile("50-new.json", """{"allow":["new.exe"],"launch":{"b":["y.exe"]}}""");
         Assert.Null(Config.ReloadIfChanged());
-        Assert.True(Config.Allowed("neu.exe"));
+        Assert.True(Config.Allowed("new.exe"));
         Assert.True(Config.Launch.ContainsKey("b"));
-        Profile("50-neu.json", """{"allow":["neu.exe"],"launch":{"b":["z.exe"]}}""");
-        File.SetLastWriteTimeUtc(Path.Combine(dir, "config.d", "50-neu.json"), DateTime.UtcNow.AddSeconds(5));
+        Profile("50-new.json", """{"allow":["new.exe"],"launch":{"b":["z.exe"]}}""");
+        File.SetLastWriteTimeUtc(Path.Combine(dir, "config.d", "50-new.json"), DateTime.UtcNow.AddSeconds(5));
         Config.ReloadIfChanged();
         Assert.Equal("z.exe", Config.Launch["b"][0]);
-        Profile("60-kaputt.json", "{ nicht json");
+        Profile("60-broken.json", "{ not json");
         Assert.NotNull(Config.ReloadIfChanged());              // broken: reported, old state kept
-        Assert.True(Config.Allowed("neu.exe"));
+        Assert.True(Config.Allowed("new.exe"));
         Assert.Equal("z.exe", Config.Launch["b"][0]);
         Assert.NotNull(Config.ReloadIfChanged());              // reported on every call until fixed
-        File.Delete(Path.Combine(dir, "config.d", "60-kaputt.json"));
+        File.Delete(Path.Combine(dir, "config.d", "60-broken.json"));
         Assert.Null(Config.ReloadIfChanged());
-        Main("""{"instance":"kraft-anders","allow":["mmc.exe"]}""");
+        Main("""{"instance":"kraft-other","allow":["mmc.exe"]}""");
         Config.ReloadIfChanged();
         Assert.Equal("kraft-t", Config.Instance);              // instance needs a restart
         Assert.False(Config.Launch.ContainsKey("a"));
     }
 
     [Fact]
-    public void DoppelterLaunchNameIstNurEineWarnung()
+    public void DuplicateLaunchNameIsOnlyAWarning()
     {
         Main("""{"launch":{"setup":["C:\\a\\setup.exe"]}}""");
-        Profile("57-gleich.json", """{"allow":["neu.exe"],"launch":{"setup":["c:\\A\\setup.exe"]}}""");
+        Profile("57-same.json", """{"allow":["new.exe"],"launch":{"setup":["c:\\A\\setup.exe"]}}""");
         Config.Load();
         Assert.Empty(Config.LaunchIgnored);                     // same command: nothing to report
-        Profile("58-anders.json", """{"launch":{"setup":["C:\\b\\setup.exe"],"mehr":["x.exe"]}}""");
+        Profile("58-other.json", """{"launch":{"setup":["C:\\b\\setup.exe"],"more":["x.exe"]}}""");
         Config.Load();
         Assert.Single(Config.LaunchIgnored);
-        Assert.Contains("58-anders.json", Config.LaunchIgnored[0].Rule);
+        Assert.Contains("58-other.json", Config.LaunchIgnored[0].Rule);
         Assert.Equal(@"C:\a\setup.exe", Config.Launch["setup"][0]);   // the first definition stays
-        Assert.True(Config.Launch.ContainsKey("mehr"));
-        Assert.True(Config.Allowed("neu.exe"));
+        Assert.True(Config.Launch.ContainsKey("more"));
+        Assert.True(Config.Allowed("new.exe"));
     }
     // kraft.exe mcp --allow: entries count like allow in config.json, with or without a file, and deny still wins
     [Fact]

@@ -210,7 +210,7 @@ static partial class Uia
                 var tp = Pat<IUIAutomationTogglePattern>(e, PT_Toggle);
                 int st0 = (int)tp.CurrentToggleState;
                 int target = action == "toggle" ? (st0 == 1 ? 0 : 1) : (a["state"] is JsonValue sb0 && sb0.TryGetValue<bool>(out var bst) ? (bst ? "on" : "off") : a.Str("state") ?? a.Str("value")) switch
-                    { "on" or "an" or "true" => 1, "off" or "aus" or "false" => 0, _ => throw new ToolError("bad_args", "state: on|off") };
+                    { "on" or "true" => 1, "off" or "false" => 0, _ => throw new ToolError("bad_args", "state: on|off") };
                 if (st0 == target) { res["unchanged_reason"] = "was already " + (target == 1 ? "on" : "off"); method = "none"; want = () => true; break; }
                 if (BmClick(e, () => (int)tp.CurrentToggleState == target, wait: verifyMode != "none") is bool bmOk)
                 {
@@ -822,7 +822,12 @@ static partial class Uia
         {
             while (!dl.Over && Native.IsWindow(h))
             {
-                try { walker.GetFirstChildElement(auto.ElementFromHandleBuildCache(h, crSearch)); Volatile.Write(ref ok, true); return; }
+                try
+                {
+                    using var root = auto.ElementFromHandleBuildCache(h, crSearch);
+                    using var first = walker.GetFirstChildElement(root);
+                    Volatile.Write(ref ok, true); return;
+                }
                 catch (Exception) { Thread.Sleep(Decide.ReadyPollMs(dl.Ms)); }
             }
         }) { IsBackground = true };
@@ -852,11 +857,15 @@ static partial class Uia
         try
         {
             // Chromium gives dialogs the control type Window (alertdialog did not match by AriaRole on Edge 2026-12)
-            var cond = auto.CreateOrCondition(auto.CreatePropertyCondition(P_Ctl, 50032 /* Window */),
-                auto.CreateOrCondition(auto.CreatePropertyCondition(P_AriaRole, "dialog"), auto.CreatePropertyCondition(P_AriaRole, "alertdialog")));
+            // the composed conditions hold their own references to the parts
+            using var window = auto.CreatePropertyCondition(P_Ctl, 50032 /* Window */);
+            using var dialog = auto.CreatePropertyCondition(P_AriaRole, "dialog");
+            using var alert = auto.CreatePropertyCondition(P_AriaRole, "alertdialog");
+            using var aria = auto.CreateOrCondition(dialog, alert);
+            using var cond = auto.CreateOrCondition(window, aria);
             foreach (var r in WebRoots(w, new Deadline(1500), 500, crSearch))
             {
-                var arr = r.FindAllBuildCache(TreeScope.TreeScope_Descendants, cond, cr);
+                using var arr = r.FindAllBuildCache(TreeScope.TreeScope_Descendants, cond, cr);
                 for (int i = 0; arr != null && i < arr.Length && l.Count < 10; i++) l.Add(arr.GetElement(i));
             }
         }
@@ -874,7 +883,8 @@ static partial class Uia
         var bs = new JsonArray();
         try
         {
-            var arr = d.FindAllBuildCache(TreeScope.TreeScope_Descendants, auto.CreatePropertyCondition(P_Ctl, 50000 /* Button */), cr);
+            using var cond = auto.CreatePropertyCondition(P_Ctl, 50000 /* Button */);
+            using var arr = d.FindAllBuildCache(TreeScope.TreeScope_Descendants, cond, cr);
             for (int i = 0; arr != null && i < arr.Length && bs.Count < 8; i++)
             {
                 var b = arr.GetElement(i);
@@ -1007,7 +1017,8 @@ static partial class Uia
         return (tree, item);
     }
 
-    /// Win32 list (SysListView32): row index from the RuntimeId [0x2A, hwnd, 4, index].
+    /// Win32 list (SysListView32): row index from the RuntimeId [0x2A, hwnd, 4, index] of the system UIA proxy. Only the
+    /// plain class: WinForms list views have their own provider whose RuntimeId has the same shape but no row index.
     static (IntPtr lv, int index) ListItemHandle(IUIAutomationElement e)
     {
         if (Role(e) != "ListItem") return (IntPtr.Zero, -1);
@@ -1160,6 +1171,14 @@ static partial class Uia
             }
         }
         var sp = Pat<IUIAutomationSelectionItemPattern>(e, PT_SelItem) ?? throw new ToolError("no_pattern", role + " has no SelectionItem pattern");
+        // WinForms list views add the row to the selection instead of replacing it (against the UIA contract): the
+        // program would then see several selected rows and act on all of them
+        if (role == "ListItem" && NativeAncestor(e) is var wl && wl != IntPtr.Zero
+            && Native.Class(wl).StartsWith("WindowsForms10.SysListView32.", StringComparison.Ordinal) && SelectOnly(e))
+        {
+            want = () => sp.CurrentIsSelected != 0;
+            return "SelectionItem.Select (only this row)";
+        }
         Fire(() => sp.Select());
         want = () => sp.CurrentIsSelected != 0;
         return "SelectionItem.Select";

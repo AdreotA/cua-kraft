@@ -63,14 +63,14 @@ if ! PO=$(ssh "${K[@]}" "$T" "powershell -NoProfile -EncodedCommand $(printf '%s
   fi
   echo "deploy: ERROR while preparing $W (see above; securing the base folder: CUSTOMIZING.md)" >&2; exit 1
 fi
-scp -q "${K[@]}" "$Z" "$T:$F/upload/paket.zip"
+scp -q "${K[@]}" "$Z" "$T:$F/upload/package.zip"
 # install.ps1 as a file instead of inline: with cmd as the default SSH shell the command line would be > 8191 characters
 IS=$(sha256sum install/install.ps1 | cut -d' ' -f1)
 scp -q "${K[@]}" install/install.ps1 "$T:$F/upload/install.ps1"
 CMD="\$ProgressPreference = 'SilentlyContinue'
 \$p = '$W\\upload\\install.ps1'
 if ((Get-FileHash \$p -Algorithm SHA256).Hash -ne '${IS^^}') { Write-Output 'Installer hash mismatch'; exit 1 }
-& \$p -Zip '$W\\upload\\paket.zip' -Sha256 '$S' -Instance '$I' -BaseDir '$BD'"
+& \$p -Zip '$W\\upload\\package.zip' -Sha256 '$S' -Instance '$I' -BaseDir '$BD'"
 OUT=$(ssh "${K[@]}" "$T" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(printf '%s' "$CMD" | enc)" 2>&1 | grep -v CLIXML | sed 's/<[^>]*>//g' || true)
 printf "%s\n" "$OUT" > "${TMPDIR:-/tmp}/kraft-deploy-last.txt"; printf "%s\n" "$OUT" | grep -oE "(installed, package [0-9A-F]+|Installer hash mismatch|Swap failed.*|Hash mismatch.*|icacls failed.*|Installation aborted.*|Package without.*|Warning: task.*|Instance name invalid|Config instance.*|BaseDir invalid.*|Task $I-agent registered[^)]*\))" || true
 if ! printf '%s' "$OUT" | grep -q "installed, package ${S^^}"; then echo "deploy: ERROR, no success line for package $S" >&2; exit 1; fi

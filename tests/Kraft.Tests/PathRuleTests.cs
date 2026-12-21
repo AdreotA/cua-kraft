@@ -33,7 +33,7 @@ public class PathRuleTests
     }
 
     [Fact]
-    public void TrefferNurImStammUndMitMuster()
+    public void MatchOnlyInStemAndWithPattern()
     {
         var r = R(@"C:\Tools\Setup*.exe");
         Assert.Equal(@"C:\Tools", r.Stem);
@@ -53,7 +53,7 @@ public class PathRuleTests
     }
 
     [Fact]
-    public void PruefzieleKetteUndVorfahren()
+    public void CheckTargetsChainAndAncestors()
     {
         const Decide.GuardLevel C = Decide.GuardLevel.Chain, A = Decide.GuardLevel.Ancestor, R = Decide.GuardLevel.Root;
         var t = Decide.GuardTargets(@"C:\A\B\c\d\x.exe", @"C:\A\B");

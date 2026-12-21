@@ -30,17 +30,17 @@ exit) after a change. Template: [`examples/config.json`](examples/config.json).
 | `allow_children` | false | `config.json` only: automatically allow child processes (up to depth 4) spawned by an allowed or `launch`-started process (e.g. an installer unpacking a temp setup), unless in `deny`. |
 | `launch` | `{}` | Name → command line array for the `launch` tool (an entry without arguments can also be started by its full path). Nothing else can be started except by `allow_paths` rules with `launch`. |
 | `idle_minutes` | 15 | Agent exits after this idle time; the bridge restarts it on demand. |
-| `desktop_capture` | true | Allow `screenshot` with `desktop:true`. |
+| `desktop_capture` | false | Allow `screenshot` with `desktop:true` (the whole screen, including windows outside `allow`). Explicit opt-in. |
 | `recording` | true | Allow the action recorder (`record`). Recordings contain window images; they are kept in `<root>\recordings`. |
-| `passthrough` | true | Forward unknown tools to Cua Driver. |
+| `passthrough` | false | Forward unknown tools to Cua Driver. Forwarded tools are not limited by `allow`. Explicit opt-in. |
 | `passthrough_deny` | see below | Forwarded tools that are blocked. |
 | `upstream_pipe`, `upstream_timeout_ms` | `cua-driver`, 180000 | Pipe and timeout for forwarding. |
 | `upstream_path` | `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe` of the agent's account | Full path the process serving the pipe must have; it must also run elevated under the agent's account. |
 | `upstream_allow_unsigned` | false | Accept an unsigned `cua-driver.exe` (self-built); an invalid signature is never accepted. |
 | `uia_connection_ms`, `uia_transaction_ms` | 2000, 3000 | UI Automation timeouts. |
 
-Without `config.json` no program is allowed (`allow` and `launch` are empty), but the defaults above still apply:
-`screenshot` with `desktop:true` and forwarding to Cua Driver stay on. `install.ps1` creates a minimal one on first install.
+Without `config.json` no program is allowed (`allow` and `launch` are empty) and the defaults above apply:
+`screenshot` with `desktop:true` and forwarding to Cua Driver stay off. `install.ps1` creates a minimal one on first install.
 
 ## Profiles (`config.d`)
 
@@ -94,7 +94,7 @@ Off by default. A file (config.json or a profile) turns it on with rules like:
 - If a changed file cannot be read, the previous configuration stays, but all `allow_paths` rules are suspended and every
   call reports the error until the file is fixed.
 
-The start line in `agent.log` lists the files that were loaded (`dateien=`) and the loaded extensions.
+The start line in `agent.log` lists the files that were loaded (`files=`) and the loaded extensions.
 
 Example for installers: [`examples/config.d/60-installer.json`](examples/config.d/60-installer.json) allows
 `msiexec.exe` (MSI wizards) and common setup process names (`setup.exe`, `install.exe`, `installer.exe`,

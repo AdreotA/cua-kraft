@@ -6,7 +6,7 @@ row by name without within is answered natively. Button "Copy" #1803: clipboard_
 the click): the next act waits instead of app_hung. Rich edit #1805: set_value reads the text back (multi-line) without foreground change.
 Menu "Help" > "Info": act on the main window answers blocked with blocking_windows. not_found names the active tab.
 
-Usage: befunde_070.py <kraft-host> [--kraft path/to/kraft-call.py]
+Usage: findings_070.py <kraft-host> [--kraft path/to/kraft-call.py]
 Prerequisite: the test window is open in the user's session and powershell.exe is allowed in the instance.
 Exit code = number of failed checks. Nothing is written to disk.
 """
@@ -90,8 +90,9 @@ def close_titled(*titles):
 def dismiss_boxes():
     for w in wins():
         if w["title"] in ("Slow dialog", "Information", "Question"):
-            for b in ("OK", "No", "Nein"):
-                if not call("act", {"window": w["hwnd"], "target": {"role": "Button", "name": b}, "action": "invoke", "timeout_ms": 1500}).get("_isError"):
+            # message box buttons by control ID (IDOK = 1, IDNO = 7): independent of the Windows display language
+            for b in ("1", "7"):
+                if not call("act", {"window": w["hwnd"], "target": {"role": "Button", "aid": b}, "action": "invoke", "timeout_ms": 1500}).get("_isError"):
                     break
 
 

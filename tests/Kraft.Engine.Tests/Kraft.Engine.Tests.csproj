@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Engine tests on a real Windows desktop: compiles the whole agent (UIA COM bindings, Win32 paths, server) except
+       its entry point and drives the neutral fixture application bench/fixture. Needs an interactive desktop session
+       (GitHub windows-latest runners have one; an SSH session does not). An xunit v3 test project is a program of its
+       own: "dotnet test" runs it, and a published copy runs on a machine without the .NET SDK. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Kraft.Engine.Tests</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- the agent's own code carries its warnings in its own build -->
+    <NoWarn>$(NoWarn);CS8981;CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../agent/*.cs" Exclude="../../agent/Program.cs" LinkBase="agent" />
+    <Compile Include="../../agent/ext/**/*.cs" LinkBase="agent/ext" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+</Project>

@@ -277,7 +277,7 @@ static partial class Uia
     static bool NativeListLarger(IUIAutomationElement list, int kidMax)
     {
         var h = NativeHwnd(list);
-        return h != IntPtr.Zero && Native.Class(h) == "SysListView32"
+        return h != IntPtr.Zero && Decide.IsListViewClass(Native.Class(h))
             && Native.TrySend(h, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var n) && (int)(long)n > kidMax;
     }
 
@@ -321,11 +321,13 @@ static partial class Uia
                 && kidsCache.TryGetValue(cReq, out var kReq))
             {
                 IUIAutomationElementArray arr = null;
+                IUIAutomationElement updated = null;
                 bool got = false;
-                try { arr = n.E.BuildUpdatedCache(kReq).GetCachedChildren(); got = true; }
+                try { updated = n.E.BuildUpdatedCache(kReq); arr = updated.GetCachedChildren(); got = true; }
                 catch (COMException ex) { if (!childInDoc) { n.Err = "0x" + ((uint)ex.HResult).ToString("X8"); continue; } }
+                finally { updated?.Dispose(); }
                 // web content: a failed batch (timeout on a large container) falls back to walking child by child
-                if (got) {
+                if (got) using (arr) {
                 int len = arr?.Length ?? 0;
                 if (flatKey != null && Decide.IsFlatBatch(len, kidMax)) flatDocs.TryAdd(flatKey, 0);
                 for (int j = 0; j < len; j++)
@@ -495,7 +497,7 @@ static partial class Uia
             }
             var tb = new StringBuilder();
             int uiaRows = Role(n.E) == "List" ? n.Kids.Count(k => Role(nodes[k].E) == "ListItem") : 0;
-            if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Native.Class(lh) == "SysListView32"
+            if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lh))
                 && Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows)
             {
                 // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
@@ -517,7 +519,7 @@ static partial class Uia
             if (Role(n.E) == "List" && uiaRows == 0)
             {
                 var h = NativeHwnd(n.E);
-                if (h != IntPtr.Zero && Native.Class(h) == "SysListView32")
+                if (h != IntPtr.Zero && Decide.IsListViewClass(Native.Class(h)))
                 {
                     var rows = Native.ListViewRows(h, offset, Math.Max(maxKids, 500), out int total);   // all rows, not only max_children
                     if (total < 0)
@@ -775,7 +777,7 @@ static partial class Uia
             // Row of a Win32 list view without within: the row texts natively first. The UIA walk through a list with
             // 113 rows ran out of time with 0 matches although the row existed (real case 04.12.2026).
             var hits = new List<(IUIAutomationElement e, int depth)>();
-            foreach (var lv in Native.ChildrenOfClass(w.H, "SysListView32").Where(Native.IsWindowVisible).Take(8))
+            foreach (var lv in Native.ChildrenOfClass(w.H, Decide.IsListViewClass).Where(Native.IsWindowVisible).Take(8))
             {
                 IUIAutomationElement le;
                 try { le = auto.ElementFromHandleBuildCache(lv, crSearch); } catch { continue; }
@@ -979,7 +981,7 @@ static partial class Uia
                 bool done = false;
                 while (!dl.Over && !wait.Over)
                 {
-                    try { if (walker.GetFirstChildElement(r) != null) { done = true; break; } } catch { done = true; break; }
+                    try { using var first = walker.GetFirstChildElement(r); if (first != null) { done = true; break; } } catch { done = true; break; }
                     Thread.Sleep(Decide.FastPollMs(wait.Ms));
                 }
                 // warm = page has content or the full wait elapsed (empty page); not when only the caller's deadline ran out
@@ -1111,7 +1113,7 @@ static partial class Uia
                 if (sc.unconfirmed) scd["unique"] = "not confirmed (scope search truncated by time)";
                 extra["within"] = scd;
                 var lv = NativeHwnd(sc.e);
-                if (lv != IntPtr.Zero && Native.Class(lv) == "SysListView32") extra["list"] = ListState(lv);
+                if (lv != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lv))) extra["list"] = ListState(lv);
             }
             catch { }
         }
@@ -1134,8 +1136,9 @@ static partial class Uia
             var l = new JsonArray();
             foreach (var t in Native.Descendants(w.H).Where(h => Native.Class(h) == "SysTabControl32" && Native.IsWindowVisible(h)).Take(4))
             {
-                var te = auto.ElementFromHandleBuildCache(t, cr);
-                var sel = te.FindFirstBuildCache(TreeScope.TreeScope_Children, auto.CreatePropertyCondition(P_Selected, true), cr);
+                using var te = auto.ElementFromHandleBuildCache(t, cr);
+                using var cond = auto.CreatePropertyCondition(P_Selected, true);
+                using var sel = te.FindFirstBuildCache(TreeScope.TreeScope_Children, cond, cr);
                 if (sel != null) l.Add((JsonNode)S(sel, P_Name));
             }
             return l.Count > 0 ? l : null;
@@ -1209,7 +1212,7 @@ static partial class Uia
         string nm = s.Str("name"), nc = s.Str("name_contains");
         if (!Decide.NativeRowSelector(s.Str("role"), nm, nc, s.Str("aid") != null || s.Str("class") != null)) return null;
         var lv = NativeHwnd(scope);
-        if (lv == IntPtr.Zero || Native.Class(lv) != "SysListView32") return null;
+        if (lv == IntPtr.Zero || !Decide.IsListViewClass(Native.Class(lv))) return null;
         // more than 5000 rows would not be read completely: then the ambiguity check is not sure, take the UIA walk
         if (!Native.TrySend(lv, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var cnt) || (int)(long)cnt > 5000) return null;
         var rows = Native.ListViewRows(lv, 0, 5000, out int total, cols: 1);
@@ -1222,7 +1225,7 @@ static partial class Uia
             IUIAutomationElement el;
             try
             {
-                var cond = auto.CreatePropertyCondition(P_Aid, "ListViewItem-" + i);
+                using var cond = auto.CreatePropertyCondition(P_Aid, "ListViewItem-" + i);
                 el = scope.FindFirstBuildCache(TreeScope.TreeScope_Children, cond, crSearch) ?? RowAtPoint(scope, lv, i);
             }
             catch { return null; }
@@ -1232,7 +1235,7 @@ static partial class Uia
                 // the tree cannot find the row either, it only runs into the time limit. Say so at once; act select,
                 // verify, wait and menu context take the row natively (NativeRow), find lists it natively.
                 bool anyUiaRow;
-                try { anyUiaRow = walker.GetFirstChildElementBuildCache(scope, crSearch) is { } fc && Role(fc) is "ListItem" or "DataItem"; } catch { anyUiaRow = false; }
+                try { using var fc = walker.GetFirstChildElementBuildCache(scope, crSearch); anyUiaRow = fc != null && Role(fc) is "ListItem" or "DataItem"; } catch { anyUiaRow = false; }
                 if (anyUiaRow) return null;   // other proxy with rows: take the UIA walk
                 var nat = new JsonArray();
                 for (int j = i; j < rows.Count && nat.Count < Math.Max(20, need); j++)
@@ -1297,7 +1300,7 @@ static partial class Uia
         // without index the row must be unique, as for One (ambiguous_target), not silently the first of several
         int index = s.Int("index", -1);
         var hits = new List<(IntPtr lv, int idx, string name)>();
-        foreach (var lv in Native.ChildrenOfClass(w.H, "SysListView32"))
+        foreach (var lv in Native.ChildrenOfClass(w.H, Decide.IsListViewClass))
         {
             var rows = Native.ListViewRows(lv, 0, 5000, out _, cols: 1);
             for (int i = 0; i < rows.Count; i++)
@@ -1345,7 +1348,7 @@ static partial class Uia
         {
             var h = NativeAncestor(e);
             var c = h != IntPtr.Zero ? Native.Class(h) : "";
-            if (c == "SysTreeView32" || c == "SysListView32") return Native.IsWindowEnabled(h);
+            if (c == "SysTreeView32" || Decide.IsListViewClass(c)) return Native.IsWindowEnabled(h);
         }
         return !(Get(e, P_Enabled) is bool en) || en;
     }
@@ -1563,7 +1566,11 @@ static partial class Uia
         try
         {
             foreach (var h in Native.ChildrenOfClass(w.H, "Chrome_RenderWidgetHostHWND"))
-                if (walker.GetFirstChildElement(auto.ElementFromHandleBuildCache(h, crSearch)) != null) return false;
+            {
+                using var root = auto.ElementFromHandleBuildCache(h, crSearch);
+                using var first = walker.GetFirstChildElement(root);
+                if (first != null) return false;
+            }
             return true;
         }
         catch { return false; }
@@ -1616,7 +1623,7 @@ static partial class Uia
                 if (skip != null && skip(e)) return true;
                 if (!ListRoles.Contains(Role(e)) || RidKey(e) is not string k) return false;
                 var h = NativeHwnd(e);
-                if (h == IntPtr.Zero || Native.Class(h) != "SysListView32") return false;
+                if (h == IntPtr.Zero || !Decide.IsListViewClass(Native.Class(h))) return false;
                 (lists ??= new())[k] = h;
                 return true;
             };

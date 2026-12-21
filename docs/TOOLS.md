@@ -13,7 +13,7 @@
 | `verify` | Check a list of conditions in one call without operating anything (see below). |
 | `batch` | Execute 1 to 50 core steps (`act`, `wait`, `verify`, `menu`, `read`, `find`, `close`, `launch`, `kill`, `windows`) in ONE call on the machine with a shared default `window`, `window: "opened"`, `fast: true`, `follow_window: true`, and optional `after_read` (see below). |
 | `close`, `launch`, `kill` | Close windows (a Yes/No box without Cancel gives `close_refused` with its `buttons`); start programs listed in the config (in the program's own folder; `reuse_existing: true` returns a single already-open allowed window of the same executable with `reused: true` without spawning, matching executable only and optional `wait_title`; without `reuse_existing`, an early exit with an existing window of the same executable stops after a 2 s grace period and returns `window: null` with `existing_window`/`existing_windows`); kill only processes it started. |
-| `record` | Action recorder. `start` (`label`, `lang` en/de, `images` both/after/none, `show_text`, `max_steps`): from then on every `act`, `menu`, `close`, `launch` and `kill` becomes a step with an image of the window before (target element framed and numbered) and after, every `verify` a step with the after image only (the checked state), a caption ("Invoke Button \"Next >\""), effect, timing and errors; changing Cua Driver calls are listed without images. `stop` returns the folder with `index.html` (report), `steps.md` (Markdown with the after images) and `steps.json`. `status`, `list`. The report is rewritten after every step and a recording continues after an agent restart. Fetch it to the controller with `kraft-call.py <host> record-fetch <session\|latest\|current> [<dir>]` (`current`: the running recording). |
+| `record` | Action recorder. `start` (`label`, `images` both/after/none, `show_text`, `max_steps`): from then on every `act`, `menu`, `close`, `launch` and `kill` becomes a step with an image of the window before (target element framed and numbered) and after, every `verify` a step with the after image only (the checked state), a caption ("Invoke Button \"Next >\""), effect, timing and errors; changing Cua Driver calls are listed without images. `stop` returns the folder with `index.html` (report), `steps.md` (Markdown with the after images) and `steps.json`. `status`, `list`. The report is rewritten after every step and a recording continues after an agent restart. Fetch it to the controller with `kraft-call.py <host> record-fetch <session\|latest\|current> [<dir>]` (`current`: the running recording). |
 | `screenshot` | Window or desktop image, fully rendered and DPI-correct (screen copy or `PrintWindow`). |
 
 ## Virtualized lists: `read` with `collect`
@@ -114,10 +114,10 @@ wait   {"window":{"process":"msiexec.exe"}, "timeout_ms":60000, "after_read":"co
 
 ## Passthrough to Cua Driver
 
-Any other tool name is forwarded unchanged to Cua Driver if it runs in the same session (`passthrough`). A deny list
-blocks risky forwarded tools by default (process start/kill, clipboard, driver config, installers). Forwarded tools are
-**not** limited by the kraft allowlist and their images do not pass kraft's image filters; set `"passthrough": false`
-or deny the tools in `config.json` if that matters for you (see [`CUSTOMIZING.md`](../CUSTOMIZING.md)).
+Off by default. With `"passthrough": true` in `config.json`, any other tool name is forwarded unchanged to Cua Driver
+if it runs in the same session. A deny list blocks risky forwarded tools by default (process start/kill, clipboard,
+driver config, installers). Forwarded tools are **not** limited by the kraft allowlist and their images do not pass
+kraft's image filters; deny more tools in `config.json` if that matters for you (see [`CUSTOMIZING.md`](../CUSTOMIZING.md)).
 
 ## Notes on applications
 

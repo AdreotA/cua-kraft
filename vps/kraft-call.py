@@ -115,7 +115,7 @@ LOST = -32099      # daemon: connection lost during the call, result unknown
 UNAVAIL = -32098   # daemon: connection cannot be restored, daemon exits
 RESET = -32097     # daemon: session was re-established, the client's IDs are invalid
 IDEMPOTENT_TOOLS = ("windows", "read", "find", "wait", "verify", "screenshot")
-REDACT_KEYS = ("text", "value", "password", "passwort", "kennwort", "secret")
+REDACT_KEYS = ("text", "value", "password", "secret")
 SECRETS = []       # secrets of this process, only for scrub()
 
 

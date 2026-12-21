@@ -34,7 +34,7 @@ function Invoke-Icacls {
 $stage = Join-Path $root 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
-$z = Join-Path $stage 'paket.zip'
+$z = Join-Path $stage 'package.zip'
 Copy-Item $Zip $z
 $h = (Get-FileHash $z -Algorithm SHA256).Hash
 if ($h -ne $Sha256.ToUpper()) { L ('Hash mismatch: ' + $h); Remove-Item -Recurse -Force $stage; exit 1 }
@@ -44,35 +44,38 @@ Invoke-Icacls $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18
 Invoke-Icacls $root /setowner '*S-1-5-32-544' /T /C /Q
 Invoke-Icacls (Join-Path $root '*') /reset /T /C /Q
 
-$neu = Join-Path $root 'bin-neu'
-if (Test-Path $neu) { Remove-Item -Recurse -Force $neu }
-Expand-Archive -Path $z -DestinationPath $neu
-foreach ($f in 'kraftw.exe', 'kraft-start.exe') { if (-not (Test-Path (Join-Path $neu $f))) { L ('Package without ' + $f); exit 1 } }
+$new = Join-Path $root 'bin-new'
+if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+Expand-Archive -Path $z -DestinationPath $new
+foreach ($f in 'kraftw.exe', 'kraft-start.exe') { if (-not (Test-Path (Join-Path $new $f))) { L ('Package without ' + $f); exit 1 } }
 
 # stop the running agent (files are locked otherwise)
 if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue }
 Get-Process kraft, kraftw, kraft-start -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ($bin + '\*') } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
+# previous versions: bin-<word>-yyyyMMdd-HHmmss (older releases used another word), newest first by time stamp
+function Get-Backups { Get-ChildItem $root -Directory | Where-Object { $_.Name -match '^bin-[a-z]+-\d{8}-\d{6}$' } |
+  Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending }
 if (Test-Path $bin) {
-  Get-ChildItem $root -Directory -Filter 'bin-alt-*' | Sort-Object Name -Descending | Select-Object -Skip 1 | Remove-Item -Recurse -Force
+  Get-Backups | Select-Object -Skip 1 | Remove-Item -Recurse -Force
   # processes release files and folders (working directory) only after a short time: try several times
-  $altName = Join-Path $root ('bin-alt-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+  $oldName = Join-Path $root ('bin-old-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
   $err = ''
   for ($i = 0; $i -lt 10 -and (Test-Path $bin); $i++) {
-    try { Move-Item $bin $altName -ErrorAction Stop } catch { $err = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
+    try { Move-Item $bin $oldName -ErrorAction Stop } catch { $err = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
   }
   if (Test-Path $bin) {
     $users = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like ($bin + '\*') -or $_.Name -in 'mmc.exe', 'wscript.exe' } |
       ForEach-Object { $_.Name + ':' + $_.ProcessId }
     L ('Swap failed: bin is in use, old version stays (possible users: ' + ($users -join ', ') + '): ' + $err)
-    Remove-Item -Recurse -Force $neu, $stage; exit 1
+    Remove-Item -Recurse -Force $new, $stage; exit 1
   }
 }
-try { Move-Item $neu $bin }
+try { Move-Item $new $bin }
 catch {
   # swap failed: put the old version back so the task and bridge keep working
-  $alt = Get-ChildItem $root -Directory -Filter 'bin-alt-*' | Sort-Object Name -Descending | Select-Object -First 1
-  if ($alt -and -not (Test-Path $bin)) { Move-Item $alt.FullName $bin }
+  $old = Get-Backups | Select-Object -First 1
+  if ($old -and -not (Test-Path $bin)) { Move-Item $old.FullName $bin }
   L ('Swap failed, old version stays: ' + $_.Exception.Message); exit 1
 }
 Remove-Item -Recurse -Force $stage

@@ -4,11 +4,20 @@
 
 - **Allowlist:** kraft's own tools only read and operate windows of processes in `allow`; other windows appear only as a
   count, and when asked for a process by name (`process`) as process name and count (never title or content).
-  - *Exception 1:* `screenshot` with `desktop:true` shows the whole screen, including windows outside `allow`; it is on
-    by default, switch it off with `"desktop_capture": false` in `config.json`.
-  - *Exception 2:* Forwarded Cua Driver tools (`passthrough`) are **not** limited by `allow` and their images do not
-    pass kraft's image filters. Set `"passthrough": false` or extend `passthrough_deny` in `config.json` if needed (see
-    [`CUSTOMIZING.md`](../CUSTOMIZING.md)).
+  - Two switches can widen this, and both are **off by default** (explicit opt-in in `config.json`, which only an
+    administrator can change in the elevated mode):
+  - `"desktop_capture": true` lets `screenshot` with `desktop:true` show the whole screen, including windows outside
+    `allow`.
+  - `"passthrough": true` forwards unknown tool names to Cua Driver. Forwarded tools are **not** limited by `allow` and
+    their images do not pass kraft's image filters; `passthrough_deny` still blocks risky ones (process start/kill,
+    clipboard, driver configuration, installers) and can be extended (see [`CUSTOMIZING.md`](../CUSTOMIZING.md)).
+  - Until version 0.11 both were on by default. A `config.json` without these keys now gets them off: add them
+    explicitly to keep the old behaviour.
+- **Local unprivileged mode (`kraft.exe mcp`):** runs as the calling user at its own integrity level, so it can do
+  nothing that user could not do already; Windows (UIPI) keeps it away from elevated programs, which it reports as
+  `foreign_integrity` instead of timing out. Its `config.json` lives in the user's own profile
+  (`%LOCALAPPDATA%\cua-kraft`) and is therefore changeable by any program of that user: the allowlist limits what an
+  MCP client may touch, it is not a boundary against other software of the same user.
 - **Admin-only program folder:** The program folder and all its parents are verified to be admin-only before every
   install (`install/safe-base.ps1`), so a non-elevated process cannot swap the binaries that SSH logins and the elevated
   task start.

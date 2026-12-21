@@ -29,8 +29,8 @@ no OpenSSH server, no scheduled task and no key.
   ("Run as administrator") is listed with `foreign: true`, and `read`/`act` on it fail at once with
   `code: "foreign_integrity"`, `agent_elevated: false` and a `hint`, instead of timing out. Use the elevated mode for
   installers and other elevated programs.
-- Passthrough to cua-driver is off unless `config.json` sets `"passthrough": true`; the cua-driver process then has to
-  run at least at the agent's integrity level.
+- Passthrough to cua-driver is off unless `config.json` sets `"passthrough": true` (as in the elevated mode); the
+  cua-driver process then has to run at the agent's own integrity level and under the same account.
 - The process ends when the client closes stdin. Programs it started keep running and do not inherit its stdio handles.
 
 ## Elevated / remote server mode

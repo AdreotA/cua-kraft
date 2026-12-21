@@ -63,7 +63,7 @@ public class DecideTests
     [Fact]
     public void ComboIndexIsExactNotPrefix()
     {
-        var items = new[] { "1 Alle", "10 testint", "11 XBC_Test" };
+        var items = new[] { "1 All", "10 testint", "11 XBC_Test" };
         Assert.Equal(2, Decide.ComboIndex(items, "11 XBC_Test"));
         Assert.Equal(2, Decide.ComboIndex(items, " 11 xbc_test "));
         Assert.Equal(-1, Decide.ComboIndex(items, "1"));

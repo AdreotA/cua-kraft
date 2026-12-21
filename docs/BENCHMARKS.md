@@ -1,17 +1,96 @@
-# Benchmarks: cua-kraft vs. Cua Driver
+# Benchmarks
 
 Screenshot-based computer use looks at pixels and clicks coordinates, and needs an image (and a vision model) for every
 step. kraft reads the window's UI Automation tree, addresses controls by name or ID and acts in the background (no
-mouse, no focus change), then reports what changed (`window_opened`, `changed`, `unchanged`, ...). Screenshots stay
-available (`screenshot`) and still win where no accessibility tree exists (games, canvas UIs).
+mouse, no focus change), then reports what changed (`window_opened`, `changed`, `unchanged`, ...). We have not
+benchmarked kraft against a vision-model agent; the comparisons below are against two other accessibility-tree MCP
+servers.
 
-We have not benchmarked kraft against a vision-model agent. What we measured on **2026-12-18** compares **cua-kraft
+## cua-kraft vs. agent-desktop vs. Cua Driver (2026-12-21)
+
+Measured with the [benchmark suite in `bench/`](../bench/README.md), which anyone can rerun: 12 tasks, 5 runs per tool
+and task, all three servers started as local stdio MCP servers on the same machine, headless, accessibility tree only
+(no screenshots), and every result checked outside the tool (the fixture app's own event log, UI Automation from
+PowerShell, `wevtutil`, or the file system). Raw result lines:
+[`bench/results/2026-12-21-results.jsonl`](../bench/results/2026-12-21-results.jsonl).
+
+| | |
+|---|---|
+| cua-kraft | 0.11.0 plus the unreleased changes of this version (local mode `kraft.exe mcp`) |
+| agent-desktop | 1.4.1 (`agent-desktop.exe mcp`, release binary, checksum verified) |
+| Cua Driver | `cua-driver-rs` 0.82.1 (`cua-driver.exe mcp`, release binary, checksum verified) |
+| Machine | Windows 11 Enterprise Evaluation build 26300, English UI, Hyper-V VM with 4 vCPU (AMD Ryzen 7 5800X3D host) and 8 GB RAM, 1024×768 at 100 % |
+| Command | `python bench\run.py --runs 5 --out bench\out\results.jsonl`, then `python bench\summarize.py bench\out\results.jsonl`; second Cua Driver run with `--tools cua-driver` |
+
+Successful runs out of 5, median wall time from the first tool call to the observed effect (min to max in brackets),
+and MCP calls per successful run. **Bold**: fastest tool that passed every run.
+
+| Task | cua-kraft | agent-desktop | Cua Driver |
+|---|---|---|---|
+| Fixture: "Apply" in the second of two groups (duplicate names) | 5/5, **0.33 s** (0.33 to 0.34), 1 call | 5/5, 1.06 s (1.03 to 1.24), 3 calls | 5/5, 0.34 s (0.32 to 0.37), 3 calls |
+| Fixture: drop-down list without name or label | 5/5, **0.16 s** (0.16 to 0.17), 1 call | 5/5, 1.05 s (1.04 to 1.07), 3 calls | 5/5, 0.36 s (0.33 to 0.38), 3 calls |
+| Fixture: modal WinForms dialog, type, OK | 5/5, **1.20 s** (1.20 to 1.21), 3 calls | 0/5: `TIMEOUT` finding the dialog field | 0/5: "UIA provider did not answer" for the dialog |
+| Fixture: context menu of a list row, Delete | 5/5, 1.87 s (1.82 to 1.90), 2 calls | 0/5: `POLICY_DENIED` (right click needs physical input) | 5/5, **0.54 s** (0.54 to 0.60), 4 calls |
+| Fixture: select row 1500 of 2000 | 5/5, **0.28 s** (0.27 to 0.30), 1 call | 0/5: `APP_UNRESPONSIVE` (node budget) | 5/5, 1.71 s (1.65 to 1.72), 3 calls |
+| Fixture: type, tick, Save | 5/5, 1.39 s (1.28 to 1.44), 1 call (`batch`) | 5/5, 1.86 s (1.85 to 1.89), 3 calls | 5/5, **0.48 s** (0.47 to 0.51), 3 calls |
+| Fixture: menu bar View > Sort > By size | 5/5, **0.69 s** (0.68 to 0.71), 1 call | 5/5, 2.13 s (2.11 to 2.13), 9 calls | 0/5: menu items not in its view (also not when observing the whole window, see below) |
+| Notepad: write a line | 5/5, **0.10 s** (0.10 to 0.11), 1 call | 5/5, 0.32 s (0.31 to 0.40), 3 calls | 5/5, 0.36 s (0.29 to 0.44), 3 calls |
+| Calculator: 12 × 34 = | 5/5, 0.58 s (0.57 to 0.58), 1 call | 5/5, 2.94 s (2.94 to 2.95), 3 calls | 5/5, **0.51 s** (0.50 to 0.55), 3 calls |
+| Event Viewer: read the System log | 5/5, **2.99 s** (2.94 to 3.08), 1 call | 5/5, 9.53 s (9.52 to 9.61), 2 calls | 5/5, 9.35 s (9.28 to 16.09), 2 to 3 calls; 0/5 in the second run below |
+| Certificates: list the trusted root CAs | 5/5, **2.75 s** (2.71 to 2.94), 3 calls | 5/5, 20.36 s (20.18 to 20.66), 6 calls | 0/5: "UIA provider did not answer" for MMC |
+| File Explorer: rename a file | 5/5, 1.85 s (1.70 to 2.60), 1 call | 5/5, 1.59 s (1.57 to 1.62), 4 calls | 5/5, **0.49 s** (0.48 to 0.51), 3 calls |
+| **Passed** | **60 of 60** | 45 of 60 | 45 of 60 |
+
+Size of the `tools/list` answer, which an MCP client sends to the model with every request: cua-kraft 20 720 bytes
+(13 tools; this version lists them in 11 713 bytes), agent-desktop 43 826 bytes (75 tools), Cua Driver 7 251 bytes
+(4 tools; tool counts from `bench/discover.py`, the runner records them from this version on). Starting the server
+(`initialize`) took 0.01 to 0.03 s for all three.
+
+**Second Cua Driver run.** After review, the runner was changed to record Cua Driver's own explanation when a view has
+no usable rows, and the menu bar task now looks at the whole window once when the query does not show the menu. Cua
+Driver was then run again with all 12 tasks, 5 runs each
+([`bench/results/2026-12-21-cua-driver-rerun.jsonl`](../bench/results/2026-12-21-cua-driver-rerun.jsonl)). The
+successful tasks took 0.05 to 0.2 s longer than in the main run. The modal dialog and the Certificates snap-in failed
+again with "The UIA provider for class '…' did not answer", the menu bar failed again (the view of the whole window
+lists the 50-row list but no menu bar), and this time Event Viewer failed 5 of 5 as well: its first observation of the
+MMC window timed out after about 10 s and the retry after 7 s. In the main run the same observation returned after
+about 9.3 s. Event Viewer is therefore a borderline case for Cua Driver on this machine. Cua Driver ran with its default walk limits (250 elements per
+view and its default time limit); they can be raised in `~/.cua-driver/config.json` (`get_window_state.max_elements`,
+`get_window_state.timeout_ms`), which might let it reach the menu bar and the slower MMC windows. We did not tune any
+tool's settings. The failure texts quoted in
+the main table come from the per-run transcripts (`--debug`), which are not published because they contain window
+contents.
+
+What the numbers say:
+
+- **Cua Driver is faster on simple steps.** Its `computer` tool sends several actions in one call and returns without
+  checking their effect ("Sent = outcome unconfirmed"). cua-kraft verifies every action before it answers: it waits
+  until the program has been silent or the effect is visible. That costs time in the context menu (1.87 s vs. 0.54 s),
+  the three-step form (1.39 s vs. 0.48 s, kraft's `batch` with default verification; `fast: true` was not used) and
+  File Explorer (1.85 s vs. 0.49 s; the Name cell reads the new name back late, so kraft waits for it).
+- **Where accessibility stalls, cua-kraft keeps going.** A WinForms button that opens a modal dialog blocks UI
+  Automation to the whole program until the dialog closes; kraft clicks such buttons with a window message instead and
+  reads the dialog natively, the other two time out. Cua Driver's UIA request to the MMC main window did not return
+  within its 7 s limit in any run; kraft read the certificate list in 2.75 s.
+- **Big Win32 lists** are read natively by kraft (0.28 s for row 1500 of 2000); agent-desktop stops at its node budget,
+  Cua Driver needs 1.7 s.
+- **agent-desktop** passes everything that can be done with semantic actions, but its right click is refused in
+  headless mode by design, and it is the slowest in most tasks.
+
+Limits: one machine, one UI language, five runs per task, and tasks chosen for classic Windows applications, which is
+what cua-kraft is built for. agent-desktop and Cua Driver also cover macOS, browsers and Electron apps, which this
+suite does not test. Each tool is driven by one scripted sequence written from its documentation; better sequences are
+welcome as pull requests against [`bench/run.py`](../bench/run.py).
+
+## Earlier measurements: cua-kraft 0.10.3 vs. Cua Driver 0.76.7 (2026-12-18)
+
+On **2026-12-18** we compared **cua-kraft
 0.10.3** against **Cua Driver 0.76.7** in a fresh Windows 11 Enterprise Evaluation VM (Hyper-V, 4 vCPU, 8 GB RAM,
 1024×768 at 100 %, English UI). Both ran as local stdio MCP servers talking to their local named-pipe daemons
 (`kraft.exe bridge` and `cua-driver.exe mcp`), with one script per tool and task, and every result checked outside the
 tool. Neither tool wins everywhere.
 
-## Microsoft Management Console snap-ins
+### Microsoft Management Console snap-ins
 
 Wall time per run including program start (unless noted), Cua Driver reading its accessibility tree with screenshots
 off, and the Application log filled to 24 400 entries:
@@ -35,7 +114,7 @@ Notes:
   the first `read`/`act` does not hit a timeout); individual `act` and `read` calls take 0.14–0.38 s, while `wait` waits
   ~4.2 s for Event Viewer to populate `ListViewItem-9`.
 
-## Everyday Windows 11 apps
+### Everyday Windows 11 apps
 
 3 runs per tool and task; median time from the open window to the checked result (single calls, without `batch`).
 Program start times are listed separately below:

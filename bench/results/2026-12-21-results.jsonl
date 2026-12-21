@@ -1,0 +1,183 @@
+{"tool": "cua-kraft", "server": {"name": "cua-kraft", "version": "0.11.0"}, "init_s": 0.027, "tools_list_bytes": 20720, "env": {"python": "3.12.8", "date": "2026-12-21", "os": "Microsoft Windows 11 Enterprise Evaluation", "build": "26300", "ui_language": "en-US", "cpu": "AMD Ryzen 7 5800X3D 8-Core Processor", "logical_processors": 4, "memory_gb": 8, "virtual_machine": "Virtual Machine", "screen": "1024x768"}}
+{"tool": "cua-kraft", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.338, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.332, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.331, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.334, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.334, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.169, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.159, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.171, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.158, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.16, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-modal-dialog", "ok": true, "seconds": 1.207, "calls": 3, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-modal-dialog", "ok": true, "seconds": 1.203, "calls": 3, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-modal-dialog", "ok": true, "seconds": 1.202, "calls": 3, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-modal-dialog", "ok": true, "seconds": 1.199, "calls": 3, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-modal-dialog", "ok": true, "seconds": 1.201, "calls": 3, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-context-menu", "ok": true, "seconds": 1.867, "calls": 2, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-context-menu", "ok": true, "seconds": 1.869, "calls": 2, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-context-menu", "ok": true, "seconds": 1.824, "calls": 2, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-context-menu", "ok": true, "seconds": 1.837, "calls": 2, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-context-menu", "ok": true, "seconds": 1.895, "calls": 2, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-large-list", "ok": true, "seconds": 0.283, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-large-list", "ok": true, "seconds": 0.265, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-large-list", "ok": true, "seconds": 0.286, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-large-list", "ok": true, "seconds": 0.284, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-large-list", "ok": true, "seconds": 0.3, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-three-steps", "ok": true, "seconds": 1.332, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-three-steps", "ok": true, "seconds": 1.385, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-three-steps", "ok": true, "seconds": 1.438, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-three-steps", "ok": true, "seconds": 1.284, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-three-steps", "ok": true, "seconds": 1.402, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-menu-bar", "ok": true, "seconds": 0.685, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-menu-bar", "ok": true, "seconds": 0.68, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-menu-bar", "ok": true, "seconds": 0.686, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-menu-bar", "ok": true, "seconds": 0.707, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "fixture-menu-bar", "ok": true, "seconds": 0.682, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "notepad-type", "ok": true, "seconds": 0.103, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "notepad-type", "ok": true, "seconds": 0.102, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "notepad-type", "ok": true, "seconds": 0.105, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "notepad-type", "ok": true, "seconds": 0.106, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "notepad-type", "ok": true, "seconds": 0.106, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "calculator-12x34", "ok": true, "seconds": 0.581, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "calculator-12x34", "ok": true, "seconds": 0.585, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "calculator-12x34", "ok": true, "seconds": 0.585, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "calculator-12x34", "ok": true, "seconds": 0.575, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "calculator-12x34", "ok": true, "seconds": 0.576, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "eventvwr-system-log", "ok": true, "seconds": 3.084, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "eventvwr-system-log", "ok": true, "seconds": 2.939, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "eventvwr-system-log", "ok": true, "seconds": 2.997, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "eventvwr-system-log", "ok": true, "seconds": 2.96, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "eventvwr-system-log", "ok": true, "seconds": 2.992, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "certmgr-trusted-roots", "ok": true, "seconds": 2.715, "calls": 3, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "certmgr-trusted-roots", "ok": true, "seconds": 2.75, "calls": 3, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "certmgr-trusted-roots", "ok": true, "seconds": 2.945, "calls": 3, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "certmgr-trusted-roots", "ok": true, "seconds": 2.76, "calls": 3, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "certmgr-trusted-roots", "ok": true, "seconds": 2.714, "calls": 3, "run": 4, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "explorer-rename", "ok": true, "seconds": 1.701, "calls": 1, "run": 0, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "explorer-rename", "ok": true, "seconds": 2.596, "calls": 1, "run": 1, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "explorer-rename", "ok": true, "seconds": 1.852, "calls": 1, "run": 2, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "explorer-rename", "ok": true, "seconds": 1.834, "calls": 1, "run": 3, "version": "0.11.0"}
+{"tool": "cua-kraft", "task": "explorer-rename", "ok": true, "seconds": 1.854, "calls": 1, "run": 4, "version": "0.11.0"}
+{"tool": "agent-desktop", "server": {"name": "agent-desktop", "version": "1.4.1"}, "init_s": 0.01, "tools_list_bytes": 43826, "env": {"python": "3.12.8", "date": "2026-12-21", "os": "Microsoft Windows 11 Enterprise Evaluation", "build": "26300", "ui_language": "en-US", "cpu": "AMD Ryzen 7 5800X3D 8-Core Processor", "logical_processors": 4, "memory_gb": 8, "virtual_machine": "Virtual Machine", "screen": "1024x768"}}
+{"tool": "agent-desktop", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 1.08, "calls": 3, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 1.242, "calls": 3, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 1.062, "calls": 3, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 1.053, "calls": 3, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 1.03, "calls": 3, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-unnamed-combo", "ok": true, "seconds": 1.045, "calls": 3, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-unnamed-combo", "ok": true, "seconds": 1.069, "calls": 3, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-unnamed-combo", "ok": true, "seconds": 1.051, "calls": 3, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-unnamed-combo", "ok": true, "seconds": 1.065, "calls": 3, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-unnamed-combo", "ok": true, "seconds": 1.052, "calls": 3, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-modal-dialog", "ok": false, "seconds": 15.325, "step": "desktop_find", "info": "TIMEOUT: Operation exceeded its deadline", "calls": 5, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-modal-dialog", "ok": false, "seconds": 15.363, "step": "desktop_find", "info": "TIMEOUT: Operation exceeded its deadline", "calls": 5, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-modal-dialog", "ok": false, "seconds": 15.269, "step": "desktop_find", "info": "TIMEOUT: Operation exceeded its deadline", "calls": 5, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-modal-dialog", "ok": false, "seconds": 15.23, "step": "desktop_find", "info": "TIMEOUT: Operation exceeded its deadline", "calls": 5, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-modal-dialog", "ok": false, "seconds": 15.327, "step": "desktop_find", "info": "TIMEOUT: Operation exceeded its deadline", "calls": 5, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-context-menu", "ok": false, "seconds": 2.125, "step": "desktop_right_click", "info": "POLICY_DENIED: Target is not actionable: stable (bounds changed since the previous observation), supported_action (direct semantic delivery is unavailable and physical fallback is denied)", "calls": 4, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-context-menu", "ok": false, "seconds": 2.121, "step": "desktop_right_click", "info": "POLICY_DENIED: Target is not actionable: stable (bounds changed since the previous observation), supported_action (direct semantic delivery is unavailable and physical fallback is denied)", "calls": 4, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-context-menu", "ok": false, "seconds": 2.291, "step": "desktop_right_click", "info": "POLICY_DENIED: Target is not actionable: stable (bounds changed since the previous observation), supported_action (direct semantic delivery is unavailable and physical fallback is denied)", "calls": 4, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-context-menu", "ok": false, "seconds": 2.098, "step": "desktop_right_click", "info": "POLICY_DENIED: Target is not actionable: stable (bounds changed since the previous observation), supported_action (direct semantic delivery is unavailable and physical fallback is denied)", "calls": 4, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-context-menu", "ok": false, "seconds": 2.093, "step": "desktop_right_click", "info": "POLICY_DENIED: Target is not actionable: stable (bounds changed since the previous observation), supported_action (direct semantic delivery is unavailable and physical fallback is denied)", "calls": 4, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-large-list", "ok": false, "seconds": 17.962, "step": "desktop_select", "info": "APP_UNRESPONSIVE: Select search exceeded its accessibility-node budget", "calls": 3, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-large-list", "ok": false, "seconds": 18.239, "step": "desktop_select", "info": "APP_UNRESPONSIVE: Select search exceeded its accessibility-node budget", "calls": 3, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-large-list", "ok": false, "seconds": 18.074, "step": "desktop_select", "info": "APP_UNRESPONSIVE: Select search exceeded its accessibility-node budget", "calls": 3, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-large-list", "ok": false, "seconds": 18.022, "step": "desktop_select", "info": "APP_UNRESPONSIVE: Select search exceeded its accessibility-node budget", "calls": 3, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-large-list", "ok": false, "seconds": 18.161, "step": "desktop_select", "info": "APP_UNRESPONSIVE: Select search exceeded its accessibility-node budget", "calls": 3, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-three-steps", "ok": true, "seconds": 1.853, "calls": 3, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-three-steps", "ok": true, "seconds": 1.871, "calls": 3, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-three-steps", "ok": true, "seconds": 1.853, "calls": 3, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-three-steps", "ok": true, "seconds": 1.892, "calls": 3, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-three-steps", "ok": true, "seconds": 1.856, "calls": 3, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-menu-bar", "ok": true, "seconds": 2.114, "calls": 9, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-menu-bar", "ok": true, "seconds": 2.13, "calls": 9, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-menu-bar", "ok": true, "seconds": 2.127, "calls": 9, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-menu-bar", "ok": true, "seconds": 2.129, "calls": 9, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "fixture-menu-bar", "ok": true, "seconds": 2.112, "calls": 9, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "notepad-type", "ok": true, "seconds": 0.321, "calls": 3, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "notepad-type", "ok": true, "seconds": 0.404, "calls": 3, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "notepad-type", "ok": true, "seconds": 0.307, "calls": 3, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "notepad-type", "ok": true, "seconds": 0.311, "calls": 3, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "notepad-type", "ok": true, "seconds": 0.318, "calls": 3, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "calculator-12x34", "ok": true, "seconds": 2.944, "calls": 3, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "calculator-12x34", "ok": true, "seconds": 2.94, "calls": 3, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "calculator-12x34", "ok": true, "seconds": 2.947, "calls": 3, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "calculator-12x34", "ok": true, "seconds": 2.947, "calls": 3, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "calculator-12x34", "ok": true, "seconds": 2.942, "calls": 3, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "eventvwr-system-log", "ok": true, "seconds": 9.52, "calls": 2, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "eventvwr-system-log", "ok": true, "seconds": 9.528, "calls": 2, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "eventvwr-system-log", "ok": true, "seconds": 9.607, "calls": 2, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "eventvwr-system-log", "ok": true, "seconds": 9.538, "calls": 2, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "eventvwr-system-log", "ok": true, "seconds": 9.521, "calls": 2, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "certmgr-trusted-roots", "ok": true, "seconds": 20.303, "calls": 6, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "certmgr-trusted-roots", "ok": true, "seconds": 20.663, "calls": 6, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "certmgr-trusted-roots", "ok": true, "seconds": 20.177, "calls": 6, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "certmgr-trusted-roots", "ok": true, "seconds": 20.461, "calls": 6, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "certmgr-trusted-roots", "ok": true, "seconds": 20.362, "calls": 6, "run": 4, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "explorer-rename", "ok": true, "seconds": 1.593, "calls": 4, "run": 0, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "explorer-rename", "ok": true, "seconds": 1.616, "calls": 4, "run": 1, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "explorer-rename", "ok": true, "seconds": 1.568, "calls": 4, "run": 2, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "explorer-rename", "ok": true, "seconds": 1.604, "calls": 4, "run": 3, "version": "1.4.1"}
+{"tool": "agent-desktop", "task": "explorer-rename", "ok": true, "seconds": 1.585, "calls": 4, "run": 4, "version": "1.4.1"}
+{"tool": "cua-driver", "server": {"name": "cua-driver", "version": "0.82.1"}, "init_s": 0.028, "tools_list_bytes": 7251, "env": {"python": "3.12.8", "date": "2026-12-21", "os": "Microsoft Windows 11 Enterprise Evaluation", "build": "26300", "ui_language": "en-US", "cpu": "AMD Ryzen 7 5800X3D 8-Core Processor", "logical_processors": 4, "memory_gb": 8, "virtual_machine": "Virtual Machine", "screen": "1024x768"}}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.374, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.322, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.334, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.341, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.35, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.376, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.327, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.361, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.372, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.334, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.463, "step": "find field", "info": "row not found", "calls": 5, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.416, "step": "find field", "info": "row not found", "calls": 5, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.474, "step": "find field", "info": "row not found", "calls": 5, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.462, "step": "find field", "info": "row not found", "calls": 5, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.379, "step": "find field", "info": "row not found", "calls": 5, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.601, "calls": 4, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.539, "calls": 4, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.564, "calls": 4, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.537, "calls": 4, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.543, "calls": 4, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.685, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.705, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.653, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.721, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.722, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.514, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.485, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.493, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.484, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.47, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.229, "step": "find", "info": "row not found", "calls": 2, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.266, "step": "find", "info": "row not found", "calls": 2, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.284, "step": "find", "info": "row not found", "calls": 2, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.244, "step": "find", "info": "row not found", "calls": 2, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.242, "step": "find", "info": "row not found", "calls": 2, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.436, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.358, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.292, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.307, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.358, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.548, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.505, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.506, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.502, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.496, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": true, "seconds": 9.283, "calls": 2, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": true, "seconds": 9.429, "calls": 2, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": true, "seconds": 9.345, "calls": 2, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": true, "seconds": 9.285, "calls": 2, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": true, "seconds": 16.087, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.152, "step": "find store", "info": "row not found", "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.159, "step": "find store", "info": "row not found", "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.161, "step": "find store", "info": "row not found", "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.156, "step": "find store", "info": "row not found", "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.146, "step": "find store", "info": "row not found", "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.483, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.489, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.503, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.491, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.508, "calls": 3, "run": 4, "version": "0.82.1"}

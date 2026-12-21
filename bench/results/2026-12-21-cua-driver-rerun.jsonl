@@ -1,0 +1,61 @@
+{"tool": "cua-driver", "server": {"name": "cua-driver", "version": "0.82.1"}, "init_s": 0.04, "tools_list_bytes": 7251, "tools_count": 4, "env": {"python": "3.12.8", "date": "2026-12-21", "os": "Microsoft Windows 11 Enterprise Evaluation", "build": "26300", "ui_language": "en-US", "cpu": "AMD Ryzen 7 5800X3D 8-Core Processor", "logical_processors": 4, "memory_gb": 8, "virtual_machine": "Virtual Machine", "screen": "1024x768"}}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.418, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.397, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.391, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.402, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-duplicate-buttons", "ok": true, "seconds": 0.377, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.556, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.438, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.395, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.36, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-unnamed-combo", "ok": true, "seconds": 0.395, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.448, "step": "find field", "info": "row not found: The UIA provider for class 'WindowsForms10.Window.8.app.0.1f550a4_r3_ad1', did not answer. Refresh the window state for controls.", "calls": 5, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.457, "step": "find field", "info": "row not found: The UIA provider for class 'WindowsForms10.Window.8.app.0.1f550a4_r3_ad1', did not answer. Refresh the window state for controls.", "calls": 5, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.436, "step": "find field", "info": "row not found: The UIA provider for class 'WindowsForms10.Window.8.app.0.1f550a4_r3_ad1', did not answer. Refresh the window state for controls.", "calls": 5, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.466, "step": "find field", "info": "row not found: The UIA provider for class 'WindowsForms10.Window.8.app.0.1f550a4_r3_ad1', did not answer. Refresh the window state for controls.", "calls": 5, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-modal-dialog", "ok": false, "seconds": 25.459, "step": "find field", "info": "row not found: The UIA provider for class 'WindowsForms10.Window.8.app.0.1f550a4_r3_ad1', did not answer. Refresh the window state for controls.", "calls": 5, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.631, "calls": 4, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.697, "calls": 4, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.627, "calls": 4, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.628, "calls": 4, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-context-menu", "ok": true, "seconds": 0.616, "calls": 4, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.9, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.924, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.889, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.869, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-large-list", "ok": true, "seconds": 1.854, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.555, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.563, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.583, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.541, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-three-steps", "ok": true, "seconds": 0.533, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.382, "step": "find", "info": "row not found", "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.347, "step": "find", "info": "row not found", "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.366, "step": "find", "info": "row not found", "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.401, "step": "find", "info": "row not found", "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "fixture-menu-bar", "ok": false, "seconds": 0.405, "step": "find", "info": "row not found", "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.405, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.331, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.386, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.371, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "notepad-type", "ok": true, "seconds": 0.313, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.553, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.551, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.56, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.597, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "calculator-12x34", "ok": true, "seconds": 0.583, "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": false, "seconds": 16.969, "step": "check", "info": "independent check failed", "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": false, "seconds": 17.11, "step": "check", "info": "independent check failed", "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": false, "seconds": 17.01, "step": "check", "info": "independent check failed", "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": false, "seconds": 16.969, "step": "check", "info": "independent check failed", "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "eventvwr-system-log", "ok": false, "seconds": 16.918, "step": "check", "info": "independent check failed", "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.213, "step": "find store", "info": "row not found: The UIA provider for class 'MMCMainFrame', did not answer. Refresh the window state for controls.", "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.2, "step": "find store", "info": "row not found: The UIA provider for class 'MMCMainFrame', did not answer. Refresh the window state for controls.", "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.166, "step": "find store", "info": "row not found: The UIA provider for class 'MMCMainFrame', did not answer. Refresh the window state for controls.", "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.161, "step": "find store", "info": "row not found: The UIA provider for class 'MMCMainFrame', did not answer. Refresh the window state for controls.", "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "certmgr-trusted-roots", "ok": false, "seconds": 14.188, "step": "find store", "info": "row not found: The UIA provider for class 'MMCMainFrame', did not answer. Refresh the window state for controls.", "calls": 3, "run": 4, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.559, "calls": 3, "run": 0, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.584, "calls": 3, "run": 1, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.538, "calls": 3, "run": 2, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.538, "calls": 3, "run": 3, "version": "0.82.1"}
+{"tool": "cua-driver", "task": "explorer-rename", "ok": true, "seconds": 0.536, "calls": 3, "run": 4, "version": "0.82.1"}

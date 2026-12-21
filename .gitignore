@@ -9,3 +9,5 @@ dist/
 /vps/hosts.json
 /out/
 /cua-kraft.zip
+/bench/tools/
+/bench/work/

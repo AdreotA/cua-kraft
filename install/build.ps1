@@ -1,5 +1,5 @@
-# On the build machine (.NET 8 SDK, plus the C++ build tools for the native starter kraft-start.exe): publish both
-# programs self-contained and the starter ahead of time, zip them, write the SHA-256 next to the zip
+# On the build machine (.NET 8 SDK plus the C++ build tools): publish the two programs and the starter kraft-start.exe
+# ahead of time (NativeAOT, one native file each), zip them, write the SHA-256 next to the zip
 # -Root: folder containing agent\ (default: folder of this script, where it lies after build-remote.sh upload; in the repo -Root .)
 param([string]$Root = (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $ErrorActionPreference = 'Stop'
@@ -8,7 +8,7 @@ $out = Join-Path $root 'out'
 $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
 if (-not $dotnet) { $dotnet = 'C:\Program Files\dotnet\dotnet.exe' }
 & $dotnet publish (Join-Path $root 'agent\Kraft.csproj') -c Release -o $out -nologo -v q
-if ($LASTEXITCODE -ne 0) { throw 'publish kraft failed' }
+if ($LASTEXITCODE -ne 0) { throw 'publish kraft failed (NativeAOT needs the C++ build tools: Visual Studio Build Tools, workload "Desktop development with C++")' }
 & $dotnet publish (Join-Path $root 'agent\w\KraftW.csproj') -c Release -o $out -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'publish kraftw failed' }
 # starter of the agent task (NativeAOT: link.exe from "Desktop development with C++" or the VS Build Tools)

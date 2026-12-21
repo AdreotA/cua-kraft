@@ -13,11 +13,22 @@
     <SelfContained>true</SelfContained>
     <!-- elevated agent: no DOTNET_STARTUP_HOOKS, no foreign runtime via DOTNET_ROOT (self-contained) -->
     <StartupHookSupport>false</StartupHookSupport>
+    <!-- Compiled ahead of time to one native program (NativeAOT): no .NET runtime files beside it and none loaded at
+         start. Publishing needs the C++ build tools on the build machine, like kraft-start.exe. -->
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- JSON is built from JsonNode trees only. JsonArray.Add("text") binds to the generic Add<T>, whose values are
+         written through the reflection-based type info of System.Text.Json (off by default with PublishAot). For
+         strings and JsonNode types this needs no code generation at run time. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <!-- the native .pdb (about 50 MB) stays on the build machine -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
   <ItemGroup>
+    <!-- extensions are discovered via reflection at start-up: keep every type of the program -->
+    <TrimmerRootAssembly Include="kraft" />
     <Compile Remove="w/**;start/**" />
     <None Remove="w/**;start/**" />
-    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
   </ItemGroup>
 </Project>

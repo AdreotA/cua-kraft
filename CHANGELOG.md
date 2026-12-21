@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- `kraft.exe` and `kraftw.exe` are compiled ahead of time (NativeAOT) like `kraft-start.exe`. The package shrinks from about 200 files (75 MB installed) to three programs (21 MB installed, zip 9 MB instead of 35 MB). Measured on a 2-core Windows Server 2025 VM against the previous build of the same sources: first answer after process start in about 150 ms instead of 400 ms, working set 21 MB instead of 36 MB when idle and 46 MB instead of 74 MB after 230 calls, `read`/`act`/`screenshot` times unchanged (they are spent inside the target program). Tools, results and configuration are unchanged.
+- UI Automation is called through hand-written COM bindings (`agent/UiaCom.cs`) instead of the NuGet package `Interop.UIAutomationClient`, whose interfaces need the COM interop of the .NET runtime. Extensions under `agent/ext/` keep compiling against the same type names; they must not rely on run-time code generation or `[ComImport]` interfaces.
+- Building needs the C++ build tools (Visual Studio Build Tools, workload "Desktop development with C++") for all three programs, no longer only for the starter.
+
 ## 0.10.3 (2026-12-18)
 
 Single-instance `launch` handling, selector diagnostic hints, and UI Automation ergonomics.

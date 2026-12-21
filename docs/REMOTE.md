@@ -10,7 +10,7 @@ Linux controller           ├──► kraft.exe bridge ──named pipe──�
                                  the agent on demand)            time limits, redacted log)
 ```
 
-- **Agent** (`agent/`, C#/.NET 8, self-contained win-x64): `kraftw.exe serve` runs in the interactive user session,
+- **Agent** (`agent/`, C#/.NET 8, compiled ahead of time to native win-x64 programs, no .NET runtime on the target): `kraftw.exe serve` runs in the interactive user session,
   started on demand by a scheduled task and ended after an idle period. It speaks MCP (JSON-RPC, one message per line)
   on the named pipe `\\.\pipe\<instance>`, which only the same user at high integrity can open. No network port.
 - **Bridge**: `kraft.exe bridge` connects stdio to the pipe and verifies that the pipe server is the elevated agent
@@ -20,7 +20,7 @@ Linux controller           ├──► kraft.exe bridge ──named pipe──�
 
 ## Remote use from a Linux controller
 
-1. **Build** on a Windows machine with the .NET 8 SDK, from the repository folder: `install/build.ps1 -Root .`, or from Linux with
+1. **Build** on a Windows machine with the .NET 8 SDK and the C++ build tools, from the repository folder: `install/build.ps1 -Root .`, or from Linux with
    `KRAFT_BUILD_HOST=user@buildpc install/build-remote.sh` (uploads sources, builds, fetches `dist/cua-kraft-<version>.zip`).
 2. **Install** on the target (admin account, OpenSSH server): `install/deploy.sh admin@target`. Installs to
    `C:\Tools\cua-kraft` (admin-only ACL), verifies package and installer by SHA-256 and registers the task
@@ -40,6 +40,7 @@ Linux controller           ├──► kraft.exe bridge ──named pipe──�
 ## Requirements
 
 - **Target:** Windows x64 with OpenSSH server (used on Windows 11, Windows Server 2022 and 2025).
-- **Build (only when not using a release package):** a Windows machine with the .NET 8 SDK.
+- **Build (only when not using a release package):** a Windows machine with the .NET 8 SDK and the C++ build tools
+  (Visual Studio Build Tools, workload "Desktop development with C++"; the programs are compiled ahead of time).
 - **Optional Linux controller:** Python 3, OpenSSH client and, for the session daemon, `systemd --user`.
 - **Tested local MCP clients:** Claude Desktop, [MCP Inspector](https://github.com/modelcontextprotocol/inspector) (CLI, `--config`) and [mcpc](https://github.com/apify/mcpc).

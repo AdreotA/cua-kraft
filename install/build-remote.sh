@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build on a Windows machine with the .NET 8 SDK (self-contained, win-x64): kraft.exe (bridge, console) and kraftw.exe
-# (agent, no window), kraft-start.exe (native starter, needs the C++ build tools there). Result:
+# Build on a Windows machine with the .NET 8 SDK and the C++ build tools (NativeAOT, win-x64): kraft.exe (bridge,
+# console), kraftw.exe (agent, no window) and kraft-start.exe (starter), one native file each. Result:
 # dist/cua-kraft-<version>.zip and .sha256 on the controller (the .sha256 comes from the build and is checked here).
 #   install/build-remote.sh                  everything: upload, build (via SSH), fetch
 #   install/build-remote.sh upload           only upload sources (then build on the build machine:

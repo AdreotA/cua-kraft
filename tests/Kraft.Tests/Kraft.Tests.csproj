@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Tests for platform-independent core parts (configuration, profiles). Compiles the source files directly
-       because the agent is a self-contained win-x64 program and cannot be referenced as a project. -->
+       because the agent is a native win-x64 program and cannot be referenced as a project. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>disable</Nullable>

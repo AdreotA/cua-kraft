@@ -22,33 +22,41 @@ public enum WindowVisualState { WindowVisualState_Normal = 0, WindowVisualState_
 public struct tagPOINT { public int x, y; }
 
 /// One COM interface pointer; released when the wrapper is collected.
-public unsafe class ComObject
+public unsafe class ComObject : IDisposable
 {
-    readonly nint p;
+    nint p;
 
     internal ComObject(nint p) { this.p = p; }
-    ~ComObject() { if (p != 0) Marshal.Release(p); }
+    ~ComObject() { Release(); }
 
-    internal static nint P(ComObject o) => o == null ? 0 : o.p;
+    /// Releases the reference now instead of at the next finalizer run. Only for wrappers that do not escape (arrays,
+    /// conditions, probe results): a call through a disposed wrapper throws ObjectDisposedException, it never touches
+    /// the released pointer.
+    public void Dispose() { Release(); GC.SuppressFinalize(this); }
+
+    void Release() { nint q = Interlocked.Exchange(ref p, 0); if (q != 0) Marshal.Release(q); }
+
+    internal static nint P(ComObject o) => o == null ? 0 : o.Live();
+    nint Live() { nint q = Volatile.Read(ref p); if (q == 0) throw new ObjectDisposedException(GetType().Name); return q; }
     internal static void Check(int hr) { if (hr < 0) throw Marshal.GetExceptionForHR(hr, new IntPtr(-1)) ?? new COMException("COM call failed", hr); }
 
     /// Pointer of another interface of the same object (the caller owns the reference), 0 if it is not implemented.
     internal nint Query(Guid iid)
     {
-        int hr = Marshal.QueryInterface(p, ref iid, out nint q);
+        int hr = Marshal.QueryInterface(Live(), ref iid, out nint q);
         GC.KeepAlive(this);
         return hr < 0 ? 0 : q;
     }
 
-    nint Fn(int slot) => (*(nint**)p)[slot];
+    static nint Fn(nint q, int slot) => (*(nint**)q)[slot];
 
     // The wrapper must outlive the call: without KeepAlive the finalizer could release the pointer while it is in use.
-    protected int Hr(int slot) { int hr = ((delegate* unmanaged[Stdcall]<nint, int>)Fn(slot))(p); GC.KeepAlive(this); return hr; }
-    protected int Hr(int slot, nint a) { int hr = ((delegate* unmanaged[Stdcall]<nint, nint, int>)Fn(slot))(p, a); GC.KeepAlive(this); return hr; }
-    protected int Hr(int slot, nint a, nint b) { int hr = ((delegate* unmanaged[Stdcall]<nint, nint, nint, int>)Fn(slot))(p, a, b); GC.KeepAlive(this); return hr; }
-    protected int Hr(int slot, nint a, nint b, nint c) { int hr = ((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, int>)Fn(slot))(p, a, b, c); GC.KeepAlive(this); return hr; }
-    protected int Hr(int slot, nint a, nint b, nint c, nint d) { int hr = ((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, nint, int>)Fn(slot))(p, a, b, c, d); GC.KeepAlive(this); return hr; }
-    protected int HrD(int slot, double a) { int hr = ((delegate* unmanaged[Stdcall]<nint, double, int>)Fn(slot))(p, a); GC.KeepAlive(this); return hr; }
+    protected int Hr(int slot) { nint q = Live(); int hr = ((delegate* unmanaged[Stdcall]<nint, int>)Fn(q, slot))(q); GC.KeepAlive(this); return hr; }
+    protected int Hr(int slot, nint a) { nint q = Live(); int hr = ((delegate* unmanaged[Stdcall]<nint, nint, int>)Fn(q, slot))(q, a); GC.KeepAlive(this); return hr; }
+    protected int Hr(int slot, nint a, nint b) { nint q = Live(); int hr = ((delegate* unmanaged[Stdcall]<nint, nint, nint, int>)Fn(q, slot))(q, a, b); GC.KeepAlive(this); return hr; }
+    protected int Hr(int slot, nint a, nint b, nint c) { nint q = Live(); int hr = ((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, int>)Fn(q, slot))(q, a, b, c); GC.KeepAlive(this); return hr; }
+    protected int Hr(int slot, nint a, nint b, nint c, nint d) { nint q = Live(); int hr = ((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, nint, int>)Fn(q, slot))(q, a, b, c, d); GC.KeepAlive(this); return hr; }
+    protected int HrD(int slot, double a) { nint q = Live(); int hr = ((delegate* unmanaged[Stdcall]<nint, double, int>)Fn(q, slot))(q, a); GC.KeepAlive(this); return hr; }
 
     protected void Call(int slot) => Check(Hr(slot));
     protected void Call(int slot, nint a) => Check(Hr(slot, a));

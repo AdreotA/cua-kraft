@@ -58,7 +58,7 @@ if (Test-Path -LiteralPath $up) { cmd /c rmdir /s /q "$up" }
 New-Item -ItemType Directory -Force $up | Out-Null
 
 # the package copy in the admin-only folder is verified; the installer comes out of that copy
-$z = Join-Path $up 'paket.zip'
+$z = Join-Path $up 'package.zip'
 Copy-Item -LiteralPath $Zip -Destination $z
 $zh = (Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash
 if ($zh -ne $Sha256.ToUpper()) { Write-Output ('Package hash ' + $zh + ' does not match -Sha256'); cmd /c rmdir /s /q "$up"; exit 1 }

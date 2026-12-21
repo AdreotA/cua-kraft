@@ -35,7 +35,13 @@ Check ($out -like ('installed, package ' + $h + '*')) 'real icacls: installed'
 Check (Test-Path (Join-Path $BaseDir "$instance\bin\kraft-start.exe")) 'starter kraft-start.exe in bin'
 Check (-not (Test-Path (Join-Path $BaseDir "$instance\bin\start-agent.vbs"))) 'no VBScript in bin'
 $acl = Get-Acl (Join-Path $BaseDir $instance)
-Check (-not ($acl.Access | Where-Object { $_.IdentityReference -match 'Users|Benutzer' -and $_.FileSystemRights -match 'Write|Modify|FullControl' })) 'program folder not writable by users'
+# by SID, so the check does not depend on the language of the account names (Users, Authenticated Users, Everyone)
+$userSids = 'S-1-5-32-545', 'S-1-5-11', 'S-1-1-0'
+$writable = $acl.Access | Where-Object {
+  try { $sid = $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $sid = '' }
+  $userSids -contains $sid -and $_.FileSystemRights -match 'Write|Modify|FullControl'
+}
+Check (-not $writable) 'program folder not writable by users'
 Clean
 if ($fail) { Write-Output ("$fail check(s) failed"); exit 1 }
 Write-Output 'all installer checks passed'

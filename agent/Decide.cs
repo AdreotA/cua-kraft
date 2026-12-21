@@ -1,8 +1,32 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace Kraft;
 
 /// Platform-independent decisions of the core (unit-tested in tests/Kraft.Tests, no UIA, no Win32).
 static class Decide
 {
+    /// Number of JSON-RPC requests (response false: has "method" and a non-null "id") or responses (response true: has
+    /// a non-null "id", "result" or "error" and no "method") in one line; a batch array counts its members. Lines that
+    /// are not JSON, notifications and server-to-client requests count as 0, whatever text they contain.
+    public static int JsonRpcCount(string line, bool response)
+    {
+        static bool One(JsonNode m, bool response) =>
+            m is JsonObject o && o["id"] is JsonValue
+            && (response ? !o.ContainsKey("method") && (o.ContainsKey("result") || o.ContainsKey("error"))
+                         : o["method"] is JsonValue);
+        try
+        {
+            var n = JsonNode.Parse(line);
+            return n is JsonArray a ? a.Count(m => m != null && One(m, response)) : n != null && One(n, response) ? 1 : 0;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) { return 0; }
+    }
+
+    /// Win32 list view: the common control itself or a superclass of it that keeps its messages (WinForms ListView).
+    public static bool IsListViewClass(string cls) =>
+        cls == "SysListView32" || (cls != null && cls.StartsWith("WindowsForms10.SysListView32.", StringComparison.Ordinal));
+
     public static bool PreferWindowCapture(string method, int sessionState) =>
         method == "auto" && sessionState == 4; // WTSDisconnected
 

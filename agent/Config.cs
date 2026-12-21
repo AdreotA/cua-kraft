@@ -6,8 +6,8 @@ namespace Kraft;
 /// Configuration lives only on the Windows machine (not changeable via MCP), in the program folder that only admins can write:
 /// <root>\<instance>\config.json (one level above bin), plus profiles <root>\<instance>\config.d\*.json.
 /// Log: <root>\<instance>\logs\agent.log. Examples and rules: examples/, CUSTOMIZING.md.
-/// { "instance": "cua-kraft", "allow": ["mmc.exe", ...], "idle_minutes": 15, "desktop_capture": true,
-///   "upstream_pipe": "cua-driver", "upstream_timeout_ms": 180000, "passthrough": true, "passthrough_deny": ["kill_app"],
+/// { "instance": "cua-kraft", "allow": ["mmc.exe", ...], "idle_minutes": 15, "desktop_capture": false,
+///   "upstream_pipe": "cua-driver", "upstream_timeout_ms": 180000, "passthrough": false, "passthrough_deny": ["kill_app"],
 ///   "launch": { "eventvwr": ["C:\\Windows\\System32\\mmc.exe", "eventvwr.msc"], ... } }
 /// instance determines the pipe (\\.\pipe\<instance>), the scheduled task (<instance>-agent) and the mutex. This lets two
 /// instances (e.g. production and test) run side by side, each with its own program folder.
@@ -64,15 +64,14 @@ static class Config
     public static string UpstreamPathOrDefault => UpstreamPath ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
     public static int UpstreamTimeoutMs = 180_000;
-    public static bool DesktopCapture = true;
+    /// screenshot with desktop:true shows windows outside the allowlist: off unless config.json enables it.
+    public static bool DesktopCapture = false;
     /// Action recorder (tool record): allowed on this machine (default yes). Recordings contain window images.
     public static bool Recording = true;
     /// Passthrough to cua-driver: on/off and a list of blocked tool names. Passed-through tools are NOT subject to the
     /// kraft allowlist (cua-driver operates on all windows), which is why it can be switched off on the machine.
-    public static bool Passthrough = true;
-    /// Value of passthrough when config.json does not set it (the local mode sets false before loading: an unprivileged
-    /// server should not wait for a cua-driver pipe nobody asked for).
-    public static bool PassthroughDefault = true;
+    /// Off unless config.json enables it (explicit opt-in): forwarded tools would otherwise bypass "allow" silently.
+    public static bool Passthrough = false;
     /// Default deny list (applies when config.json has no passthrough_deny): start/kill processes, read/write the clipboard
     /// (password managers copy passwords there), read/write the driver configuration, installations.
     public static readonly string[] PassDenyDefault =
@@ -108,7 +107,7 @@ static class Config
         var ignored = new List<(string, string)>();
         var launchIgnored = new List<(string, string)>();
         string instance = Instance, upstreamPipe = UpstreamPipe, upstreamPath = null;
-        bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = PassthroughDefault, allowAll = false, allowChildren = false;
+        bool allowUnsigned = false, desktopCapture = false, recording = true, passthrough = false, allowAll = false, allowChildren = false;
         int upstreamTimeout = 180_000, idle = 15;
         uint uiaConn = 2000, uiaTrans = 3000;
         if (File.Exists(path))   // without a file nothing is allowed
@@ -367,7 +366,7 @@ static class Log
         }
     }
 
-    static readonly HashSet<string> RedactKeys = new(StringComparer.OrdinalIgnoreCase) { "text", "value", "value_contains", "password", "passwort", "kennwort", "secret" };
+    static readonly HashSet<string> RedactKeys = new(StringComparer.OrdinalIgnoreCase) { "text", "value", "value_contains", "password", "secret" };
     // stay readable in an object marked "secret": true (tool and action names, never the secret itself)
     static readonly HashSet<string> SecretKeep = new(StringComparer.OrdinalIgnoreCase) { "action", "tool" };
 

@@ -20,7 +20,7 @@ jobs:
   windows:
     name: build and test (Windows)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       DOTNET_NOLOGO: 'true'
       DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
@@ -33,19 +33,26 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}\.nuget\packages
-          key: nuget-${{ hashFiles('agent/**/*.csproj', 'tests/**/*.csproj') }}
+          key: nuget-${{ hashFiles('agent/**/*.csproj', 'tests/**/*.csproj', 'bench/**/*.csproj') }}
           restore-keys: nuget-
       - name: restore
         run: |
           dotnet restore agent/Kraft.csproj
           dotnet restore agent/w/KraftW.csproj
           dotnet restore tests/Kraft.Tests/Kraft.Tests.csproj
+          dotnet restore bench/fixture/KraftFixture.csproj
+          dotnet restore tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj
       - name: build
         run: |
           dotnet build agent/Kraft.csproj -c Release --no-restore
           dotnet build agent/w/KraftW.csproj -c Release --no-restore
+          dotnet build bench/fixture/KraftFixture.csproj -c Release --no-restore
       - name: test
         run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release --no-restore
+      # UI Automation engine against the WinForms fixture on the runner's desktop, plus kraft.exe mcp started at medium
+      # integrity over stdio (the runner is elevated, so the fixture window is foreign to it: foreign_integrity)
+      - name: engine test
+        run: dotnet test tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-restore
       - name: package
         shell: pwsh
         run: |

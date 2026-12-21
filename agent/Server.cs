@@ -56,7 +56,7 @@ static class Server
 
     /// Shared start-up of both modes: hooks, configuration, log, UI Automation, extensions. null = ready, else the exit code.
     /// takeMutex: the elevated agent runs once per instance; the local mode may run once per MCP client.
-    static int? Init(bool takeMutex, out Mutex mutex)
+    internal static int? Init(bool takeMutex, out Mutex mutex)
     {
         mutex = null;
         Config.StemCheck = PathGuard.CheckStem;
@@ -99,7 +99,6 @@ static class Server
     public static int RunLocal()
     {
         Local = true;
-        Config.PassthroughDefault = false;
         if (Init(takeMutex: false, out _) is int rc) return rc;
         var allowed = Config.AllowAll ? "all processes" : string.Join(",", Config.Allow.Concat(Config.AllowPatterns));
         Console.Error.WriteLine("cua-kraft " + Version + " local MCP server (" + (Elevated ? "elevated" : "unprivileged") + "), config " +
@@ -204,7 +203,7 @@ static class Server
 
     static volatile bool exitAfterReply;
 
-    static JsonObject Handle(JsonNode req, Upstream up)
+    internal static JsonObject Handle(JsonNode req, Upstream up)
     {
         var id = req["id"]?.DeepClone();
         var method = (string)req["method"];
@@ -717,7 +716,7 @@ static class Bridge
                     var b = Encoding.UTF8.GetBytes(l + "\n");
                     stdout.Write(b, 0, b.Length);
                     stdout.Flush();
-                    if (l.Contains("\"id\"")) Interlocked.Decrement(ref pending);
+                    int n = Decide.JsonRpcCount(l, response: true); if (n > 0) Interlocked.Add(ref pending, -n);
                 }
             }
             catch { }
@@ -728,7 +727,7 @@ static class Bridge
         while ((line = stdin.ReadLine()) != null)
         {
             if (line.Trim() == "") continue;
-            try { if (JsonNode.Parse(line)?["id"] != null) Interlocked.Increment(ref pending); } catch { }
+            int n = Decide.JsonRpcCount(line, response: false); if (n > 0) Interlocked.Add(ref pending, n);
             try { pw.WriteLine(line); } catch { break; }
         }
         // stdin closed: wait for pending responses (at most 10 min), then exit

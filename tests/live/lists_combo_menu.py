@@ -47,8 +47,9 @@ print("test window", main)
 # leftovers of an earlier run: answer open boxes ("No" never triggers anything)
 for w in wins:
     if w["title"] in ("Question", "Information"):
-        for b in ("No", "Nein", "OK"):
-            if not call("act", {"window": w["hwnd"], "target": {"role": "Button", "name": b}, "action": "invoke", "timeout_ms": 1500}).get("_isError"):
+        # message box buttons by control ID (IDNO = 7, IDOK = 1): independent of the Windows display language
+        for b in ("7", "1"):
+            if not call("act", {"window": w["hwnd"], "target": {"role": "Button", "aid": b}, "action": "invoke", "timeout_ms": 1500}).get("_isError"):
                 break
     elif w["title"] == "Test configurator":
         call("close", {"window": w["hwnd"]})
@@ -130,9 +131,7 @@ if q:
           short(c, "code", "error", "buttons"))
     t = call("find", {"window": q["hwnd"], "target": {"role": "Text"}})
     text = [x.get("name") for x in t.get("matches", [])]
-    no = call("act", {"window": q["hwnd"], "target": {"role": "Button", "name": "Nein"}, "action": "invoke"})
-    if no.get("_isError"):
-        no = call("act", {"window": q["hwnd"], "target": {"role": "Button", "name": "No"}, "action": "invoke"})
+    no = call("act", {"window": q["hwnd"], "target": {"role": "Button", "aid": "7"}, "action": "invoke"})   # IDNO
     info = call("find", {"window": main, "target": {"aid": "1180"}})["matches"][0]["name"]
     check("menu: question names the selected row 2003, answered No", any("2003" in (x or "") for x in text) and info == "not triggered (2003)",
           "question=" + str(text) + " info=" + repr(info))

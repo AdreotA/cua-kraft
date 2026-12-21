@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 namespace Kraft;
 
 /// Platform-independent parts of the action recorder (Recorder.cs): which calls are recorded, the human caption of a
-/// step (English or German), what of the arguments may be shown, and the HTML/Markdown report. Unit-tested
+/// step, what of the arguments may be shown, and the HTML/Markdown report. Unit-tested
 /// (tests/Kraft.Tests/RecordTextTests.cs), so nothing here touches Windows, files or the screen.
 static class RecordText
 {
@@ -23,62 +23,29 @@ static class RecordText
     public static bool RecordPass(string tool) =>
         !string.IsNullOrEmpty(tool) && !ReadPrefixes.Any(p => tool.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
-    public static string NormLang(string lang) => string.Equals(lang, "de", StringComparison.OrdinalIgnoreCase) ? "de" : "en";
-
-    static readonly Dictionary<string, string> RolesDe = new()
+    static readonly Dictionary<string, string> Effects = new()
     {
-        ["Button"] = "Schaltfläche", ["Edit"] = "Feld", ["CheckBox"] = "Kontrollkästchen", ["RadioButton"] = "Optionsfeld",
-        ["ComboBox"] = "Auswahlliste", ["ListItem"] = "Listeneintrag", ["TreeItem"] = "Baumeintrag", ["TabItem"] = "Reiter",
-        ["MenuItem"] = "Menüeintrag", ["Hyperlink"] = "Link", ["List"] = "Liste", ["Tree"] = "Baum", ["Document"] = "Dokument",
-        ["Window"] = "Fenster", ["Pane"] = "Bereich", ["DataItem"] = "Tabellenzeile", ["Spinner"] = "Drehfeld", ["Slider"] = "Schieberegler",
-        ["SplitButton"] = "Schaltfläche", ["Text"] = "Text",
-    };
-
-    static readonly Dictionary<string, (string en, string de)> Effects = new()
-    {
-        ["changed"] = ("changed", "geändert"), ["window_opened"] = ("window opened", "Fenster geöffnet"),
-        ["window_closed"] = ("window closed", "Fenster geschlossen"), ["unchanged"] = ("no visible effect", "keine sichtbare Wirkung"),
-        ["already"] = ("already in that state", "war schon so"), ["value_set"] = ("value set", "Wert gesetzt"),
-        ["unverifiable"] = ("not verifiable", "nicht prüfbar"), ["clipboard_changed"] = ("copied to clipboard", "in Zwischenablage kopiert"),
-        ["dialog_opened"] = ("dialog opened", "Dialog geöffnet"), ["menu_opened"] = ("menu opened", "Menü geöffnet"),
-        ["process_started"] = ("program started", "Programm gestartet"), ["closed"] = ("closed", "geschlossen"),
-        ["verified"] = ("all conditions met", "alle Bedingungen erfüllt"), ["verify_failed"] = ("conditions not met", "Bedingungen nicht erfüllt"),
-        ["sent"] = ("sent (unverified)", "gesendet (ungeprüft)"),
-        ["reacted"] = ("program reacted", "Programm hat reagiert"), ["silent"] = ("no reaction seen", "keine Reaktion erkannt"),
+        ["changed"] = "changed", ["window_opened"] = "window opened", ["window_closed"] = "window closed",
+        ["unchanged"] = "no visible effect", ["already"] = "already in that state", ["value_set"] = "value set",
+        ["unverifiable"] = "not verifiable", ["clipboard_changed"] = "copied to clipboard", ["dialog_opened"] = "dialog opened",
+        ["menu_opened"] = "menu opened", ["process_started"] = "program started", ["closed"] = "closed",
+        ["verified"] = "all conditions met", ["verify_failed"] = "conditions not met", ["sent"] = "sent (unverified)",
+        ["reacted"] = "program reacted", ["silent"] = "no reaction seen",
     };
 
     /// "ok" (green), "warn" (no visible effect, not verifiable) or "error" (red) for the badge colour.
     public static string Severity(bool ok, string effect) =>
         !ok || effect == "verify_failed" ? "error" : effect is "unchanged" or "unverifiable" or "silent" ? "warn" : "ok";
 
-    static readonly Dictionary<string, string> CodesDe = new()
+    public static string EffectLabel(string effect, string code)
     {
-        ["not_found"] = "nicht gefunden", ["ambiguous_target"] = "nicht eindeutig", ["blocked"] = "blockiert (Dialog offen)",
-        ["timeout"] = "Zeitüberschreitung", ["wait_timeout"] = "Wartezeit überschritten", ["bad_args"] = "ungültige Angaben",
-        ["not_allowed"] = "nicht erlaubt", ["window_not_found"] = "Fenster nicht gefunden", ["disabled"] = "deaktiviert",
-        ["menu_not_opened"] = "Menü nicht geöffnet", ["no_pattern"] = "Aktion nicht unterstützt", ["stale_ref"] = "Verweis veraltet",
-        ["occluded"] = "verdeckt", ["minimized"] = "minimiert", ["hung"] = "Programm reagiert nicht",
-        ["capture_failed"] = "Bild fehlgeschlagen", ["upstream_error"] = "cua-driver-Fehler", ["error"] = "unerwarteter Fehler",
-    };
-
-    public static string EffectLabel(string effect, string code, string lang)
-    {
-        if (effect == null)
-        {
-            if (code == null) return lang == "de" ? "erledigt" : "done";
-            if (lang == "de" && CodesDe.TryGetValue(code, out var cd)) return "Fehler: " + cd;
-            return (lang == "de" ? "Fehler: " : "error: ") + code;
-        }
-        return Effects.TryGetValue(effect, out var t) ? (lang == "de" ? t.de : t.en) : effect;
+        if (effect == null) return code == null ? "done" : "error: " + code;
+        return Effects.TryGetValue(effect, out var t) ? t : effect;
     }
 
-    static string Role(string role, string lang)
-    {
-        if (string.IsNullOrEmpty(role)) return lang == "de" ? "Element" : "element";
-        return lang == "de" && RolesDe.TryGetValue(role, out var d) ? d : role;
-    }
+    static string Role(string role) => string.IsNullOrEmpty(role) ? "element" : role;
 
-    static string Q(string s, string lang) => lang == "de" ? "„" + s + "“" : "\"" + s + "\"";
+    static string Q(string s) => "\"" + s + "\"";
 
     static string Short(string s, int max = 80)
     {
@@ -98,15 +65,13 @@ static class RecordText
         return true;
     }
 
-    /// Human caption of a step, e.g. Invoke Button "OK" / Klick auf Schaltfläche „OK“.
-    public static string Caption(string tool, JsonObject args, JsonObject result, string lang, bool showText, string windowTitle = null)
+    /// Human caption of a step, e.g. Invoke Button "OK".
+    public static string Caption(string tool, JsonObject args, JsonObject result, bool showText, string windowTitle = null)
     {
-        lang = NormLang(lang);
-        bool de = lang == "de";
         var t = result?["target"] as JsonObject;
         string tname = Short((string)t?["name"] ?? TargetName(args?["target"]));
-        string trole = Role((string)t?["role"] ?? (string)(args?["target"] as JsonObject)?["role"], lang);
-        string el = tname != "" ? trole + " " + Q(tname, lang) : trole;
+        string trole = Role((string)t?["role"] ?? (string)(args?["target"] as JsonObject)?["role"]);
+        string el = tname != "" ? trole + " " + Q(tname) : trole;
         string text = (string)args?["text"];
         bool secret = args?["secret"] is JsonValue sf && sf.TryGetValue<bool>(out var sb0) && sb0;
         bool shown = TextShown(args, result, showText);
@@ -116,51 +81,46 @@ static class RecordText
                 var action = (string)args?["action"] ?? "";
                 switch (action)
                 {
-                    case "invoke": return de ? "Klick auf " + el : "Invoke " + el;
-                    case "click": return de ? "Mausklick auf " + el : "Click " + el;
-                    case "toggle": return de ? el + " umgeschaltet" : "Toggle " + el;
-                    case "set_toggle":
-                        var st = (string)args?["state"] == "on";
-                        return de ? el + (st ? " eingeschaltet" : " ausgeschaltet") : (st ? "Turn on " : "Turn off ") + el;
-                    case "expand": return de ? el + " aufgeklappt" : "Expand " + el;
-                    case "collapse": return de ? el + " zugeklappt" : "Collapse " + el;
-                    case "select": return de ? el + " ausgewählt" : "Select " + el;
-                    case "focus": return de ? "Fokus auf " + el : "Focus " + el;
-                    case "scroll_into_view": return de ? el + " in Sicht gescrollt" : "Scroll " + el + " into view";
+                    case "invoke": return "Invoke " + el;
+                    case "click": return "Click " + el;
+                    case "toggle": return "Toggle " + el;
+                    case "set_toggle": return ((string)args?["state"] == "on" ? "Turn on " : "Turn off ") + el;
+                    case "expand": return "Expand " + el;
+                    case "collapse": return "Collapse " + el;
+                    case "select": return "Select " + el;
+                    case "focus": return "Focus " + el;
+                    case "scroll_into_view": return "Scroll " + el + " into view";
                     case "set_value":
-                        if (secret) return de ? "Geheimen Wert in " + el + " eingetragen" : "Enter a secret value into " + el;
-                        if (!shown) return de ? "Wert in " + el + " eingetragen (nicht angezeigt)" : "Enter a value into " + el + " (not shown)";
-                        return de ? el + " auf " + Q(Short(text ?? ""), lang) + " gesetzt" : "Set " + el + " to " + Q(Short(text ?? ""), lang);
+                        if (secret) return "Enter a secret value into " + el;
+                        if (!shown) return "Enter a value into " + el + " (not shown)";
+                        return "Set " + el + " to " + Q(Short(text ?? ""));
                     case "type":
-                        if (secret) return de ? "Geheimen Text in " + el + " getippt" : "Type secret text into " + el;
-                        if (!shown) return de ? "Text in " + el + " getippt (nicht angezeigt)" : "Type text into " + el + " (not shown)";
-                        return de ? Q(Short(text ?? ""), lang) + " in " + el + " getippt" : "Type " + Q(Short(text ?? ""), lang) + " into " + el;
-                    default: return (de ? "Aktion " : "Action ") + action + " " + el;
+                        if (secret) return "Type secret text into " + el;
+                        if (!shown) return "Type text into " + el + " (not shown)";
+                        return "Type " + Q(Short(text ?? "")) + " into " + el;
+                    default: return "Action " + action + " " + el;
                 }
             case "menu":
                 var path = args?["path"] is JsonArray pa ? string.Join(" › ", pa.Select(x => Short((string)x, 40))) : "";
                 if (args?["context"] != null)
                 {
                     var cn = Short(TargetName(args["context"]));
-                    var ce = cn != "" ? Q(cn, lang) : (de ? "Element" : "element");
-                    return de ? "Kontextmenü von " + ce + ": " + path : "Context menu of " + ce + ": " + path;
+                    return "Context menu of " + (cn != "" ? Q(cn) : "element") + ": " + path;
                 }
-                return (de ? "Menü: " : "Menu: ") + path;
+                return "Menu: " + path;
             case "close":
-                var title = Short((string)result?["window"]?["title"] ?? windowTitle ?? WindowName(args?["window"]));
-                return de ? "Fenster " + Q(title, lang) + " geschlossen" : "Close window " + Q(title, lang);
+                return "Close window " + Q(Short((string)result?["window"]?["title"] ?? windowTitle ?? WindowName(args?["window"])));
             case "launch":
-                return de ? "Programm " + Q(Short((string)args?["name"] ?? Path.GetFileName((string)args?["path"] ?? "")), lang) + " gestartet" : "Start program " + Q(Short((string)args?["name"] ?? Path.GetFileName((string)args?["path"] ?? "")), lang);
+                return "Start program " + Q(Short((string)args?["name"] ?? Path.GetFileName((string)args?["path"] ?? "")));
             case "verify":
                 int total = (result?["checks"] as JsonArray)?.Count ?? (args?["checks"] as JsonArray)?.Count ?? 0;
                 int failed = (int?)result?["failed"] ?? 0;
-                if (result == null) return de ? "Prüfung von " + total + " Bedingungen" : "Check of " + total + " conditions";
-                return de ? "Prüfung: " + (total - failed) + " von " + total + " Bedingungen erfüllt"
-                          : "Check: " + (total - failed) + " of " + total + " conditions met";
+                if (result == null) return "Check of " + total + " conditions";
+                return "Check: " + (total - failed) + " of " + total + " conditions met";
             case "kill":
-                return de ? "Gestartetes Programm beendet (pid " + args?["pid"] + ")" : "Terminate started program (pid " + args?["pid"] + ")";
+                return "Terminate started program (pid " + args?["pid"] + ")";
             default:
-                return (de ? "cua-driver: " : "cua-driver: ") + tool;
+                return "cua-driver: " + tool;
         }
     }
 
@@ -186,7 +146,9 @@ static class RecordText
         {
             if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
             char c = char.ToLowerInvariant(ch);
-            if (c == 'ß') { sb.Append("ss"); continue; }
+            // letters without a Unicode decomposition
+            var tr = c switch { '\u00DF' => "ss", '\u00E6' => "ae", '\u0153' => "oe", '\u00F8' => "o", '\u0142' => "l", '\u0111' => "d", _ => null };
+            if (tr != null) { sb.Append(tr); continue; }
             if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) sb.Append(c);
             else if (sb.Length > 0 && sb[^1] != '-') sb.Append('-');
             if (sb.Length >= 40) break;
@@ -214,20 +176,18 @@ static class RecordText
     };
 
     /// Self-contained HTML report (inline CSS, no script, images as relative files next to it). Light and dark.
-    public static string Html(string label, string lang, string started, string ended, string machine, IReadOnlyList<Step> steps)
+    public static string Html(string label, string started, string ended, string machine, IReadOnlyList<Step> steps)
     {
-        lang = NormLang(lang);
-        bool de = lang == "de";
         int errors = steps.Count(s => Severity(s.Ok, s.Effect) == "error"), warns = steps.Count(s => s.Ok && Severity(true, s.Effect) == "warn");
         var sb = new StringBuilder();
-        sb.Append("<!doctype html>\n<html lang=\"").Append(lang).Append("\">\n<head>\n<meta charset=\"utf-8\">\n")
+        sb.Append("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
           .Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
-          .Append(H(label != "" ? label : (de ? "Aufzeichnung" : "Recording"))).Append("</title>\n<style>\n").Append(Css).Append("</style>\n</head>\n<body>\n<div class=\"rec\">\n");
-        sb.Append("<header><h1>").Append(H(label != "" ? label : (de ? "Aufzeichnung" : "Recording"))).Append("</h1>\n<p class=\"meta\">")
-          .Append(H(machine)).Append(" · ").Append(H(started)).Append(ended != null ? " – " + H(ended) : de ? " · läuft" : " · running")
-          .Append("</p>\n<p class=\"sum\"><span class=\"pill\">").Append(steps.Count).Append(de ? " Schritte" : " steps").Append("</span>");
-        if (errors > 0) sb.Append(" <span class=\"pill error\">").Append(errors).Append(de ? " Fehler" : errors == 1 ? " error" : " errors").Append("</span>");
-        if (warns > 0) sb.Append(" <span class=\"pill warn\">").Append(warns).Append(de ? " ohne sichtbare Wirkung" : " without visible effect").Append("</span>");
+          .Append(H(label != "" ? label : "Recording")).Append("</title>\n<style>\n").Append(Css).Append("</style>\n</head>\n<body>\n<div class=\"rec\">\n");
+        sb.Append("<header><h1>").Append(H(label != "" ? label : "Recording")).Append("</h1>\n<p class=\"meta\">")
+          .Append(H(machine)).Append(" · ").Append(H(started)).Append(ended != null ? " – " + H(ended) : " · running")
+          .Append("</p>\n<p class=\"sum\"><span class=\"pill\">").Append(steps.Count).Append(" steps").Append("</span>");
+        if (errors > 0) sb.Append(" <span class=\"pill error\">").Append(errors).Append(errors == 1 ? " error" : " errors").Append("</span>");
+        if (warns > 0) sb.Append(" <span class=\"pill warn\">").Append(warns).Append(" without visible effect").Append("</span>");
         sb.Append("</p>\n");
         if (steps.Count > 0)
         {
@@ -238,7 +198,7 @@ static class RecordText
             sb.Append("</nav>\n");
         }
         sb.Append("</header>\n");
-        if (steps.Count == 0) sb.Append("<p class=\"empty\">").Append(de ? "Noch keine Schritte aufgezeichnet." : "No steps recorded yet.").Append("</p>\n");
+        if (steps.Count == 0) sb.Append("<p class=\"empty\">").Append("No steps recorded yet.").Append("</p>\n");
         foreach (var s in steps)
         {
             var sev = Severity(s.Ok, s.Effect);
@@ -248,7 +208,7 @@ static class RecordText
             if (s.Ms > 0) sb.Append(" · ").Append(s.Ms.ToString(CultureInfo.InvariantCulture)).Append(" ms");
             if (!string.IsNullOrEmpty(s.Window)) sb.Append(" · ").Append(H(s.Window));
             if (!string.IsNullOrEmpty(s.Process)) sb.Append(" <span class=\"proc\">").Append(H(s.Process)).Append("</span>");
-            sb.Append("</p></div><span class=\"badge ").Append(sev).Append("\">").Append(H(EffectLabel(s.Effect, s.Ok ? null : s.Code ?? "error", lang))).Append("</span></div>\n");
+            sb.Append("</p></div><span class=\"badge ").Append(sev).Append("\">").Append(H(EffectLabel(s.Effect, s.Ok ? null : s.Code ?? "error"))).Append("</span></div>\n");
             if (!s.Ok && !string.IsNullOrEmpty(s.Error)) sb.Append("<p class=\"err\">").Append(H(s.Error)).Append("</p>\n");
             if (!string.IsNullOrEmpty(s.Note)) sb.Append("<p class=\"note\">").Append(H(s.Note)).Append("</p>\n");
             if (s.Before != null || s.After != null)
@@ -258,17 +218,16 @@ static class RecordText
                 {
                     sb.Append("<figure><figcaption>").Append(cap).Append("</figcaption>");
                     if (file != null) sb.Append("<a href=\"").Append(H(file)).Append("\"><img loading=\"lazy\" src=\"").Append(H(file)).Append("\" alt=\"").Append(H(cap + ": " + s.Caption)).Append("\"></a>");
-                    else sb.Append("<div class=\"noimg\">").Append(de ? "kein Bild" : "no image").Append("</div>");
+                    else sb.Append("<div class=\"noimg\">").Append("no image").Append("</div>");
                     sb.Append("</figure>");
                 }
-                fig(s.Before, de ? "Vorher" : "Before");
-                fig(s.After, de ? "Nachher" : "After");
+                fig(s.Before, "Before");
+                fig(s.After, "After");
                 sb.Append("</div>\n");
             }
             sb.Append("</section>\n");
         }
-        sb.Append("<footer>").Append(de ? "Aufgezeichnet mit cua-kraft. Rahmen im Vorher-Bild: Ziel der Aktion; schwarze Fläche: geschwärzte Eingabe."
-                                         : "Recorded with cua-kraft. Frame in the before image: target of the action; black box: redacted input.")
+        sb.Append("<footer>").Append("Recorded with cua-kraft. Frame in the before image: target of the action; black box: redacted input.")
           .Append("</footer>\n</div>\n</body>\n</html>\n");
         return sb.ToString();
     }
@@ -277,16 +236,15 @@ static class RecordText
     /// Text from other programs (window and element names) as Markdown text: no raw HTML for viewers that render it.
     static string Md(string s) => (s ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
-    public static string Markdown(string label, string lang, string started, IReadOnlyList<Step> steps)
+    public static string Markdown(string label, string started, IReadOnlyList<Step> steps)
     {
-        bool de = NormLang(lang) == "de";
         var sb = new StringBuilder();
-        sb.Append("# ").Append(Md(label != "" ? label : de ? "Aufzeichnung" : "Recording")).Append("\n\n")
-          .Append(de ? "Beginn: " : "Started: ").Append(started).Append(", ").Append(steps.Count).Append(de ? " Schritte\n\n" : " steps\n\n");
+        sb.Append("# ").Append(Md(label != "" ? label : "Recording")).Append("\n\n")
+          .Append("Started: ").Append(started).Append(", ").Append(steps.Count).Append(" steps\n\n");
         foreach (var s in steps)
         {
             sb.Append("## ").Append(s.N).Append(". ").Append(Md(s.Caption)).Append("\n\n")
-              .Append(s.Time).Append(", ").Append(EffectLabel(s.Effect, s.Ok ? null : s.Code ?? "error", de ? "de" : "en")).Append("\n\n");
+              .Append(s.Time).Append(", ").Append(EffectLabel(s.Effect, s.Ok ? null : s.Code ?? "error")).Append("\n\n");
             if (!s.Ok && !string.IsNullOrEmpty(s.Error)) sb.Append("> ").Append(Md(s.Error.Replace("\n", " "))).Append("\n\n");
             var img = s.After ?? s.Before;
             if (img != null) sb.Append("![").Append(s.N).Append(". ").Append(Md(s.Caption).Replace("]", ")")).Append("](").Append(img).Append(")\n\n");

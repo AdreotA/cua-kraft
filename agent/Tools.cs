@@ -17,7 +17,7 @@ static partial class Tools
         "unchanged; the kraft allowlist does NOT apply to them. Exception: desktop x/y without capture_id are always treated " +
         "as real screen pixels (even after a downscaled get_desktop_state; coordinates from such an image only with capture_id).";
 
-    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "verify", "batch", "close", "launch", "kill", "screenshot", "probe", "record" };
+    public static readonly HashSet<string> CoreNames = new() { "windows", "read", "find", "act", "menu", "wait", "verify", "batch", "close", "launch", "kill", "screenshot", "record" };
     /// Core tools and tools from agent/ext (IKraftTool)
     public static bool Own(string name) => CoreNames.Contains(name) || Extensions.Tools.ContainsKey(name);
 
@@ -182,7 +182,6 @@ static partial class Tools
             "status, list: running / recent recordings. Secret input is never shown and its field is blacked out in the after image. " +
             "The report is rewritten after every step; a recording survives an agent restart.",
             Obj(("action", T("string", "start | stop | status | list")), ("label", T("string", "start: title of the recording, also part of the folder name")),
-                ("lang", T("string", "start: en (default) or de, language of captions and report")),
                 ("images", T("string", "start: both (default) | after | none")),
                 ("show_text", T("boolean", "start: show typed/set text in captions (default true; never for secret input or password fields)")),
                 ("max_steps", T("integer", "start: default 300, max 1000"))), "action"),
@@ -247,7 +246,6 @@ static partial class Tools
         "close" => Uia.Close(a),
         "launch" => Server.Launch(a),
         "kill" => Server.Kill(a),
-        "probe" => Uia.Probe(a),
         "screenshot" => Capture.Run(a),
         "record" => Recorder.Tool(a),
         _ when Extensions.Tools.TryGetValue(name, out var x) => x.Run(a),

@@ -29,7 +29,7 @@ static class Recorder
 
     class Session
     {
-        public string Id, Dir, Label = "", Lang = "en", Images = "both", Started, Ended;
+        public string Id, Dir, Label = "", Images = "both", Started, Ended;
         public bool ShowText = true;
         public int MaxSteps = 300, Steps;
         public List<JsonObject> Entries = new();
@@ -99,7 +99,7 @@ static class Recorder
             Directory.CreateDirectory(dir);
             cur = new Session
             {
-                Id = id, Dir = dir, Label = label, Lang = RecordText.NormLang(a.Str("lang")), Images = images,
+                Id = id, Dir = dir, Label = label, Images = images,
                 ShowText = a.Bool("show_text", true), MaxSteps = Math.Clamp(a.Int("max_steps", 300), 1, 1000),
                 Started = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             };
@@ -178,13 +178,12 @@ static class Recorder
         Bitmap before = null;
         Native.RECT beforeRc = default;
         bool check = RecordText.Checks.Contains(name);
-        if (s.Images == "both" && w != null && !check) before = Grab(w.H, out beforeRc, notes, s.Lang, "before");
+        if (s.Images == "both" && w != null && !check) before = Grab(w.H, out beforeRc, notes, "before");
         // scrub right away: the action may close the window, and with it the record of where its secret field is
         if (before != null && !ScrubSecrets(before, beforeRc, s))
         {
             before.Dispose(); before = null;
-            notes.Add(s.Lang == "de" ? "Vorher-Bild weggelassen: enthält eine geheime Eingabe an unbekannter Stelle"
-                                     : "before image omitted: contains secret input at an unknown position");
+            notes.Add("before image omitted: contains secret input at an unknown position");
         }
         Uia.LastTargetRect = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -211,14 +210,13 @@ static class Recorder
                 if (afterH != IntPtr.Zero)
                 {
                     Thread.Sleep(150);   // let the window finish painting after the verified effect
-                    after = Grab(afterH, out afterRc, notes, s.Lang, "after");
+                    after = Grab(afterH, out afterRc, notes, "after");
                 }
             }
             if (after != null && !ScrubSecrets(after, afterRc, s))
             {
                 after.Dispose(); after = null;
-                notes.Add(s.Lang == "de" ? "Nachher-Bild weggelassen: enthält eine geheime Eingabe an unbekannter Stelle"
-                                         : "after image omitted: contains secret input at an unknown position");
+                notes.Add("after image omitted: contains secret input at an unknown position");
             }
             if (target != null && !check)
             {
@@ -258,7 +256,7 @@ static class Recorder
             if (s == null) return;
             int n = ++s.Steps;
             if (n > s.MaxSteps) { SaveActive(); return; }
-            var notes = new List<string> { s.Lang == "de" ? "an cua-driver durchgereicht, ohne Bilder" : "passed through to cua-driver, no images" };
+            var notes = new List<string> { "passed through to cua-driver, no images" };
             var e = Entry(s, n, name, args ?? new JsonObject(), isError ? null : new JsonObject(), isError ? new ToolError("upstream_error", "") : null, null, ms, null, null, notes);
             e["passthrough"] = true;
             s.Entries.Add(e);
@@ -279,7 +277,7 @@ static class Recorder
         var o = new JsonObject
         {
             ["step"] = n, ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["timestamp"] = DateTime.Now.ToString("o"),
-            ["tool"] = tool, ["caption"] = RecordText.Caption(tool, args, res, s.Lang, s.ShowText, w?.Title),
+            ["tool"] = tool, ["caption"] = RecordText.Caption(tool, args, res, s.ShowText, w?.Title),
             ["ok"] = err == null, ["ms"] = ms, ["arguments"] = shownArgs,
         };
         if (res?["effect"] is JsonNode ef) o["effect"] = ef.DeepClone();
@@ -317,7 +315,7 @@ static class Recorder
 
     // ------------------------------------------------------------ Images
 
-    static Bitmap Grab(IntPtr h, out Native.RECT rc, List<string> notes, string lang, string which)
+    static Bitmap Grab(IntPtr h, out Native.RECT rc, List<string> notes, string which)
     {
         rc = default;
         try
@@ -326,13 +324,13 @@ static class Recorder
         }
         catch (ToolError e)
         {
-            notes.Add((lang == "de" ? (which == "before" ? "kein Vorher-Bild: " : "kein Nachher-Bild: ") : "no " + which + " image: ") + e.Code);
+            notes.Add("no " + which + " image: " + e.Code);
             return null;
         }
         catch (Exception e)
         {
             Log.Write("record capture: " + e.GetType().Name + ": " + e.Message);
-            notes.Add(lang == "de" ? "Bild fehlgeschlagen" : "capture failed");
+            notes.Add("capture failed");
             return null;
         }
     }
@@ -467,11 +465,11 @@ static class Recorder
     {
         var steps = s.Entries.Select(RecordText.StepFrom).ToList();
         File.WriteAllText(Path.Combine(s.Dir, "index.html"),
-            RecordText.Html(s.Label, s.Lang, s.Started, s.Ended, Environment.MachineName, steps), new System.Text.UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(s.Dir, "steps.md"), RecordText.Markdown(s.Label, s.Lang, s.Started, steps), new System.Text.UTF8Encoding(false));
+            RecordText.Html(s.Label, s.Started, s.Ended, Environment.MachineName, steps), new System.Text.UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(s.Dir, "steps.md"), RecordText.Markdown(s.Label, s.Started, steps), new System.Text.UTF8Encoding(false));
         var doc = new JsonObject
         {
-            ["session"] = s.Id, ["label"] = s.Label, ["lang"] = s.Lang, ["started"] = s.Started, ["ended"] = s.Ended,
+            ["session"] = s.Id, ["label"] = s.Label, ["started"] = s.Started, ["ended"] = s.Ended,
             ["machine"] = Environment.MachineName, ["kraft"] = Server.Version,
             ["steps"] = new JsonArray(s.Entries.Select(e => (JsonNode)e.DeepClone()).ToArray()),
         };
@@ -483,7 +481,7 @@ static class Recorder
         if (cur == null) return;
         var o = new JsonObject
         {
-            ["session"] = cur.Id, ["label"] = cur.Label, ["lang"] = cur.Lang, ["images"] = cur.Images, ["show_text"] = cur.ShowText,
+            ["session"] = cur.Id, ["label"] = cur.Label, ["images"] = cur.Images, ["show_text"] = cur.ShowText,
             ["max_steps"] = cur.MaxSteps, ["steps"] = cur.Steps, ["started"] = cur.Started,
             // positions only, never values
             ["secret_fields"] = new JsonArray(cur.Secrets.Select(f => (JsonNode)new JsonObject
@@ -511,7 +509,7 @@ static class Recorder
             if (!Directory.Exists(dir)) return;
             var s = new Session
             {
-                Id = id, Dir = dir, Label = (string)o["label"] ?? "", Lang = RecordText.NormLang((string)o["lang"]),
+                Id = id, Dir = dir, Label = (string)o["label"] ?? "",
                 Images = (string)o["images"] ?? "both", ShowText = (bool?)o["show_text"] ?? true,
                 MaxSteps = (int?)o["max_steps"] ?? 300, Steps = (int?)o["steps"] ?? 0, Started = (string)o["started"] ?? "",
             };

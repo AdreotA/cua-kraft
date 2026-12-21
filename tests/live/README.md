@@ -16,7 +16,8 @@ Prerequisites in the instance's configuration: `allow` `msedge.exe`, `rundll32.e
 `"netdrive": ["C:\\Windows\\System32\\rundll32.exe", "shell32.dll,SHHelpShortcuts_RunDLL", "Connect"]`; for the wizard part
 `examples/config.d/60-installer.json` (restart the agent after config changes). Programs are opened by a one-off scheduled
 task in the interactive session of the SSH user (`open-user.ps1`); all input goes through kraft in the background.
-The dialog names (`Netzlaufwerk verbinden`, `Ordner`) are those of a German Windows.
+Targets are addressed by automation id, role and position, so the tests do not depend on the Windows display language
+(the folder box of the network drive dialog is the second combo box, after the drive letter).
 
 ## Lists, combo box, menu (`lists_combo_menu.py`)
 
@@ -36,7 +37,7 @@ scope), drop-down list (`set_value` notifies the program, same entry again is `a
 `menu` (entries of one menu, child process window, `blocked` by a modal box, question answered with "No").
 Nothing is written; the question box is always answered with "No".
 
-## Findings of 0.6.2 (`befunde_062.py`)
+## Findings of 0.6.2 (`findings_062.py`)
 
 The same `win32_testwindow.ps1` (now 1024x740 at 0,0, so that it fits a 1024x768 screen) has further controls on the
 right; every reaction of the program is written into static #1190 ("react") and read back from there; #1191 shows the
@@ -48,7 +49,7 @@ handled), list box #1700 (2000 entries), buttons "Start" #1800 / "Delayed OK" #1
 window as above (the script takes `-Late` for the late process), then:
 
 ```
-tests/live/befunde_062.py <kraft-host>
+tests/live/findings_062.py <kraft-host>
 ```
 
 17 checks: `set_value` on date/time pickers (the program receives `DTN_DATETIMECHANGE`) and `bad_args`, tab selection,
@@ -75,9 +76,9 @@ tests/live/window_border.py <kraft-host> '{"process":"powershell.exe"}' '{"proce
 Exit code = number of failed checks; reads only. Measured 30.11.2026: test window, MMC and Edge each 0 failed.
 
 
-## Findings of 0.7.0 (`befunde_070.py`, `web_dialog.py`)
+## Findings of 0.7.0 (`findings_070.py`, `web_dialog.py`)
 
-`befunde_070.py <kraft-host>` uses the test window above (new: button "Copy" #1803, button "Busy" #1804, rich edit #1805):
+`findings_070.py <kraft-host>` uses the test window above (new: button "Copy" #1803, button "Busy" #1804, rich edit #1805):
 list view rows beyond `max_children` (`rows_total`), native row search without `within`, `clipboard_changed`, waiting for a
 busy window instead of `app_hung`, `set_value` into a rich edit, `blocked` while a modal box is open, `active_tab` on
 `not_found`. `web_dialog.py <kraft-host>` needs `web_dialog.html` open in a Chromium browser that renders in the background

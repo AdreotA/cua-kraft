@@ -4,7 +4,7 @@
   tests/live/web_installer_dialog.py <kraft-host> --ssh user@address [--key ~/.ssh/key] [--only edge,msi,netdrive]
 
 1. edge      Edge certificate warning page (self-signed.badssl.com): web content is found on the FIRST access,
-             "Erweitert"/"Advanced" (aid details-button) can be invoked, set_value into a web field stays in the background.
+             "Advanced" (aid details-button) can be invoked, set_value into a web field stays in the background.
 2. msi       Elevated MSI wizard (tests/live/msi, built once on the target with build-msi.ps1): without the installer
              profile kraft names the missing process (hidden_matches); with it the wizard is operated to the end and
              the product is uninstalled again.
@@ -91,15 +91,15 @@ def test_edge(t):
     check("edge: invoke details-button", r.get("effect") in ("changed", "window_opened"), f"{r.get('method')} {r.get('effect') or r.get('error')}")
     r = t.k("find", {"window": win, "target": {"aid": "proceed-link"}})
     check("edge: proceed link appeared", r.get("count") == 1)
-    page = "data:text/html,<title>kraftform</title><input%20aria-label=Testfeld>"
+    page = "data:text/html,<title>kraftform</title><input%20aria-label=Testfield>"
     t.open_user("msedge", f"{edge_args} {page}")
     time.sleep(4)
     w2 = {"process": "msedge.exe", "title_contains": "kraftform"}
-    r = t.k("act", {"window": w2, "target": {"role": "Edit", "name": "Testfeld"}, "action": "set_value", "text": "kraft live"})
+    r = t.k("act", {"window": w2, "target": {"role": "Edit", "name": "Testfield"}, "action": "set_value", "text": "kraft live"})
     check("edge: set_value into a web field", r.get("effect") == "changed" and r.get("target", {}).get("value") == "kraft live",
           f"{r.get('method')} {r.get('effect') or r.get('error')}")
     check("edge: set_value did not change the foreground", "foreground_changed" not in r)
-    r = t.k("act", {"window": w2, "target": {"role": "Edit", "name": "Testfeld"}, "action": "type", "text": "x"})
+    r = t.k("act", {"window": w2, "target": {"role": "Edit", "name": "Testfield"}, "action": "type", "text": "x"})
     check("edge: type refuses web content (would need the foreground)", r.get("code") == "no_pattern")
     for h in t.hwnds("msedge.exe"):
         if h not in before:
@@ -153,8 +153,6 @@ def test_msi(t):
 
 
 def test_netdrive(t):
-    title = {"title": "Netzlaufwerk verbinden"}
-
     def fresh():
         for h, wi in t.hwnds("rundll32.exe").items():
             if wi.get("class") == "NativeHWNDHost":
@@ -182,7 +180,7 @@ def test_netdrive(t):
           r.get("effect") == "unchanged" and r.get("value_set") is True and r.get("reacted") is False
           and "hint" in r and finish_enabled(t, title) is False, f"{r.get('effect')} {r.get('hint', '')[:60]}")
     title = fresh()
-    r = t.k("act", {"window": title, "target": {"role": "ComboBox", "name_contains": "Ordner"}, "action": "type", "text": unc})
+    r = t.k("act", {"window": title, "target": {"role": "ComboBox", "index": 1}, "action": "type", "text": unc})
     check("netdrive: type into the combo box", r.get("effect") == "changed" and r.get("target", {}).get("value") == unc, f"{r.get('method')} {r.get('effect') or r.get('error')}")
     check("netdrive: Finish enabled after type", finish_enabled(t, title) is True)
     check("netdrive: no foreground change by set_value/type", "foreground_changed" not in r)

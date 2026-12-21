@@ -8,7 +8,7 @@
 #   Static "Suffix for name:" left of Edit #1152, help text Static right of it, created between them (tab order)
 #   Menu "Actions": "Trigger..." (question box Yes/No; Yes writes "triggered <row>" into #1180), "Configure..." (starts a
 #   second process of this script with -Child: window "Test configurator"), "Info" (modal message box)
-# Added for tests/live/befunde_062.py (all reactions write fixed text into Static #1190 "react"):
+# Added for tests/live/findings_062.py (all reactions write fixed text into Static #1190 "react"):
 #   DateTimePicker #1300 (date) and #1301 (time), start value 2026-01-15 10:00:00; DTN_DATETIMECHANGE -> "date 1300 = ..." / "time 1301 = ..."
 #   Tab control #1400 (plain child, no property sheet) "General", "Network", "Extras"; TCN_SELCHANGE -> "tab = <name>"
 #   ComboBox #1500 (editable, CBS_DROPDOWN): CBN_SELCHANGE -> "combo1500 sel = ..", CBN_EDITCHANGE -> "combo1500 edit = .."
@@ -317,7 +317,7 @@ public static class KraftTestWindow
             Ctl("Static", "Suffix for name:", 0, 330, 240, 110, 18, 1150);
             Ctl("Static", "The suffix is added to the account name", 0, 560, 236, 180, 34, 1151);
             Ctl("Edit", "", WS_TABSTOP | 0x80 /* ES_AUTOHSCROLL */, 445, 238, 105, 22, 1152);
-            // ---- controls for befunde_062.py (right of / below the old ones)
+            // ---- controls for findings_062.py (right of / below the old ones)
             react = Ctl("Static", "react", 0, 10, 372, 700, 18, 1190);
             codesStatic = Ctl("Static", "", 0, 10, 392, 700, 18, 1191);   // notification codes of list view #1600 (diagnostics)
             var d1 = Ctl("SysDateTimePick32", "", WS_TABSTOP | 0x0 /* DTS_SHORTDATEFORMAT */, 740, 10, 140, 24, 1300);

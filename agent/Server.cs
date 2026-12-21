@@ -401,7 +401,7 @@ static class Server
         long? exitedAtMs = null;
         while (!dl.Over)
         {
-            Thread.Sleep(Decide.WaitPollMs(dl.Ms));
+            WinEvents.Sleep(Decide.WaitPollMs(dl.Ms));   // wakes as soon as a top-level window is created or shown
             Wins.PollDiff(beforeWins, before, out var opened, out _);
             var fresh = opened.Where(x => !x.IsMenu).ToList();
             bool exited;

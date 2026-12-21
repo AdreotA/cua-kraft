@@ -23,12 +23,14 @@ static partial class Uia
         bool gone = a.Bool("gone", false);
         bool? wantEnabled = a["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) ? eb : null;
         int polls = 0;
+        using var evh = new WinEvents.Holder();   // wake on window events and on object events of the watched program
         while (true)
         {
             polls++;
             Win w = null;
             ToolError err = null;
             try { w = Wins.Resolve(a["window"]); } catch (ToolError te) { err = te; }
+            if (w != null && a["element"] != null) evh.Follow(w.Pid);
             if (a["element"] == null)
             {
                 if (!gone && w != null)
@@ -84,7 +86,7 @@ static partial class Uia
             if (dl.Over)
                 throw new ToolError("wait_timeout", "Condition not met after " + tmo + " ms",
                     new JsonObject { ["windows_now"] = Wins.Listing(Wins.All(), 12), ["polls"] = polls });
-            Thread.Sleep(Decide.WaitPollMs(dl.Ms));
+            WinEvents.Sleep(Decide.WaitPollMs(dl.Ms));
         }
     }
 
@@ -139,6 +141,7 @@ static partial class Uia
         var dl = new Deadline(tmo);
         long lastSig = -1000;
         int polls = 0;
+        using var evh = new WinEvents.Holder();   // wake on window events and on object events of the watched program
         while (true)
         {
             polls++;
@@ -148,6 +151,7 @@ static partial class Uia
             if (a["window"] != null)
             {
                 try { w = Wins.Resolve(a["window"]); } catch (ToolError te) { werr = te; }
+                if (w != null && (needSig || conds.Any(x => x.kind == "element"))) evh.Follow(w.Pid);
                 if (w != null) wResponsive = Native.Responsive(w.H, 500);
                 if (sig0 == null && needSig && w != null && wResponsive) sig0 = Signature(w.H);
             }
@@ -277,7 +281,7 @@ static partial class Uia
             if (dl.Over)
                 throw new ToolError("wait_timeout", "None of the " + conds.Count + " conditions were met after " + tmo + " ms",
                     new JsonObject { ["windows_now"] = Wins.Listing(Wins.All(), 12), ["polls"] = polls });
-            Thread.Sleep(Decide.WaitPollMs(dl.Ms));
+            WinEvents.Sleep(Decide.WaitPollMs(dl.Ms));
         }
     }
 

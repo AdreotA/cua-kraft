@@ -1,0 +1,84 @@
+using Kraft;
+using Xunit;
+
+namespace Kraft.Tests;
+
+/// Event-driven verification, verify as boolean, batched web containers.
+public class SpeedTests
+{
+    [Theory]
+    [InlineData(null, true, "full")]
+    [InlineData(null, false, "none")]
+    [InlineData("fast", null, "fast")]
+    [InlineData(null, null, "full")]
+    [InlineData("bogus", null, null)]
+    public void ParseVerifyArg_accepts_strings_and_booleans(string str, bool? flag, string expected)
+    {
+        Assert.Equal(expected, Decide.ParseVerifyArg(str, flag));
+    }
+
+    [Fact]
+    public void Quiet_exit_only_in_fast_mode()
+    {
+        // full must keep waiting its whole budget: a delayed reaction without any event before it is not missed
+        Assert.Equal(0, Decide.QuietMs("full"));
+        Assert.Equal(0, Decide.QuietMs("none"));
+        Assert.True(Decide.QuietMs("fast") > 0);
+        Assert.True(Decide.QuietMs("fast") < 2500);
+    }
+
+    [Theory]
+    [InlineData(300, long.MaxValue, 300, 250, true)]    // nothing at all happened for longer than the quiet time
+    [InlineData(100, long.MaxValue, 100, 250, false)]   // too soon after the action
+    [InlineData(600, 100, 600, 250, false)]             // the program raised an event 100 ms ago
+    [InlineData(600, 600, 50, 250, false)]              // a window appeared or was activated 50 ms ago
+    [InlineData(900, 300, 300, 250, true)]              // a burst that settled 300 ms ago
+    [InlineData(900, long.MaxValue, 900, 0, false)]     // quiet exit disabled
+    public void QuietEnough_needs_silence_from_program_and_windows(long elapsed, long sinceProc, long sinceWin, int quiet, bool expected)
+    {
+        Assert.Equal(expected, Decide.QuietEnough(elapsed, sinceProc, sinceWin, quiet));
+    }
+
+    [Fact]
+    public void Fast_mode_keeps_signature_walks_short()
+    {
+        Assert.True(Decide.SigBudgetMs("fast") < Decide.SigBudgetMs("full"));
+        Assert.Equal(1200, Decide.SigBudgetMs("full"));
+    }
+
+    [Fact]
+    public void Event_settle_is_short()
+    {
+        Assert.InRange(Decide.EventSettleMs, 10, 100);
+    }
+
+    [Theory]
+    [InlineData("Group", true)]
+    [InlineData("Document", true)]
+    [InlineData("Custom", true)]
+    [InlineData("List", false)]
+    [InlineData("Table", false)]
+    [InlineData("DataGrid", false)]
+    [InlineData("Tree", false)]
+    [InlineData("TreeItem", false)]
+    public void Web_container_batching_never_fetches_lists_whole(string role, bool expected)
+    {
+        Assert.Equal(expected, Decide.BatchDocChildrenRole(role));
+    }
+
+    [Theory]
+    [InlineData("MenuItem", "MenuBar", false, 3, true)]      // no submenu
+    [InlineData("MenuItem", "MenuBar", false, 0, false)]     // collapsed submenu: has children
+    [InlineData("MenuItem", "MenuBar", false, -1, false)]    // state unknown (lean cache)
+    [InlineData("Button", "TitleBar", false, -1, true)]
+    [InlineData("Button", "ToolBar", false, -1, false)]
+    [InlineData("CheckBox", "Group", true, -1, true)]
+    [InlineData("RadioButton", "Group", true, -1, true)]
+    [InlineData("CheckBox", "Pane", false, -1, false)]       // outside web content: WPF check boxes may hold content
+    [InlineData("Button", "Group", true, -1, false)]         // web buttons can contain images/text
+    [InlineData("Edit", "Group", true, -1, false)]
+    public void Context_leaves_are_only_certain_ones(string role, string parent, bool inDoc, int expand, bool expected)
+    {
+        Assert.Equal(expected, Decide.IsLeafInContext(role, parent, inDoc, expand));
+    }
+}

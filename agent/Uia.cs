@@ -28,7 +28,7 @@ class Node
     public IUIAutomationElement E;
     public int Depth, Parent = -1;
     public List<int> Kids = new();
-    public bool More, Pending, DepthCut, InDoc;
+    public bool More, Pending, DepthCut, InDoc, NativeRows;
     public string Id, Err;
 }
 
@@ -273,13 +273,25 @@ static partial class Uia
 
     // ------------------------------------------------------------ bounded traversal (breadth-first)
 
+    /// The list is a Win32 list view with more rows than a walk shows (kidMax): Read then prints all its rows natively.
+    static bool NativeListLarger(IUIAutomationElement list, int kidMax)
+    {
+        var h = NativeHwnd(list);
+        return h != IntPtr.Zero && Native.Class(h) == "SysListView32"
+            && Native.TrySend(h, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var n) && (int)(long)n > kidMax;
+    }
+
+    /// Web content: fetch the children of page containers in one call (see Decide.BatchDocChildrenRole).
+    static bool DocBatchDefault = true;
+
     static List<Node> Walk(IUIAutomationElement root, int maxEl, int maxDepth, int maxKids, int offset, Deadline dl,
                            out string trunc, Func<IUIAutomationElement, bool> stopAt = null, Func<IUIAutomationElement, bool> noDescend = null,
                            IUIAutomationTreeWalker tw = null, Func<IUIAutomationElement, int> kidsOf = null,
-                           IUIAutomationCacheRequest cache = null)
+                           IUIAutomationCacheRequest cache = null, bool? batchDoc = null, Func<IUIAutomationElement, bool> rowsNative = null)
     {
         tw ??= walker;
         var cReq = cache ?? cr;
+        bool docBatch = batchDoc ?? DocBatchDefault;   // every walk (read, search, signature, menus) unless a caller says otherwise
         var nodes = new List<Node> { new() { E = root, Depth = 0, InDoc = Role(root) == "Document" } };
         var q = new Queue<int>();
         q.Enqueue(0);
@@ -291,11 +303,16 @@ static partial class Uia
             if (n.Depth >= maxDepth) { n.DepthCut = true; continue; }
             if (i > 0 && noDescend != null && noDescend(n.E)) { n.Pending = true; continue; }
             var role = Role(n.E);
-            if (i > 0 && tw != rawWalker && Decide.IsLeafElement(role, S(n.E, P_Cls))) continue;
+            if (i > 0 && tw != rawWalker && (Decide.IsLeafElement(role, S(n.E, P_Cls))
+                || Decide.IsLeafInContext(role, Role(nodes[n.Parent].E), n.InDoc, I(n.E, P_Expand)))) continue;
+            // a row of a list whose rows are all read natively: its cells add nothing
+            if (i > 0 && nodes[n.Parent].NativeRows && role is "ListItem" or "DataItem") continue;
+            if (rowsNative != null && rowsNative(n.E)) n.NativeRows = true;
             if (dl.Over) { trunc = "time"; n.Pending = true; break; }
             int k = 0, skip = i == 0 ? offset : 0, kidMax = kidsOf?.Invoke(n.E) ?? maxKids;
             bool childInDoc = n.InDoc || role == "Document";
-            if (tw == walker && !n.InDoc && skip == 0 && Decide.BatchChildrenRole(role) && kidsCache.TryGetValue(cReq, out var kReq))
+            if (tw == walker && skip == 0 && (n.InDoc || role == "Document" ? docBatch && Decide.BatchDocChildrenRole(role) : Decide.BatchChildrenRole(role))
+                && kidsCache.TryGetValue(cReq, out var kReq))
             {
                 IUIAutomationElementArray arr;
                 try { arr = n.E.BuildUpdatedCache(kReq).GetCachedChildren(); }
@@ -372,12 +389,20 @@ static partial class Uia
         IUIAutomationElement root;
         bool whole = a["within"] == null;
         bool web = whole && WebRoots(w, dl, cache: crSearch).Count > 0;   // Chromium: switch on web content accessibility first
+        long tWeb = dl.Ms;
         if (whole) root = Root(w);
         else root = One(w, a["within"], dl, out _, collectHints: true);
+        long tRoot = dl.Ms;
         var nodes = Walk(root, maxEl, maxDepth, maxKids, offset, dl, out var trunc, tw: a.Str("view") == "raw" ? rawWalker : walker,
             // A dialog has its controls as direct children, easily more than 40 (the tab control of a property sheet comes
             // after the fields of the page and was missing without a word): the default limit is meant for lists.
-            kidsOf: a["max_children"] != null ? null : e => Decide.DefaultKids(Role(e), I(e, P_Hwnd, 0) != 0, maxKids));
+            kidsOf: a["max_children"] != null ? null : e => Decide.DefaultKids(Role(e), I(e, P_Hwnd, 0) != 0, maxKids),
+            batchDoc: a.Bool("_doc_batch", DocBatchDefault),
+            // Win32 list view with more rows than UIA will show: all rows with all columns follow natively below the list,
+            // so the cells of the UIA rows are not walked (each cell costs a slow proxy call: 4 s for 36 rows of a
+            // service list, cut off by time, against about 1 s)
+            rowsNative: a.Bool("cells", false) ? null : e => Role(e) == "List" && NativeListLarger(e, maxKids));
+        long tWalk = dl.Ms;
         bool compact = a.Bool("compact", false);
         int rawCount = nodes.Count;
         // Pre-compute layout labels against the full sibling list before compact filtering drops sibling Text containers.
@@ -573,9 +598,19 @@ static partial class Uia
         }
         if (nativeRows > 0) res["native_rows"] = nativeRows;
         if (rowsTotal >= 0) res["rows_total"] = rowsTotal;
+        res["t"] = new JsonObject { ["web_roots"] = tWeb, ["root"] = tRoot - tWeb, ["walk"] = tWalk - tRoot, ["render"] = dl.Ms - tWalk };
         var hints = new List<string>();
         if (whole && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w))
         {
+            if (!a.Bool("_woken", false) && WakeForWeb(w))
+            {
+                // the display was off: Chromium counts every window as occluded then and hides the page. Read once more.
+                var again = (JsonObject)a.DeepClone();
+                again["_woken"] = true;
+                var r2 = Read(again);
+                r2["display_woken"] = true;
+                return r2;
+            }
             res["web_content"] = "none";
             hints.Add(WebEmptyHint);
         }
@@ -1379,6 +1414,14 @@ static partial class Uia
         if (found.Count > max) trunc = "max";
         var fr = new JsonObject { ["window"] = w.ToJson(), ["count"] = arr.Count, ["matches"] = arr, ["truncated"] = trunc, ["ms"] = dl.Ms };
         if (trunc == "max") fr["hint"] = "more than " + max + " elements match: raise max or make the selector more specific";
+        if (arr.Count == 0 && WebEmpty(w) && !a.Bool("_woken", false) && WakeForWeb(w))
+        {
+            var again = (JsonObject)a.DeepClone();
+            again["_woken"] = true;
+            var r2 = Find(again);
+            r2["display_woken"] = true;
+            return r2;
+        }
         if (arr.Count == 0 && WebEmpty(w)) { fr["web_content"] = "none"; fr["hint"] = WebEmptyHint; }
         else if (arr.Count == 0 && Native.IsIconic(w.H)) { fr["minimized"] = true; fr["hint"] = MinimizedHint; }
         else if (arr.Count == 0) AttachNearHints(fr, w, sel, nearPool);
@@ -1439,6 +1482,21 @@ static partial class Uia
     const string WebEmptyHint = "Browser window without web content for UI Automation: Chromium (Edge, Chrome, Electron) stops exposing " +
         "the page while the window is occluded or in the background (native window occlusion). Bring it to the front (cua-driver bring_to_front, or act focus on " +
         "one of its elements such as the address bar) and read again, or start the browser with --disable-features=CalculateNativeWinOcclusion";
+
+    /// A Chromium window without web content that is neither minimized nor occluded: if the desktop has not been drawn
+    /// for a while (display off after idle, a VM console nobody views), Chromium's own occlusion check counts the window
+    /// as hidden and switches its page accessibility off. Wake the display (empty mouse move, as for desktop captures)
+    /// and give the page a moment. Real case: a lab VM reported 18 instead of 36 elements until the display was woken.
+    static bool WakeForWeb(Win w)
+    {
+        if (w.Cls != "Chrome_WidgetWin_1" || Native.IsIconic(w.H)) return false;
+        // really in the background (another window lies over it): waking the display would not help
+        if (Native.GetForegroundWindow() != w.H && !Capture.Unobstructed(w.H)) return false;
+        if (!Capture.WakeIfIdle(Decide.WebWakeComposeAgeMs)) return false;
+        var dl = new Deadline(1500);
+        while (!dl.Over && WebEmpty(w)) Thread.Sleep(100);
+        return true;
+    }
 
     /// Chromium window whose renderer windows all have no UIA content (or that has none): its page is not readable.
     static bool WebEmpty(Win w)
@@ -1531,11 +1589,17 @@ static partial class Uia
         public List<Win> Opened = new(), Closed = new();
         /// All newly appeared windows on the last poll (including non-allowed ones), reused by HiddenOpened without another Wins.All().
         public List<Win> AllOpened;
+        /// "unchanged" was decided early because the program stayed silent (verify fast with WinEvent hooks), not at the budget end.
+        public bool Quiet;
     }
 
     /// Waits up to verifyMs for an effect. want(): desired element state reached (or null = not checkable).
+    /// ev: object events of the window's process, watched since before the action. Events only wake the loop early and
+    /// trigger a signature check once a burst has settled; in verify fast a silent program (no window or object event
+    /// for QuietMs, the last state/signature check unchanged, the window responsive) ends the wait early as "unchanged".
     static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
-                             (Func<string> now, string before)? near = null, string verifyMode = "full", bool wantImmediate = false)
+                             (Func<string> now, string before)? near = null, string verifyMode = "full", bool wantImmediate = false,
+                             WinEvents.Watch ev = null)
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
@@ -1543,6 +1607,12 @@ static partial class Uia
         long lastSig = -1000;
         int closeGrace = Decide.CloseGraceMs(verifyMode);
         bool first = true;
+        bool hooked = ev != null && ev.Hooked;
+        int quietMs = hooked ? Decide.QuietMs(verifyMode) : 0;
+        long evAtSig = long.MinValue;          // process event count at the last signature check
+        long lastSigCost = 0;                  // how long the last signature walk took
+        long win0 = WinEvents.WindowSeq;       // window events at the start (any new one means: look, and not quiet)
+        long lastWinTick = Environment.TickCount64;
         while (true)
         {
             bool? st0 = null;
@@ -1551,13 +1621,15 @@ static partial class Uia
                 first = false;
                 bool skipSleep = false;
                 try { st0 = want(); skipSleep = st0 == true; } catch (COMException) { skipSleep = true; }
-                if (!skipSleep) Thread.Sleep(Decide.EffectPollMs(dl.Ms));
+                if (!skipSleep) WinEvents.Sleep(Decide.EffectPollMs(dl.Ms));
             }
             else
             {
                 first = false;
-                Thread.Sleep(Decide.EffectPollMs(dl.Ms));
+                WinEvents.Sleep(Decide.EffectPollMs(dl.Ms));
             }
+            long winNow = WinEvents.WindowSeq;
+            if (winNow != win0) { win0 = winNow; lastWinTick = Environment.TickCount64; }
             Wins.PollDiff(before, beforeSet, out var allOpened, out var closed);
             v.AllOpened = allOpened;
             var opened = FilterOpened(w, allOpened);
@@ -1566,10 +1638,19 @@ static partial class Uia
             if (closed.Count > 0 && closed.Any(x => x.Pid == w.Pid && !x.IsMenu)) { v.Effect = "window_closed"; v.Closed = closed; return v; }
             var st = st0 == true ? true : want?.Invoke();
             if (st == true) { v.Effect = "changed"; return v; }
-            if (sig0 != null && dl.Ms - lastSig >= Decide.SigIntervalMs(dl.Ms, verifyMode))
+            long evNow = hooked ? ev.Seq : 0;
+            // a burst of object events has settled: look now instead of waiting for the next interval, but leave the
+            // program at least as much time as the last look took (a slow provider is not kept busy by its own events)
+            bool evDue = hooked && evNow != evAtSig && ev.SinceLastMs >= Decide.EventSettleMs
+                         && dl.Ms - lastSig - lastSigCost >= Math.Max(Decide.EventSettleMs, lastSigCost);
+            if (sig0 != null && (evDue || dl.Ms - lastSig >= Decide.SigIntervalMs(dl.Ms, verifyMode)))
             {
                 lastSig = dl.Ms;
-                var s1 = Signature(w.H);
+                evAtSig = evNow;
+                // never run past the budget: a signature of a slow program (MMC list proxies) takes up to 1.2 s; a cut-off
+                // signature is compared on its common prefix
+                var s1 = Signature(w.H, ms: (int)Math.Clamp(dl.Left, 150, Decide.SigBudgetMs(verifyMode)));
+                lastSigCost = dl.Ms - lastSig;
                 if (Decide.SignatureDiffers(sig0, s1) || (near is { } nr && Decide.SignatureDiffers(nr.before, NearNow(nr.now))))
                 {
                     if (closeGrace > 0)
@@ -1579,7 +1660,7 @@ static partial class Uia
                         var g = new Deadline(closeGrace);
                         while (!g.Over)
                         {
-                            Thread.Sleep(70);
+                            WinEvents.Sleep((int)Math.Min(70, Math.Max(1, g.Left)));
                             Wins.PollDiff(before, beforeSet, out var allOp2, out var cl2);
                             v.AllOpened = allOp2;
                             if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
@@ -1591,6 +1672,11 @@ static partial class Uia
                 }
             }
             if (dl.Over) { v.Effect = "unchanged"; return v; }
+            if (quietMs > 0 && Decide.QuietEnough(dl.Ms, ev.SinceLastMs, Environment.TickCount64 - lastWinTick, quietMs)
+                && (sig0 == null || evAtSig == evNow) && Native.Responsive(w.H, 150))
+            {
+                v.Effect = "unchanged"; v.Quiet = true; return v;
+            }
         }
     }
 

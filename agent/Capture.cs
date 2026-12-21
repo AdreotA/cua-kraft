@@ -88,6 +88,19 @@ static partial class Capture
         return age;
     }
 
+    /// No visible window of another program lies over this one.
+    internal static bool Unobstructed(IntPtr h) => Occluders(h, Frame(h)).Count == 0;
+
+    /// Wakes the display if the desktop was last composed at least minAgeMs ago (see WakeDesktop); false if it was
+    /// drawn recently, the age is unknown, or the session is not active (nothing to wake there).
+    internal static bool WakeIfIdle(long minAgeMs)
+    {
+        if (DecideWins.ScreenMayBeStale(Native.SessionConnectState())) return false;
+        if (ComposeAgeMs() is not long age || age < minAgeMs) return false;
+        WakeDesktop();
+        return true;
+    }
+
     /// Direct in-process window capture for the action recorder: runs the exact same allowlist, PrintWindow, border-trim
     /// and capture-filter pipeline as screenshot, without PNG encoding, Base64 roundtrip, and PNG decoding.
     public static Bitmap GrabWindow(IntPtr h, out Native.RECT rc)
@@ -107,6 +120,7 @@ static partial class Capture
         int quality = Math.Clamp(a.Int("quality", 80), 1, 100);
         int maxDim = Math.Max(0, a.Int("max_dim", 0));
         var (bmp, rc, res, used, complete, check) = TakeBitmap(a);
+        long capMs = dl.Ms;
         double scale = 1.0;
         if (maxDim > 0 && Math.Max(bmp.Width, bmp.Height) > maxDim)
         {
@@ -128,13 +142,16 @@ static partial class Capture
         res["complete_check"] = check;
         res["format"] = fmt;
         res["bytes"] = data.Length;
+        long encMs = dl.Ms - capMs;
+        res["_image"] = new JsonObject { ["mimeType"] = "image/" + fmt, ["data"] = Convert.ToBase64String(data) };
         res["ms"] = dl.Ms;
+        res["t"] = new JsonObject { ["capture"] = capMs, ["encode"] = encMs, ["base64"] = dl.Ms - capMs - encMs };
+        if (res["_tcap"] is JsonObject tcap) { res.Remove("_tcap"); foreach (var kv in tcap.ToList()) { tcap.Remove(kv.Key); ((JsonObject)res["t"])[kv.Key] = kv.Value; } }
         if (scale != 1.0)
         {
             var dh = "Image downscaled: screen point = rect[0..1] + image point / scale (kraft never converts on its own)";
             res["hint"] = res["hint"] is JsonNode oh ? (string)oh + ". " + dh : dh;
         }
-        res["_image"] = new JsonObject { ["mimeType"] = "image/" + fmt, ["data"] = Convert.ToBase64String(data) };
         return res;
     }
 
@@ -205,7 +222,9 @@ static partial class Capture
         }
         else
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var w = win = Wins.Resolve(a["window"]);
+            long tResolve = sw.ElapsedMilliseconds;
             int[] virtTrim = null;
             res["hwnd"] = (long)w.H; res["process"] = w.Proc; res["title"] = w.Title;
             res["dpi"] = Native.GetDpiForWindow(w.H); res["monitor_dpi"] = Native.MonitorDpi(w.H);
@@ -226,6 +245,7 @@ static partial class Capture
             if (w.Min) throw new ToolError("minimized", "Window is minimized; minimized windows do not paint (PrintWindow then returns only the title bar). " +
                 "screenshot with restore:true restores it without activating, takes the image and minimizes it again");
             bmp = null; rc = frame; used = null; check = null;
+            long tPrep = sw.ElapsedMilliseconds, tGrab;
             if (canScreen && Decide.PreferWindowCapture(method, Native.SessionConnectState()))
             {
                 res["method_fallback"] = "printwindow";
@@ -234,6 +254,7 @@ static partial class Capture
             else if (method == "screen" || (method == "auto" && canScreen))
             {
                 ScreenAvailable();
+                tPrep = sw.ElapsedMilliseconds;
                 try { bmp = Screen(frame); }
                 catch (ToolError e) when (e.Code == "capture_failed")
                 {
@@ -255,11 +276,12 @@ static partial class Capture
             {
                 if (!Native.Responsive(w.H, 1500)) throw new ToolError("hung", "Window is not responding; PrintWindow would hang");
                 var virt = Native.GetDpiForWindow(w.H) != Native.MonitorDpi(w.H);
-                bmp = PrintStable(w.H, frame, virt, a.Bool("pw_physical", false), out complete, out check, out var tries, out virtTrim);
+                bmp = PrintStable(w.H, frame, virt, a.Bool("pw_physical", false), a.Bool("stable", false), out complete, out check, out var tries, out virtTrim);
                 res["printwindow_tries"] = tries;
                 if (virt) res["dpi_virtualized"] = true;
                 used = "printwindow";
             }
+            tGrab = sw.ElapsedMilliseconds;
             // Black edge lines the window does not paint (DWM border, missing in PrintWindow's image): not part of the
             // visible window. rect shrinks with them, so image point -> screen stays exact.
             var t = virtTrim ?? BorderTrim(bmp);
@@ -271,6 +293,7 @@ static partial class Capture
                 frame = new Native.RECT { Left = frame.Left + t[0], Top = frame.Top + t[1], Right = frame.Right - t[2], Bottom = frame.Bottom - t[3] };
                 res["border_trimmed"] = new JsonArray(t[0], t[1], t[2], t[3]);
             }
+            res["_tcap"] = new JsonObject { ["resolve"] = tResolve, ["prep"] = tPrep - tResolve, ["grab"] = tGrab - tPrep, ["trim"] = sw.ElapsedMilliseconds - tGrab };
             rc = frame;
             if (region != null)
             {
@@ -467,11 +490,19 @@ static partial class Capture
         return bmp;
     }
 
-    /// Up to 5 captures 100 ms apart, until two consecutive ones are pixel-identical.
-    static Bitmap PrintStable(IntPtr h, Native.RECT frame, bool virt, bool forcePhysical, out bool complete, out string check, out int tries, out int[] trim)
+    /// One capture is enough when it shows content. Only a blank capture (the whole image or the client area one colour,
+    /// e.g. black or white before the window painted) is repeated: up to 5 captures 100 ms apart, until two consecutive
+    /// ones are pixel-identical. stable: always compare captures like that (window known to be still painting).
+    static Bitmap PrintStable(IntPtr h, Native.RECT frame, bool virt, bool forcePhysical, bool stable, out bool complete, out string check, out int tries, out int[] trim)
     {
         var prev = PrintOnce(h, frame, virt, forcePhysical, out trim);
         tries = 1;
+        if (!stable && !Blank(h, frame, prev))
+        {
+            complete = true;
+            check = "PrintWindow, 1 capture with content";
+            return prev;
+        }
         while (tries < 5)
         {
             Thread.Sleep(100);
@@ -484,6 +515,13 @@ static partial class Capture
         complete = false;
         check = "unstable: PrintWindow returned no two identical images in 5 captures (window still painting or changing)";
         return prev;
+    }
+
+    /// A capture that shows nothing yet: the whole image one colour, or its client area one colour.
+    static bool Blank(IntPtr h, Native.RECT frame, Bitmap b)
+    {
+        var buf = Bytes(b);
+        return Uniform(buf, b.Width, b.Height) || ClientIsUniform(h, frame, buf, b.Width, b.Height, out _);
     }
 
     // ------------------------------------------------------------ Image helpers
@@ -570,13 +608,16 @@ static partial class Capture
         return true;
     }
 
+    static ImageCodecInfo jpegEnc;
+
     static byte[] Encode(Bitmap b, string fmt, int quality)
     {
-        using var ms = new MemoryStream();
+        // JPEG of a window is usually 30 to 150 KB: start with a buffer of that size instead of growing it step by step
+        using var ms = new MemoryStream(Math.Max(64 * 1024, b.Width * b.Height / 8));
         if (fmt == "png") b.Save(ms, ImageFormat.Png);
         else
         {
-            var enc = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            var enc = jpegEnc ??= ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
             using var ep = new EncoderParameters(1);
             ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
             b.Save(ms, enc, ep);

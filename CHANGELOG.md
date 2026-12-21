@@ -2,11 +2,28 @@
 
 ## Unreleased
 
+Event-driven effect verification and waiting, faster window reads on Chromium/Electron and large native lists, and single-capture screenshots.
+
+### Added
+- Out-of-context WinEvent hooks (`SetWinEventHook`, own message-pump thread): a global hook for top-level window events (create, show, hide, destroy, foreground, dialog start/end, menu start/end) and refcounted per-process hooks for object events. `WaitEffect`, `wait`, `wait.any`, `verify` with `wait_ms` and `launch` sleep until an event arrives (or the poll interval ends) instead of sleeping blindly; without hooks the previous polling is unchanged.
+- `act` `verify: "fast"` ends early with `effect: "unchanged"` and `quiet_exit: true` when the target program stays silent for 250 ms (no object event of its process, no top-level window event, last signature unchanged, window responsive). `verify` also accepts `true` (`"full"`) and `false` (`"none"`).
+- `batch` option `verify` (`"full"` | `"fast"` | `"none"` | boolean): default verify mode for every `act` step that does not set its own; takes precedence over `fast`.
+- `screenshot` option `stable: true` to always compare two `PrintWindow` captures; timing breakdown `t` (`resolve`, `prep`, `grab`, `trim`, `capture`, `encode`, `base64`) in the result.
+- `read` timing breakdown `t` (`web_roots`, `root`, `walk`, `render`).
+
 ### Changed
 - `kraft.exe` and `kraftw.exe` are compiled ahead of time (NativeAOT) like `kraft-start.exe`. The package shrinks from about 200 files (75 MB installed) to three programs (21 MB installed, zip 9 MB instead of 35 MB). Measured on a 2-core Windows Server 2025 VM against the previous build of the same sources: first answer after process start in about 150 ms instead of 400 ms, working set 21 MB instead of 36 MB when idle and 46 MB instead of 74 MB after 230 calls, `read`/`act`/`screenshot` times unchanged (they are spent inside the target program). Tools, results and configuration are unchanged.
 - UI Automation is called through hand-written COM bindings (`agent/UiaCom.cs`) instead of the NuGet package `Interop.UIAutomationClient`, whose interfaces need the COM interop of the .NET runtime. Extensions under `agent/ext/` keep compiling against the same type names; they must not rely on run-time code generation or `[ComImport]` interfaces.
 - Building needs the C++ build tools (Visual Studio Build Tools, workload "Desktop development with C++") for all three programs, no longer only for the starter.
 - The success line of `install.ps1` (console and `logs\install.log`) reports the SHA-256 of `bin\kraft.exe`; it used to report `kraft.dll`, which the package no longer contains.
+- `read` and `find` batch the children of web document containers (`Document`, `Group`, `Pane`, `Custom`, `Header`, `ToolBar`, `Tab`, `StatusBar`) in one cached UIA call; the rendered tree is identical, Chromium/Electron reads take about a third less time.
+- Leaf skipping now also covers collapsed-only menu items, title bar buttons and check/radio boxes inside web documents.
+- `read` skips the per-cell UIA walk below the rows of a `SysListView32` list with more rows than the child limit; the rows keep their IDs and the cell texts come from the native row list (`[rows=N]`). New `read` option `cells: true` walks the cells as before. A 245-row Services list reads in about 1.3 s instead of hitting the 4 s time limit.
+- `screenshot` with `PrintWindow` returns the first capture when it has content; only a blank (one-colour) capture is repeated until two agree. JPEG encoder lookup is cached and the output buffer is presized.
+- Effect signatures inside `WaitEffect` are limited to the remaining verify budget (fast 400 ms, full 1200 ms per walk), and event-triggered re-checks keep a gap of at least the last signature's cost, so slow list providers no longer overrun `verify_ms`.
+
+### Fixed
+- `read`/`find` on a Chromium/Electron window that shows no web content while the display is off (Chromium treats the window as occluded): the display is woken once when the window is foreground or unobstructed and the desktop has not been composed for 5 s, then the read is repeated (`display_woken: true`).
 
 ## 0.10.3 (2026-12-18)
 

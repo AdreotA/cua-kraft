@@ -117,6 +117,8 @@ static partial class Tools
                 ("fallback", T("string", "auto: on 'unchanged' try a second way (BM_CLICK/DoDefaultAction)")),
                 ("verify", Any("full (default: waits up to verify_ms for an effect) | fast (skips close-grace and outside-field reaction polling, " +
                     "and ends as \"unchanged\" once the program stays silent for 250 ms: no window or object event, quiet_exit:true) | " +
+                    "events (reads nothing from the window, only listens to the program's own accessibility events: \"reacted\" once they " +
+                    "settle, \"silent\" after 250 ms without any; says that the program answered, not what changed; default budget 1000 ms) | " +
                     "none (send and return without waiting, effect \"sent\"); true = full, false = none")),
                 ("verify_ms", T("integer", "time to wait for the effect, default 2500 (a short budget such as 300 also ends full verification early)")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the post-action window read (or newly opened dialog) with fresh IDs to this response")),
@@ -145,7 +147,9 @@ static partial class Tools
             Obj(("window", Any("Optional default " + WinDesc + " inherited by steps that omit window; a step may also set window:\"opened\" to target the window opened by an earlier step")),
                 ("steps", T("array", "1 to 50 objects: {tool: \"act\"|\"wait\"|\"verify\"|..., args: {...}}")),
                 ("fast", T("boolean", "default false: when true, intermediate act steps (before the last act) use verify:\"fast\" unless they set verify explicitly")),
-                ("verify", Any("full | fast | none (or true/false): verify mode for every act step that does not set its own; takes precedence over fast")),
+                ("verify", Any("full | fast | events | none (or true/false): verify mode for every act step that does not set its own; takes precedence over fast")),
+                ("reuse_targets", T("boolean", "default true: a selector is searched once per window; later act steps with the same selector reuse the element " +
+                    "while it still exists and matches and no step reported a change (selectors with index or within are always searched again)")),
                 ("after_read", T("string", "auto | diff | tree | compact: attach the final window read (also on failure, for immediate diagnosis)")),
                 ("compact", T("boolean", "use compact read when after_read is set")),
                 ("follow_window", T("boolean", "default true: if a wizard replaces its window handle (replaced_by), follow the new handle automatically")),

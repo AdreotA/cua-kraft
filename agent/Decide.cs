@@ -340,7 +340,7 @@ static class Decide
     /// "copy password" reported "unchanged" and "do not blindly repeat" although it had worked). Only "unchanged" is
     /// turned into "clipboard_changed"; a seen effect stays.
     public static string ClipboardEffect(string effect, bool clipboardChanged) =>
-        effect == "unchanged" && clipboardChanged ? "clipboard_changed" : effect;
+        effect is "unchanged" or "silent" && clipboardChanged ? "clipboard_changed" : effect;
 
     /// Effect after invoke/toggle in web content when a dialog element (role dialog/alertdialog) appeared that was not
     /// there before (real case 09.12.2026: a switch opened "Turn on ...?", kraft said "unchanged"). Window changes win.
@@ -762,7 +762,7 @@ static class Decide
     /// Returns null for an unknown value.
     public static string ParseVerifyMode(string mode) =>
         string.IsNullOrEmpty(mode) ? "full" :
-        mode.ToLowerInvariant() switch { "full" => "full", "fast" => "fast", "none" => "none", _ => null };
+        mode.ToLowerInvariant() switch { "full" => "full", "fast" => "fast", "events" => "events", "none" => "none", _ => null };
 
     /// verify as given by the caller: a string (full|fast|none) or a boolean (true = full, false = none).
     /// Returns null for an unknown value.
@@ -772,6 +772,30 @@ static class Decide
     /// Silence (ms) that ends an effect wait early as "unchanged" when WinEvent hooks are active. Only in verify fast:
     /// full keeps waiting its whole budget, so a delayed reaction that is not preceded by any event is never missed there.
     public static int QuietMs(string verifyMode) => verifyMode == "fast" ? 250 : 0;
+
+    /// Modes that compare the window content before and after the action (bounded UIA walks). "events" does not read the
+    /// window at all: it only listens to the program's own accessibility events.
+    public static bool UsesSignatures(string verifyMode) => verifyMode is "full" or "fast";
+
+    /// verify events: silence (ms) after the action that counts as "silent", and the default budget when verify_ms is not given.
+    public const int EventsQuietMs = 250;
+    public const int EventsDefaultVerifyMs = 1000;
+
+    /// Verdict of verify events for an action without a checkable target state. events: object events of the program
+    /// since just before the action. "reacted" once a burst has settled (or the budget is over), "silent" when nothing
+    /// came for EventsQuietMs and no top-level window moved either; null = keep waiting.
+    /// "reacted" says that the program answered, not what changed: nothing is read from the window.
+    public static string EventsVerdict(long events, long sinceLastEventMs, long elapsedMs, long sinceWindowEventMs, bool budgetOver) =>
+        events > 0 ? (sinceLastEventMs >= EventSettleMs || budgetOver ? "reacted" : null)
+        : budgetOver || (elapsedMs >= EventsQuietMs && sinceWindowEventMs >= EventsQuietMs) ? "silent" : null;
+
+    /// Whether a batch may keep the targets it resolved so far after this step. Reading tools change nothing; an act keeps
+    /// them when it found no change (unchanged, already) or the caller chose not to look (sent, silent, reacted).
+    /// Every other outcome (changed, a window or dialog opened or closed, menu, wait, launch ...) drops them, so the next
+    /// step searches again and sees a selector that became ambiguous.
+    public static bool BatchKeepsTargets(string tool, string effect) =>
+        tool is "read" or "find" or "verify" or "windows"
+        || (tool == "act" && effect is "unchanged" or "already" or "sent" or "silent" or "reacted");
 
     /// Whether WaitEffect may end early on silence: only for an explicitly chosen verify "fast" (not the one batch fast:true
     /// implies for intermediate steps), and never before fallback "auto", whose second path would act a second time on a
@@ -824,7 +848,7 @@ static class Decide
 
     /// Whether act can skip the post-action BuildUpdatedCache refresh on the target element.
     public static bool SkipPostTargetRefresh(string verifyMode, string effect, bool pendingCall) =>
-        pendingCall || verifyMode == "none" || effect == "window_closed";
+        pendingCall || verifyMode is "none" or "events" || effect == "window_closed";
 
     /// Container roles whose direct children can safely be fetched in one FindAllBuildCache(TreeScope_Children) COM call
     /// instead of N+1 GetFirstChild/GetNextSibling calls. Excludes potentially large containers (List, DataGrid, Table,

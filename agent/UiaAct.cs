@@ -66,7 +66,7 @@ static partial class Uia
     public static JsonObject Act(JsonObject a)
     {
         var verifyMode = Decide.ParseVerifyArg(a.Str("verify"), a["verify"] is JsonValue vbv && vbv.TryGetValue<bool>(out var vb) ? vb : null)
-            ?? throw new ToolError("bad_args", "verify: full | fast | none (or true = full, false = none)");
+            ?? throw new ToolError("bad_args", "verify: full | fast | events | none (or true = full, false = none)");
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
         if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         bool afterCompact = a.Bool("compact", false);
@@ -145,14 +145,23 @@ static partial class Uia
         using var evWatch = verifyMode == "none" ? null : WinEvents.WatchProcess(w.Pid);
         // silence of the window's own process proves nothing when another process draws its content (UWP frame host,
         // WebView2), and a quiet "unchanged" must not trigger the second path of fallback:auto (double action)
-        bool quiet = Decide.QuietAllowed(verifyMode, a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback"))
-                     && evWatch != null && !Native.HasForeignChild(w.H, w.Pid);
+        bool ownEvents = evWatch != null && evWatch.Hooked && verifyMode is "fast" or "events" && !Native.HasForeignChild(w.H, w.Pid);
+        string eventsNote = null;
+        if (verifyMode == "events" && !ownEvents)
+        {
+            // no hook, or the content belongs to another process: listening to this one says nothing, so look instead
+            verifyMode = "fast";
+            eventsNote = "verify events is not available for this window (no event hook, or another process draws its content): verified as fast";
+        }
+        bool evMode = verifyMode == "events";
+        if (evMode && a["verify_ms"] == null) verifyMs = Decide.EventsDefaultVerifyMs;
+        bool quiet = Decide.QuietAllowed(verifyMode, a["verify"] != null && !a.Bool("_auto_fast", false), a.Str("fallback")) && ownEvents;
         var kids0 = Decide.NeedsChildProcessSnapshot(action, verifyMode, ext != null)
             ? Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet()
             : null;
         string method = null;
         Func<bool?> want = null;
-        bool wantImmediate = verifyMode == "fast";
+        bool wantImmediate = verifyMode is "fast" or "events";
         string sig0 = null;
         bool unverifiable = false;
         string sigNV0 = null, value0 = null;   // set_value/type: window without values, value before
@@ -162,14 +171,17 @@ static partial class Uia
         var res = new JsonObject();
         (Func<string> now, string before)? near = null;   // invoke in web content: surroundings of the element
         if (hungMs > 0) res["waited_hung_ms"] = hungMs;
+        if (eventsNote != null) res["verify_note"] = eventsNote;
         uint clip0 = GetClipboardSequenceNumber();
         // web content: dialogs before the action (a switch or button that asks first opens one inside the page)
-        var dlg0 = verifyMode != "none" && action is "invoke" or "toggle" or "set_toggle" ? WebDialogKeys(w) : null;
+        var dlg0 = Decide.UsesSignatures(verifyMode) && action is "invoke" or "toggle" or "set_toggle" ? WebDialogKeys(w) : null;
+        // events of the program from here on belong to the action (verify events)
+        long evSeq0 = evWatch?.Seq ?? 0;
 
         switch (action)
         {
             case "invoke":
-                if (verifyMode != "none")
+                if (Decide.UsesSignatures(verifyMode))
                 {
                     sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode));
                     near = NearSignature(w, e);
@@ -253,7 +265,7 @@ static partial class Uia
                 break;
             case "click":
                 // Mouse messages to the window under the element's centre (Win32 buttons that ignore BN_CLICKED, custom-drawn UIs)
-                if (verifyMode != "none") sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode));
+                if (Decide.UsesSignatures(verifyMode)) sig0 = Signature(w.H, ms: Decide.SigBudgetMs(verifyMode));
                 method = DoClick(e, w, res);
                 break;
             case "set_value":
@@ -465,7 +477,7 @@ static partial class Uia
         var v = method == "none" ? new Verify { Effect = "already" }
               : verifyMode == "none" ? new Verify { Effect = "sent" }
               : unverifiable ? new Verify { Effect = "unverifiable" }
-              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch, quiet: quiet);
+              : WaitEffect(w, before, verifyMs, want, sig0, near: near, verifyMode: verifyMode, wantImmediate: wantImmediate, ev: evWatch, quiet: quiet, evSeq0: evSeq0);
         bool pend = res["pending_call"] != null;
         if (pend && v.Opened.Count > 0)
             lock (pendingCalls) if (pendingCalls.TryGetValue(w.Pid, out var pc)) pendingCalls[w.Pid] = (pc.call, v.Opened.Select(x => x.H).ToArray());
@@ -479,7 +491,7 @@ static partial class Uia
                 v = WaitEffect(w, before, verifyMs, null, sig0, verifyMode: verifyMode, ev: evWatch);
             }
         }
-        if (kids0 != null && verifyMode != "none" && v.Effect == "unchanged" && (action is "invoke" or "click" || ext != null))
+        if (kids0 != null && verifyMode != "none" && v.Effect is "unchanged" or "silent" && (action is "invoke" or "click" || ext != null))
         {
             // The button started another program whose window takes seconds (real case: "Monitor" in a setup program,
             // window after 5 to 10 s). Wait for it instead of reporting "unchanged".
@@ -563,7 +575,8 @@ static partial class Uia
         res["action"] = action;
         res["method"] = method;
         res["effect"] = v.Effect;
-        res["verified"] = v.Effect != "unchanged" && v.Effect != "unverifiable" && v.Effect != "sent";
+        res["verified"] = v.Effect is not ("unchanged" or "unverifiable" or "sent" or "silent" or "reacted");
+        if (v.Events >= 0) res["events"] = v.Events;
         if (verifyMode != "full") res["verify_mode"] = verifyMode;
         if (v.Quiet) res["quiet_exit"] = true;
         // List rows: what is selected in the list now (check this before an action on "the current selection")
@@ -585,8 +598,11 @@ static partial class Uia
             res["hint"] = action == "click"
                 ? "Mouse messages sent, no effect detected. Do not blindly repeat: check with read"
                 : Decide.UnchangedHint(action, method, WinCtlId(e));
+        if (v.Effect == "silent" && res["hint"] == null)
+            res["hint"] = "No accessibility event from the program after the action: probably no effect. verify events does not read " +
+                          "the window; check with read, wait or verify when it matters";
         if (v.Quiet && res["hint"] is JsonNode qh)
-            res["hint"] = (string)qh + ". verify fast ended early: the program stayed silent (no window or object event); " +
+            res["hint"] = (string)qh + ". verify " + verifyMode + " ended early: the program stayed silent (no window or object event); " +
                           "a reaction that starts later is not seen, confirm with wait or verify when it matters";
         res["ms"] = t0.ElapsedMilliseconds;
         res["t"] = new JsonObject { ["search"] = searchMs, ["action"] = actMs - searchMs, ["verify"] = verifyDone - actMs, ["rest"] = t0.ElapsedMilliseconds - verifyDone };

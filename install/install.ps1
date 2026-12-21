@@ -77,7 +77,7 @@ catch {
 }
 Remove-Item -Recurse -Force $stage
 Invoke-Icacls (Join-Path $root '*') /reset /T /C /Q
-L ('installed, package ' + $h + ', kraft.dll ' + (Get-FileHash (Join-Path $bin 'kraft.dll')).Hash)
+L ('installed, package ' + $h + ', kraft.exe ' + (Get-FileHash (Join-Path $bin 'kraft.exe')).Hash)
 
 # configuration (only created if missing; an administrator maintains the allowlist and profiles in config.d, elevated)
 $cfg = Join-Path $root 'config.json'

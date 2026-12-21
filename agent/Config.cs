@@ -35,6 +35,9 @@ static class Config
     /// Core-only (config.json): automatically allow child processes spawned by an allowed or launched process (unless denied).
     public static bool AllowChildren;
     public static Dictionary<string, string[]> Launch = new(StringComparer.OrdinalIgnoreCase);
+    /// Extra allow entries from the command line of the local MCP mode (kraft.exe mcp --allow a.exe,b.exe), merged into
+    /// "allow" on every load like an entry of config.json (deny still wins).
+    public static List<string> ExtraAllow = new();
     /// Path rules (allow_paths) that passed parsing and the stem check, and the refused ones with their reason.
     public static List<Decide.PathRule> AllowPaths = new();
     public static List<(string Rule, string Reason)> AllowPathsIgnored = new();
@@ -67,6 +70,9 @@ static class Config
     /// Passthrough to cua-driver: on/off and a list of blocked tool names. Passed-through tools are NOT subject to the
     /// kraft allowlist (cua-driver operates on all windows), which is why it can be switched off on the machine.
     public static bool Passthrough = true;
+    /// Value of passthrough when config.json does not set it (the local mode sets false before loading: an unprivileged
+    /// server should not wait for a cua-driver pipe nobody asked for).
+    public static bool PassthroughDefault = true;
     /// Default deny list (applies when config.json has no passthrough_deny): start/kill processes, read/write the clipboard
     /// (password managers copy passwords there), read/write the driver configuration, installations.
     public static readonly string[] PassDenyDefault =
@@ -102,7 +108,7 @@ static class Config
         var ignored = new List<(string, string)>();
         var launchIgnored = new List<(string, string)>();
         string instance = Instance, upstreamPipe = UpstreamPipe, upstreamPath = null;
-        bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = true, allowAll = false, allowChildren = false;
+        bool allowUnsigned = false, desktopCapture = true, recording = true, passthrough = PassthroughDefault, allowAll = false, allowChildren = false;
         int upstreamTimeout = 180_000, idle = 15;
         uint uiaConn = 2000, uiaTrans = 3000;
         if (File.Exists(path))   // without a file nothing is allowed
@@ -200,6 +206,12 @@ static class Config
                         else if (!first.SequenceEqual(cmd, StringComparer.OrdinalIgnoreCase))
                             launchIgnored.Add((fname + ": launch '" + kv.Key + "'", "already defined in an earlier file with another command, that one is used"));
                     }
+        }
+        foreach (var entry in ExtraAllow)
+        {
+            if (!Decide.ValidAllowPattern(entry, out var perr)) throw new InvalidDataException("--allow: " + perr);
+            if (Decide.HasWildcard(entry)) allowPatterns.Add(entry);
+            else allow.Add(entry);
         }
         // publish: each field is one reference/value write; the sets are complete before they become visible
         Files = files; Allow = allow; AllowPatterns = allowPatterns; Deny = deny; DenyPatterns = denyPatterns;

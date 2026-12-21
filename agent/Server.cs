@@ -48,17 +48,34 @@ static class Server
         return Math.Max(1, (int)Math.Ceiling((p.Until - DateTime.UtcNow).TotalSeconds));
     }
 
-    public static int Run()
+    /// True in the local stdio mode (kraft.exe mcp): the agent runs in the MCP client's own process tree, at the
+    /// user's own integrity level, without pipe, task or SSH.
+    public static bool Local;
+    /// Whether this process runs elevated (high integrity or above): decides what hints say about UIPI.
+    public static bool Elevated => Native.OwnIntegrity() >= 0x3000;
+
+    /// Shared start-up of both modes: hooks, configuration, log, UI Automation, extensions. null = ready, else the exit code.
+    /// takeMutex: the elevated agent runs once per instance; the local mode may run once per MCP client.
+    static int? Init(bool takeMutex, out Mutex mutex)
     {
+        mutex = null;
         Config.StemCheck = PathGuard.CheckStem;
         Config.FileCheck = PathGuard.Check;
         Config.ImagePath = Native.ProcImage;
         Config.Ancestors = pid => Native.AncestorChain(pid, 4);
         Config.IsLaunchedPid = IsLaunchedPid;
         try { Config.Load(); }
-        catch (Exception e) { Log.Init(); Log.Write("config.json unreadable: " + e.Message + ", exiting"); return 1; }
-        using var mutex = new Mutex(true, "Local\\" + Config.TaskName, out bool created);
-        if (!created) return 0;
+        catch (Exception e)
+        {
+            Log.Init(); Log.Write("config.json unreadable: " + e.Message + ", exiting");
+            if (Local) Console.Error.WriteLine("kraft mcp: configuration unreadable: " + e.Message);
+            return 1;
+        }
+        if (takeMutex)
+        {
+            mutex = new Mutex(true, "Local\\" + Config.TaskName, out bool created);
+            if (!created) return 0;
+        }
         Log.Init();
         var initDone = new ManualResetEventSlim();
         Exception initErr = null;
@@ -67,14 +84,42 @@ static class Server
         it.SetApartmentState(ApartmentState.MTA);
         it.Start();
         initDone.Wait();
-        if (initErr != null) { Log.Write("UIA init failed: " + initErr); return 1; }
+        if (initErr != null) { Log.Write("UIA init failed: " + initErr); if (Local) Console.Error.WriteLine("kraft mcp: UI Automation init failed: " + initErr.Message); return 1; }
         try { Extensions.Load(Tools.CoreNames, Uia.CoreActions); }
         catch (Exception e) { Log.Write("extensions cannot be loaded: " + e.Message + ", exiting"); return 1; }
-        bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
         var risky = Environment.GetEnvironmentVariables().Keys.Cast<string>()
             .Where(k => new[] { "CORECLR_", "COR_", "COMPLUS_", "DOTNET_" }.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(k => k).ToList();
-        Log.Write($"start pid={Environment.ProcessId} v{Version} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={elevated} allow={string.Join(",", Config.Allow.Concat(Config.AllowPatterns))}{(Config.AllowAll ? " allow_all=true" : "")}{(Config.AllowChildren ? " allow_children=true" : "")}{(Config.Deny.Count + Config.DenyPatterns.Count > 0 ? " deny=" + string.Join(",", Config.Deny.Concat(Config.DenyPatterns)) : "")} allow_paths={Config.AllowPaths.Count}{(Config.AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", Config.AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "")} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
+        Log.Write($"start pid={Environment.ProcessId} v{Version} mode={(Local ? "local-mcp" : "pipe")} instance={Config.Instance} upstream={Config.UpstreamPipe} passthrough={(Config.Passthrough ? "on" : "off")} desktop_capture={(Config.DesktopCapture ? "on" : "off")} denied={string.Join(",", Config.PassDeny)} elevated={Elevated} integrity=0x{Native.OwnIntegrity():X} allow={string.Join(",", Config.Allow.Concat(Config.AllowPatterns))}{(Config.AllowAll ? " allow_all=true" : "")}{(Config.AllowChildren ? " allow_children=true" : "")}{(Config.Deny.Count + Config.DenyPatterns.Count > 0 ? " deny=" + string.Join(",", Config.Deny.Concat(Config.DenyPatterns)) : "")} allow_paths={Config.AllowPaths.Count}{(Config.AllowPathsIgnored.Count > 0 ? " ignored=[" + string.Join("; ", Config.AllowPathsIgnored.Select(x => x.Rule + " (" + x.Reason + ")")) + "]" : "")} files={string.Join(",", Config.Files.Select(f => f.file))} extensions={Extensions.Summary()} runtime-vars=[{string.Join(",", risky)}]");
+        return null;
+    }
+
+    /// Local stdio MCP server (kraft.exe mcp): JSON-RPC lines on stdin/stdout, logs only to the log file and stderr.
+    /// Runs as the calling user at its integrity level; needs no administrator rights, sshd, scheduled task or key.
+    public static int RunLocal()
+    {
+        Local = true;
+        Config.PassthroughDefault = false;
+        if (Init(takeMutex: false, out _) is int rc) return rc;
+        var allowed = Config.AllowAll ? "all processes" : string.Join(",", Config.Allow.Concat(Config.AllowPatterns));
+        Console.Error.WriteLine("cua-kraft " + Version + " local MCP server (" + (Elevated ? "elevated" : "unprivileged") + "), config " +
+            Path.Combine(Config.Dir, "config.json") + ", allow: " + (allowed != "" ? allowed : "nothing yet (pass --allow app.exe)"));
+        // programs started by launch must not inherit the MCP client's stdio pipes: they would keep them open after
+        // this server ends, and a client waiting for end-of-file would hang
+        Native.StdHandlesNotInheritable();
+        using var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        Pump(stdin, stdout, null);
+        // stdin ended (the client closed the connection): exit even if helper threads (event hooks) are still alive
+        Log.Write("stdin closed, exiting");
+        Environment.Exit(0);
+        return 0;
+    }
+
+    public static int Run()
+    {
+        if (Init(takeMutex: true, out var mutex) is int rc) return rc;
+        GC.KeepAlive(mutex);
 
         new Thread(() =>
         {
@@ -122,12 +167,18 @@ static class Server
 
     static void Client(NamedPipeServerStream s)
     {
+        var r = new StreamReader(s, new UTF8Encoding(false));
+        var w = new StreamWriter(s, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        Pump(r, w, s);
+    }
+
+    /// One MCP connection: a request per line in, a response per line out, until the reader ends.
+    static void Pump(TextReader r, TextWriter w, IDisposable owner)
+    {
         Interlocked.Increment(ref active);
         Upstream up = null;
         try
         {
-            using var r = new StreamReader(s, new UTF8Encoding(false));
-            var w = new StreamWriter(s, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
             string line;
             while ((line = r.ReadLine()) != null)
             {
@@ -138,12 +189,17 @@ static class Server
                 var resp = Handle(req, up);
                 if (resp != null) w.WriteLine(resp.ToJsonString(JsonOpt));
                 Interlocked.Exchange(ref lastActivity, Environment.TickCount64);
-                if (exitAfterReply) { Log.Write("too many hung worker threads, exiting (restart on next call)"); Environment.Exit(3); }
+                if (exitAfterReply)
+                {
+                    Log.Write("too many hung worker threads, exiting (restart on next call)");
+                    if (Local) Console.Error.WriteLine("kraft mcp: three calls hung in unresponsive programs, exiting; the MCP client restarts the server");
+                    Environment.Exit(3);
+                }
             }
         }
         catch (IOException) { }
         catch (Exception e) { Log.Write("client error: " + e.Message); }
-        finally { Interlocked.Decrement(ref active); up?.Dispose(); try { s.Dispose(); } catch { } }
+        finally { Interlocked.Decrement(ref active); up?.Dispose(); try { owner?.Dispose(); } catch { } }
     }
 
     static volatile bool exitAfterReply;
@@ -192,7 +248,7 @@ static class Server
                             {
                                 ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = new JsonObject { ["code"] = "not_allowed",
                                     ["error"] = "Tool " + name + " is blocked in cua-kraft: " + (Config.Passthrough ? "listed in passthrough_deny" : "passthrough is off") +
-                                    " (config.json in the program folder, changeable only elevated). Blocked by default: " + string.Join(", ", Config.PassDenyDefault) }.ToJsonString(JsonOpt) }),
+                                    (Local ? " (config.json in " + Config.Dir + ")" : " (config.json in the program folder, changeable only elevated)") + ". Blocked by default: " + string.Join(", ", Config.PassDenyDefault) }.ToJsonString(JsonOpt) }),
                                 ["isError"] = true,
                             } };
                         }
@@ -355,8 +411,16 @@ static class Server
         {
             key = a.Str("name") ?? throw new ToolError("bad_args", "name or path missing");
             if (!Config.Launch.TryGetValue(key, out cmd))
-                throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch", new JsonObject
-                { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
+            {
+                string why = null;
+                cmd = Local ? Decide.SystemLaunch(key, SystemFile, Config.Allowed, out why) : null;
+                if (cmd == null)
+                    throw new ToolError("not_allowed", "launch target '" + key + "' not in config.json launch" + (Local
+                        ? "; programs of the Windows folder start by file name when their process is allowed (notepad.exe, " +
+                          "certmgr.msc with mmc.exe allowed): " + why
+                        : ""), new JsonObject
+                    { ["allowed"] = new JsonArray(Config.Launch.Keys.Select(k => (JsonNode)k).ToArray()) });
+            }
         }
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 30000), 60000));
         var beforeWins = Wins.All();
@@ -388,7 +452,23 @@ static class Server
         }
         var psi = new ProcessStartInfo(cmd[0]) { UseShellExecute = false, WorkingDirectory = wd };
         foreach (var x in cmd.Skip(1)) psi.ArgumentList.Add(x);
-        var p = Process.Start(psi) ?? throw new ToolError("error", "launch target '" + key + "' did not start");
+        bool asInvoker = false;
+        Process p;
+        try { p = Process.Start(psi); }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 740 /* ERROR_ELEVATION_REQUIRED */)
+        {
+            // the program's manifest asks for elevation (mmc.exe: highestAvailable). An unprivileged agent cannot elevate
+            // without a UAC prompt; most such programs (certmgr.msc, eventvwr.msc) work unelevated, so start it as invoker
+            if (Elevated) throw;
+            psi.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
+            try { p = Process.Start(psi); asInvoker = true; }
+            catch (System.ComponentModel.Win32Exception e2) when (e2.NativeErrorCode == 740)
+            {
+                throw new ToolError("elevation_required", "launch target '" + key + "' requires elevation and cua-kraft runs unprivileged",
+                    new JsonObject { ["hint"] = DecideWins.ForeignHint(false) });
+            }
+        }
+        if (p == null) throw new ToolError("error", "launch target '" + key + "' did not start");
         DateTime started;
         try { started = p.StartTime; } catch (Exception) { started = DateTime.MinValue; }
         lock (launched)
@@ -433,13 +513,26 @@ static class Server
                 continue;
             }
             var w = fresh[i];
-            return LaunchFinalize(w, p.Id, wd, waitTitle, afterRead, afterCompact, dl, handedOff: w.Pid != p.Id, reused: false);
+            var fin = LaunchFinalize(w, p.Id, wd, waitTitle, afterRead, afterCompact, dl, handedOff: w.Pid != p.Id, reused: false);
+            if (asInvoker) fin["run_as_invoker"] = true;   // started unelevated although its manifest asks for elevation
+            return fin;
         }
         bool gone;
         try { gone = p.HasExited; } catch (InvalidOperationException) { gone = true; }
         return new JsonObject { ["pid"] = p.Id, ["window"] = null, ["working_dir"] = wd, ["hint"] = gone
             ? "the started process has exited without a window of its own, and no single new window of an allowed process appeared: check windows (its process may be missing from allow)"
             : "process is running, but no new window seen", ["ms"] = dl.Ms };
+    }
+
+    /// File of the Windows system folders (System32, then the Windows folder), or null.
+    static string SystemFile(string name)
+    {
+        foreach (var d in new[] { Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows) })
+        {
+            var f = Path.Combine(d, name);
+            if (File.Exists(f)) return f;
+        }
+        return null;
     }
 
     static List<Win> LaunchFindExisting(List<Win> wins, string targetImage, string targetExe, string waitTitle)

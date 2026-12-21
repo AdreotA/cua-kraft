@@ -257,7 +257,7 @@ static partial class Uia
             bool popupButton = false;
             if (top == null)
             {
-                // WPF UIs (Server Manager): "Manage" (German UI: "Verwalten") is an expandable button, deep in the tree
+                // WPF UIs (Server Manager): "Manage" is an expandable button, deep in the tree
                 try
                 {
                     var f = Search(w, new JsonObject { ["name"] = path[0] }, new Deadline(Math.Max(1000, 8000)), 6, out _);
@@ -789,6 +789,7 @@ static partial class Uia
 
     static Win OpenContext(Win w, IUIAutomationElement e, HashSet<IntPtr> known, JsonArray steps, string how = null)
     {
+        var sentContextTo = IntPtr.Zero;   // WinForms list view that already got WM_CONTEXTMENU below
         // Win32 tree/list: select the item natively, then WM_CONTEXTMENU (-1,-1) like Shift+F10
         Func<bool?> isSel = null;
         var nm = how == "uia" ? null : NativeSelect(e, out isSel);
@@ -821,6 +822,16 @@ static partial class Uia
                 throw new ToolError("menu_not_opened", "The row could not be selected as the only one; its menu could act on other rows. Nothing was opened or executed",
                     new JsonObject { ["steps"] = steps });
             steps.Add("Select row");
+            // a WinForms list view ignores ShowContextMenu on its rows (3 s lost waiting); like Shift+F10 it opens the
+            // menu of the selected row at once
+            var lv = NativeAncestor(row);
+            if (lv != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lv)))
+            {
+                sentContextTo = lv;
+                Native.PostMessage(lv, Native.WM_CONTEXTMENU, lv, (IntPtr)(-1));
+                steps.Add("WM_CONTEXTMENU (-1,-1) to " + Native.Class(lv));
+                if (WaitPopup(w.Pid, known, 1500) is Win lp) return lp;
+            }
         }
         try
         {
@@ -836,9 +847,13 @@ static partial class Uia
         if (B(e, P_HasSelItem)) { try { var sp = Pat<IUIAutomationSelectionItemPattern>(e, PT_SelItem); Fire(() => sp.Select()); Thread.Sleep(150); steps.Add("Select"); } catch { } }
         var h = NativeAncestor(e);
         if (h == IntPtr.Zero) return null;
-        Native.PostMessage(h, Native.WM_CONTEXTMENU, h, (IntPtr)(-1));
-        steps.Add("WM_CONTEXTMENU to " + Native.Class(h));
-        var p2 = WaitPopup(w.Pid, known, 2000);
+        Win p2 = null;
+        if (h != sentContextTo)   // a list view that ignored it above gets no second try
+        {
+            Native.PostMessage(h, Native.WM_CONTEXTMENU, h, (IntPtr)(-1));
+            steps.Add("WM_CONTEXTMENU to " + Native.Class(h));
+            p2 = WaitPopup(w.Pid, known, 2000);
+        }
         if (p2 != null || nm != null) return p2;   // tree/list rows had the right click already
         return RightClick(w, e, h, known, steps);
     }

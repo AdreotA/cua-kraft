@@ -18,6 +18,10 @@
   over stdio, including `foreign_integrity` for an elevated window. Every effect is checked in the fixture's own log.
 - COM wrappers implement `IDisposable`; temporary arrays, conditions and probe elements on hot paths are released at
   once instead of waiting for the finalizer. A call through a disposed wrapper throws `ObjectDisposedException`.
+- Benchmark suite `bench/`: the same 12 tasks (7 on the fixture, 5 on Notepad, Calculator, Event Viewer, the
+  Certificates snap-in and File Explorer) with cua-kraft, agent-desktop and Cua Driver as local stdio MCP servers.
+  `setup.ps1` downloads the tools and checks them against pinned SHA-256 values, `run.py` times every run until the effect is
+  observed and checks it outside the tool, `summarize.py` prints the table. Results in `docs/BENCHMARKS.md`.
 
 ### Changed
 - **Breaking:** `passthrough` and `desktop_capture` are off unless `config.json` turns them on. Configurations written
@@ -41,6 +45,8 @@
 - The bridge (`kraft.exe bridge`) counted every response line containing the text `"id"` as an answer, so a notification
   quoting it could end the wait for a pending answer early; requests and responses are now recognised by their JSON
   structure.
+- `menu` with `context` on a WinForms list view row opens the row's context menu with `WM_CONTEXTMENU` (keyboard
+  position) instead of waiting for UIA first and then falling back to a right click: 1.9 s instead of 5.1 s.
 - An unprivileged agent treated an elevated process of its own user as operable when it could open the process but not
   its token; such a process now counts as foreign (`TokenUnreadable`), so `read`/`act` fail at once instead of timing out.
 - Passthrough accepts a cua-driver at the agent's own integrity level when the agent itself is not elevated.

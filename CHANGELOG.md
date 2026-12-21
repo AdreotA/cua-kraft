@@ -30,6 +30,13 @@
 - **Breaking:** the recorder writes English only; the `record` option `lang` is gone. `set_toggle` accepts `on`/`off`
   (and `true`/`false`) only.
 - The hidden diagnostic tool `probe` is removed (it was not listed in `tools/list`).
+- `tools/list` is 43 % smaller: 11.7 KB instead of 20.7 KB for the 13 core tools (about 28 KB before with the
+  passthrough tools, which are now off by default). The descriptions are terse, defaults and limits are JSON Schema
+  `default`/`maximum`, `act.action` is an `enum` (now including `nudge`), and empty `required` lists are left out.
+  Every action, effect, error code and default is still listed; `docs/TOOLS.md` is the full reference. A unit test
+  keeps the schema under 12 000 bytes.
+- README: positioning as a headless Windows UI Automation MCP server, quick start with `kraft.exe mcp`, the two modes
+  side by side, and a comparison with agent-desktop and Cua Driver from the benchmark suite.
 - The installer keeps the previous version as `bin-old-<time stamp>` and still recognises and prunes backup folders of
   earlier versions. Package and staging names in the deploy scripts are English.
 - Live tests address message box buttons and dialog fields by control ID instead of their German captions;

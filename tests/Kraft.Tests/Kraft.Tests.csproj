@@ -14,6 +14,7 @@
     <Compile Include="../../agent/Decide.cs" Link="agent/Decide.cs" />
     <Compile Include="../../agent/DecideWins.cs" Link="agent/DecideWins.cs" />
     <Compile Include="../../agent/RecordText.cs" Link="agent/RecordText.cs" />
+    <Compile Include="../../agent/ToolSchema.cs" Link="agent/ToolSchema.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

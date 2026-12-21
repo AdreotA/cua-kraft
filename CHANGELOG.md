@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-21)
 
-Event-driven effect verification and waiting, faster window reads on Chromium/Electron and large native lists, and single-capture screenshots.
+Event-driven effect verification and waiting, programs compiled ahead of time, faster window reads on Chromium/Electron and large native lists, and single-capture screenshots.
 
 ### Added
 - Out-of-context WinEvent hooks (`SetWinEventHook`, own message-pump thread): a global hook for top-level window events (create, show, hide, destroy, foreground, dialog start/end, menu start/end) and refcounted per-process hooks for object events. `WaitEffect`, `wait`, `wait.any`, `verify` with `wait_ms` and `launch` sleep until an event arrives (or the poll interval ends) instead of sleeping blindly; without hooks the previous polling is unchanged.

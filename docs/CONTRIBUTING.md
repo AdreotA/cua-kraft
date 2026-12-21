@@ -76,8 +76,8 @@ artifact `cua-kraft-<branch>-<sha>`) and "python tests and gitleaks (Linux)" (gi
 Python tests, plus `ci/extra-tests.sh` if a branch brings its own tests). Windows minutes count double against the
 2000 free minutes per month.
 
-**Artifact storage:** The free tier has 500 MB for artifacts, a package is ~35 MB. Therefore packages are built only
-on push (not on every PR) and kept for only 2 days; at about 7 pushes a day that is ~490 MB. Anyone who needs a
+**Artifact storage:** The free tier has 500 MB for artifacts, a package is ~10 MB. Therefore packages are built only
+on push (not on every PR) and kept for only 2 days. Anyone who needs a
 package longer downloads it. If the storage is full, the upload fails: delete old artifacts under Actions →
 Caches/Artifacts, do not buy more.
 

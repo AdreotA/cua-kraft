@@ -19,7 +19,8 @@
   field is called) and every occurrence of such a value elsewhere in the log line.
 - **Runtime hardening:** The scheduled task starts the agent through `kraft-start.exe` (native, compiled ahead of time,
   so no .NET runtime is loaded in the starter), which strips `.NET` runtime variables (`CORECLR_`, `COR_`, `COMPLUS_`,
-  `DOTNET_`) that a non-elevated process could plant. It replaces `start-agent.vbs` (VBScript is being removed from
+  `DOTNET_`) that a non-elevated process could plant. The agent and the bridge are compiled ahead of time as well:
+  they load no .NET runtime, no managed assemblies from disk and no profiler or startup hook. It replaces `start-agent.vbs` (VBScript is being removed from
   Windows).
 - **Forwarding to Cua Driver:** Before each forwarded call the agent checks the process serving the `cua-driver` pipe:
   full path (`upstream_path`), elevated, same account as the agent, valid Authenticode signature. A program with the

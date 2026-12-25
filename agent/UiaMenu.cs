@@ -224,20 +224,19 @@ static partial class Uia
                 var lp = pt is { } p0 ? (IntPtr)(((p0.Y & 0xFFFF) << 16) | (p0.X & 0xFFFF)) : (IntPtr)(-1);
                 Native.PostMessage(nr.lv, Native.WM_CONTEXTMENU, nr.lv, lp);
                 steps.Add("WM_CONTEXTMENU " + (pt is { } p1 ? "(" + p1.X + "," + p1.Y + ")" : "(-1,-1)") + " to SysListView32");
-                popup = WaitPopup(w.Pid, known, 1500);
+                popup = NotSystemMenu(w, WaitPopup(w.Pid, known, 1500), steps);
                 if (popup == null && Native.ListViewRowClient(nr.lv, nr.idx) is Native.POINT cp)
                 {
                     Native.PostClick(nr.lv, cp, true);
                     steps.Add("right click (" + cp.X + "," + cp.Y + ") to SysListView32");
-                    popup = WaitPopup(w.Pid, known, 2500);
+                    popup = NotSystemMenu(w, WaitPopup(w.Pid, known, 2500), steps);
                 }
-                if (popup == null) throw new ToolError("menu_not_opened", "Context menu of the row did not open", new JsonObject { ["steps"] = steps, ["blocking_windows"] = Blocking(w, true) });
+                if (popup == null) throw NoContextMenu("Context menu of the row did not open", w, steps, null);
             }
             if (e != null) popup = OpenContext(w, e, known, steps, a.Str("context_method"));
             start = 0;
             if (popup == null)
-                throw new ToolError("menu_not_opened", "Context menu did not open (ShowContextMenu and WM_CONTEXTMENU)",
-                    new JsonObject { ["steps"] = steps, ["target"] = Describe(e, cid), ["blocking_windows"] = Blocking(w, true) });
+                throw NoContextMenu("Context menu did not open (ShowContextMenu and WM_CONTEXTMENU)", w, steps, Describe(e, cid));
         }
         else if (a.Str("method") != "uia" && NativeBarOpen(w, path[0], known, steps) is Win np)
         {
@@ -787,8 +786,49 @@ static partial class Uia
         return WaitPopupOrUia(item, pid, known, beforeWins, null, 1500, out uiaOpened);
     }
 
+    const string SystemMenuStep = "system menu of the window opened instead, closed";
+
+    /// A tree or list sends WM_CONTEXTMENU after a posted right click with the client point of the click as screen point.
+    /// If that point lies on the title bar, the frame opens its system menu (Restore, Move ... Close), and the caller was
+    /// told that its entry is missing there (real case 22.12.2026: tree in a maximized window). Closed, null = go on.
+    static Win NotSystemMenu(Win w, Win popup, JsonArray steps)
+    {
+        if (popup == null || !popup.IsMenu || Native.MenuEntries(popup.H) is not { } en || !Decide.IsSystemMenu(en.Select(x => x.Id))) return popup;
+        CloseMenus(w);
+        steps.Add(SystemMenuStep);
+        return null;
+    }
+
+    /// The system menu is the right menu for this element: it is the title bar or lies on it (self-drawn captions).
+    static bool OwnsSystemMenu(Win w, IUIAutomationElement e)
+    {
+        long hit = 0;
+        if (Get(Cached(e), P_Rect) is double[] r && r.Length == 4 && r[2] > 0)
+        {
+            int x = (int)(r[0] + r[2] / 2), y = (int)(r[1] + r[3] / 2);
+            if (Native.TrySend(w.H, 0x0084 /* WM_NCHITTEST */, 0, ((y & 0xFFFF) << 16) | (x & 0xFFFF), 500, out var h)) hit = (long)h;
+        }
+        return Decide.OwnsSystemMenu(Role(e), hit);
+    }
+
+    static ToolError NoContextMenu(string msg, Win w, JsonArray steps, JsonObject target)
+    {
+        var x = new JsonObject { ["steps"] = steps };
+        if (target != null) x["target"] = target;
+        x["blocking_windows"] = Blocking(w, true);
+        if (steps.Any(s => (string)s == SystemMenuStep))
+        {
+            x["system_menu"] = true;
+            x["hint"] = "only the system menu of the window (Restore, Move, Close) opened; it was closed, nothing was executed. The program has no " +
+                        "context menu here, or opens it only under the real mouse pointer: use its menu bar, or right_click with delivery_mode foreground";
+        }
+        return new ToolError("menu_not_opened", msg, x);
+    }
+
     static Win OpenContext(Win w, IUIAutomationElement e, HashSet<IntPtr> known, JsonArray steps, string how = null)
     {
+        bool own = OwnsSystemMenu(w, e);
+        Win wait(int ms) { var p = WaitPopup(w.Pid, known, ms); return own ? p : NotSystemMenu(w, p, steps); }
         var sentContextTo = IntPtr.Zero;   // WinForms list view that already got WM_CONTEXTMENU below
         // Win32 tree/list: select the item natively, then WM_CONTEXTMENU (-1,-1) like Shift+F10
         Func<bool?> isSel = null;
@@ -810,9 +850,9 @@ static partial class Uia
             }
             Native.PostMessage(hc, Native.WM_CONTEXTMENU, hc, lp);
             steps.Add("WM_CONTEXTMENU " + at + " to " + Native.Class(hc));
-            var p0 = WaitPopup(w.Pid, known, 1500);
+            var p0 = wait(1500);
             if (p0 != null) return p0;
-            if (RightClick(w, e, hc, known, steps) is Win rc) return rc;
+            if (RightClick(e, steps) && wait(2500) is Win rc) return rc;
         }
         // WinForms: the menu opens without selecting the row, its command would then act on the row selected before (or none).
         // A text cell is not selectable itself, its row is.
@@ -830,7 +870,7 @@ static partial class Uia
                 sentContextTo = lv;
                 Native.PostMessage(lv, Native.WM_CONTEXTMENU, lv, (IntPtr)(-1));
                 steps.Add("WM_CONTEXTMENU (-1,-1) to " + Native.Class(lv));
-                if (WaitPopup(w.Pid, known, 1500) is Win lp) return lp;
+                if (wait(1500) is Win lp) return lp;
             }
         }
         try
@@ -838,7 +878,7 @@ static partial class Uia
             var e3 = (IUIAutomationElement3)e;
             Fire(() => e3.ShowContextMenu());
             steps.Add("ShowContextMenu");
-            var p = WaitPopup(w.Pid, known, 3000);
+            var p = wait(3000);
             if (p != null) return p;
         }
         catch (Exception ex) when (ex is ToolError || ex is InvalidOperationException) { steps.Add("ShowContextMenu: " + ex.Message); }
@@ -852,10 +892,10 @@ static partial class Uia
         {
             Native.PostMessage(h, Native.WM_CONTEXTMENU, h, (IntPtr)(-1));
             steps.Add("WM_CONTEXTMENU to " + Native.Class(h));
-            p2 = WaitPopup(w.Pid, known, 2000);
+            p2 = wait(2000);
         }
         if (p2 != null || nm != null) return p2;   // tree/list rows had the right click already
-        return RightClick(w, e, h, known, steps);
+        return RightClick(e, steps) ? wait(2500) : null;
     }
 
     /// The list, table or tree row an element is, or is a cell of (up to 3 levels up). Null: not part of a row.
@@ -936,11 +976,11 @@ static partial class Uia
     /// Right click on the element in the background (button down/up posted to its control): programs that open the
     /// context menu only on NM_RCLICK or WM_RBUTTONUP (real case 27.11.2026: alarm list, neither WM_CONTEXTMENU nor
     /// ShowContextMenu worked). Opening a context menu executes nothing.
-    static Win RightClick(Win w, IUIAutomationElement e, IntPtr ctl0, HashSet<IntPtr> known, JsonArray steps)
+    static bool RightClick(IUIAutomationElement e, JsonArray steps)
     {
-        if (RowPoint(e) is not (IntPtr ctl, Native.POINT cp)) return null;
+        if (RowPoint(e) is not (IntPtr ctl, Native.POINT cp)) return false;
         Native.PostClick(ctl, cp, true);
         steps.Add("right click (" + cp.X + "," + cp.Y + ") to " + Native.Class(ctl));
-        return WaitPopup(w.Pid, known, 2500);
+        return true;
     }
 }

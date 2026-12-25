@@ -277,10 +277,14 @@ static class Server
         JsonObject res = null;
         string err = null, code = null;
         JsonObject extra = null;
-        int budget = Tools.Budget(name, args);
+        int budget = 0;
+        try { budget = Tools.Budget(name, args); }
+        catch (ToolError te) { code = te.Code; err = te.Message; }   // timeout_ms and the like of the wrong type
+        bool locked = false;
         var secrets = Log.SecretValues(args);   // exception texts may quote an argument: scrub every log line of this call
         var holder = new long[1];
-        if (!toolGate.Wait(Math.Min(budget, 2000)))
+        if (code != null) { }
+        else if (!toolGate.Wait(Math.Min(budget, 2000)))
         { code = "busy"; err = "another call is still running"; }
         else
         {

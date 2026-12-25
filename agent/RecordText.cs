@@ -58,7 +58,7 @@ static class RecordText
     public static bool TextShown(JsonObject args, JsonObject result, bool showText)
     {
         if (!showText || args == null) return false;
-        if (args["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s) return false;
+        if (Decide.ArgBool(args["secret"]) == true) return false;
         // a failed set_value/type has no result telling whether the field was a password field: do not show the text
         if (result == null && args["action"] is JsonValue av && av.TryGetValue<string>(out var act) && act is "set_value" or "type") return false;
         if (result?["target"]?["value"] is JsonValue tv && tv.TryGetValue<string>(out var v) && v == "***") return false;
@@ -73,7 +73,7 @@ static class RecordText
         string trole = Role((string)t?["role"] ?? (string)(args?["target"] as JsonObject)?["role"]);
         string el = tname != "" ? trole + " " + Q(tname) : trole;
         string text = (string)args?["text"];
-        bool secret = args?["secret"] is JsonValue sf && sf.TryGetValue<bool>(out var sb0) && sb0;
+        bool secret = Decide.ArgBool(args?["secret"]) == true;
         bool shown = TextShown(args, result, showText);
         switch (tool)
         {
@@ -126,14 +126,14 @@ static class RecordText
 
     static string TargetName(JsonNode sel) => sel switch
     {
-        JsonObject o => (string)o["name"] ?? (string)o["name_contains"] ?? (string)o["aid"] ?? "",
+        JsonObject o => Decide.ArgText(o["name"]) ?? Decide.ArgText(o["name_contains"]) ?? Decide.ArgText(o["aid"]) ?? "",
         JsonValue v when v.TryGetValue<string>(out var id) => id,
         _ => "",
     };
 
     static string WindowName(JsonNode w) => w switch
     {
-        JsonObject o => (string)o["title"] ?? (string)o["title_contains"] ?? (string)o["process"] ?? "",
+        JsonObject o => Decide.ArgText(o["title"]) ?? Decide.ArgText(o["title_contains"]) ?? Decide.ArgText(o["process"]) ?? "",
         _ => w?.ToString() ?? "",
     };
 

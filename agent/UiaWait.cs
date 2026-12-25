@@ -21,7 +21,7 @@ static partial class Uia
         if (a["window"] == null) throw new ToolError("bad_args", "window or any missing");
         var dl = new Deadline(tmo);
         bool gone = a.Bool("gone", false);
-        bool? wantEnabled = a["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) ? eb : null;
+        bool? wantEnabled = a.Flag("enabled");
         int polls = 0;
         using var evh = new WinEvents.Holder();   // wake on window events and on object events of the watched program
         while (true)
@@ -115,7 +115,8 @@ static partial class Uia
                 throw new ToolError("bad_args", "any[" + i + "] must have exactly one of: element, window_opened, window_closed, changed");
             if (kind is "element" or "window_closed" or "changed" && a["window"] == null && c["window"] == null)
                 throw new ToolError("bad_args", "any[" + i + "] (" + kind + ") needs window");
-            if (kind == "window_opened") needBefore = true;
+            if (kind == "window_opened") { needBefore = true; (c["window_opened"] as JsonObject)?.CheckTexts(); }
+            c.Flag("enabled"); c.Flag("gone");   // a value of the wrong type is an error now, not after the first match
             if (kind == "changed") needSig = true;
             conds.Add((i, kind, c));
         }
@@ -227,7 +228,7 @@ static partial class Uia
                         resp = ew != null && Native.Responsive(ew.H, 500);
                     }
                     bool egone = c.Bool("gone", false);
-                    bool? wantEn = c["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) ? eb : null;
+                    bool? wantEn = c.Flag("enabled");
                     if (egone && eerr?.Code == "window_not_found")
                     {
                         return new JsonObject

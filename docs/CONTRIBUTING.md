@@ -82,14 +82,16 @@ on push (not on every PR) and kept for only 2 days. Anyone who needs a
 package longer downloads it. If the storage is full, the upload fails: delete old artifacts under Actions →
 Caches/Artifacts, do not buy more.
 
-| Job | Duration (measured 2026-10-29, PR #1) | billed |
-|---|---|---|
-| build and test (Windows) | 1:32 min with package (first run, empty cache; billing rounds each job up to full minutes), shorter in a PR without package | 2 min × 2 = 4 min |
-| python tests and gitleaks (Linux) | 0:18 min | 1 min |
-| **Total per run** | | **approx. 5 min** |
+| Job | Duration (measured 2026-12-25, three runs) |
+|---|---|
+| unit tests (Windows) | 24 to 44 s |
+| engine tests, three machines (Windows) | 65 to 88 s each |
+| package and installer (Windows) | 74 to 103 s, decides the length of the run |
+| python tests and gitleaks (Linux) | 15 to 23 s |
+| **Whole run** | **94 to 113 s** (one Windows job for everything before: 182 to 240 s) |
 
-At approx. 5 minutes per run, the 2000 minutes last for about 400 runs per month. So: test locally, then push,
-not every intermediate state on its own.
+In a private copy a run counts about 9 Windows and 2 Linux minutes. So: test locally, then push, not every intermediate
+state on its own.
 
 **For the repository owner (no developer knowledge needed):** A PR is a change proposal. On GitHub, open the PR under
 "Pull requests": at the top is the description (what, why, tests, risks), under "Files changed" you see every changed

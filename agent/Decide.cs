@@ -958,7 +958,9 @@ static class Decide
     /// Skipped in fast mode so wizard steps do not pay 350 ms on every click.
     public static int CloseGraceMs(string verifyMode) => verifyMode == "fast" ? 0 : 350;
 
-    /// Whether set_value/type polls for a reaction outside the field (up to 800 ms).
+    /// Whether set_value/type looks for a reaction outside the field: up to ReactMs, or until the program has been silent for
+    /// ReactQuietMs (filters and validations that run a moment after the last key do so within 400 ms).
+    public const int ReactMs = 800, ReactQuietMs = 400;
     public static bool CheckReaction(string verifyMode) => verifyMode == "full";
 
     /// How long (ms) the window is watched after a menu closed whose command has shown nothing yet: dialogs of slow programs

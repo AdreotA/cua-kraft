@@ -1,6 +1,7 @@
 # CI for cua-kraft. Every PR (both jobs are required checks, so docs-only PRs run too) and pushes to main
-# (not docs-only), no schedule, older runs on the same branch are cancelled. One Windows job and one short Linux
-# job. Package artifact only on push, 2 days (500 MB artifact storage in the free tier, one package ~10 MB).
+# (not docs-only), no schedule, older runs on the same branch are cancelled. Three Windows jobs side by side (unit tests,
+# engine tests, package) and one short Linux job; "build and test (Windows)" is the required check and collects the
+# Windows jobs. Package artifact only on push, 2 days (500 MB artifact storage in the free tier, one package ~10 MB).
 name: ci
 
 on:
@@ -16,14 +17,52 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
 jobs:
-  windows:
-    name: build and test (Windows)
+  unit:
+    name: unit tests (Windows)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: test
+        run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release
+
+  # UI Automation engine against the WinForms fixture on the runner's desktop, plus kraft.exe mcp started at medium
+  # integrity over stdio (the runner is elevated, so the fixture window is foreign to it: foreign_integrity)
+  engine:
+    name: engine tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: build
+        run: |
+          dotnet build bench/fixture/KraftFixture.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build agent/Kraft.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release
+      # an xunit v3 test executable: run it directly (dotnet test on the .NET 10 SDK refuses VSTest for it)
+      - name: engine test
+        run: dotnet run --project tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-build
+
+  # publishes kraft.exe, kraftw.exe and kraft-start.exe ahead of time (this also compiles agent/w), then installs the zip.
+  # The three publishes stay one after the other: the native compiler uses all cores, side by side gained nothing.
+  package:
+    name: package and installer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
     env:
-      DOTNET_NOLOGO: 'true'
-      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
       NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
     steps:
       - uses: actions/checkout@v7
@@ -47,25 +86,6 @@ jobs:
           path: ${{ github.workspace }}\.nuget\packages
           key: ${{ steps.nuget-key.outputs.key }}
           restore-keys: nuget-
-      - name: restore
-        run: |
-          dotnet restore agent/Kraft.csproj
-          dotnet restore agent/w/KraftW.csproj
-          dotnet restore tests/Kraft.Tests/Kraft.Tests.csproj
-          dotnet restore bench/fixture/KraftFixture.csproj
-          dotnet restore tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj
-      - name: build
-        run: |
-          dotnet build agent/Kraft.csproj -c Release --no-restore
-          dotnet build agent/w/KraftW.csproj -c Release --no-restore
-          dotnet build bench/fixture/KraftFixture.csproj -c Release --no-restore
-      - name: test
-        run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release --no-restore
-      # UI Automation engine against the WinForms fixture on the runner's desktop, plus kraft.exe mcp started at medium
-      # integrity over stdio (the runner is elevated, so the fixture window is foreign to it: foreign_integrity)
-      # an xunit v3 test executable: run it directly (dotnet test on the .NET 10 SDK refuses VSTest for it)
-      - name: engine test
-        run: dotnet run --project tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-restore
       - name: package
         shell: pwsh
         run: |
@@ -113,6 +133,21 @@ jobs:
             cua-kraft.zip.sha256
           retention-days: 2
           if-no-files-found: error
+
+  # Required check of the branch protection. always(): a skipped job would count as passed.
+  windows:
+    name: build and test (Windows)
+    needs: [unit, engine, package]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: all Windows jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "unit, engine, package: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   linux:
     name: python tests and gitleaks (Linux)

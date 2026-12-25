@@ -298,8 +298,9 @@ static partial class Uia
         var h = NativeHwnd(list);
         if (h == IntPtr.Zero || !Decide.IsListViewClass(Native.Class(h)) || !Native.TrySend(h, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var n)) return false;
         if ((int)(long)n > kidMax) return true;
-        return Decide.ReadRowsNatively((long)n, Native.ListViewColumns(h), kidMax)
-            && Native.ListViewRows(h, 0, 1, out _, maxCols: ReadCols).Any(r => r.Any(c => !string.IsNullOrWhiteSpace(c)));
+        int cols = Native.ListViewColumns(h);
+        return Decide.ReadRowsNatively((long)n, cols, kidMax)
+            && Native.ListViewRows(h, 0, 1, out _, cols: Math.Min(cols, ReadCols), budgetMs: 500).Any(r => r.Any(c => !string.IsNullOrWhiteSpace(c)));
     }
 
     /// Columns of a natively read row in read.
@@ -518,7 +519,7 @@ static partial class Uia
         int appendRows(StringBuilder tb, IntPtr lv, int depth, Func<int, string> head)
         {
             int lim = Math.Max(maxKids, 500), cols = Native.ListViewColumns(lv);
-            var rows = Native.ListViewRows(lv, offset, lim, out int total, budgetMs: Math.Max(1, rowTime.Left), maxCols: ReadCols);
+            var rows = Native.ListViewRows(lv, offset, lim, out int total, cols: Math.Min(cols, ReadCols), budgetMs: Math.Max(1, rowTime.Left));
             if (total <= 0) return total;
             var ind = new string(' ', (depth + 1) * 2);
             rowsTotal = Math.Max(rowsTotal, total);

@@ -65,11 +65,12 @@ static partial class Uia
 
     public static JsonObject Act(JsonObject a)
     {
-        var verifyMode = Decide.ParseVerifyArg(a.Str("verify"), a["verify"] is JsonValue vbv && vbv.TryGetValue<bool>(out var vb) ? vb : null)
+        var verifyMode = Decide.ParseVerifyArg(a.Str("verify"), Decide.ArgBool(a["verify"]))
             ?? throw new ToolError("bad_args", "verify: full | fast | events | none (or true = full, false = none)");
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
         if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         bool afterCompact = a.Bool("compact", false);
+        (a["target"] as JsonObject)?.CheckTexts();
         var w = Wins.Resolve(a["window"]);
         // UIA to this program is blocked by an earlier call that has not returned (modal dialog): dialog buttons natively
         if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np)
@@ -711,7 +712,7 @@ static partial class Uia
     }
 
     /// Caption of a button as Windows keeps it, without a message: a busy program (the reason to be here) answers none.
-    static string ButtonText(IntPtr h) => Native.Text(h) is { Length: > 0 } t ? t : Native.GetText(h, 300) ?? "";
+    static string ButtonText(IntPtr h) => Native.Text(h) is { Length: > 0 } t ? t : Native.GetText(h, 300);
 
     /// act invoke on a push button of a dialog without any UIA call: the button is found among the Win32 child windows
     /// (name as read with native:true, or aid = control ID) and clicked with WM_COMMAND(BN_CLICKED) to its parent.
@@ -720,7 +721,6 @@ static partial class Uia
     {
         if (a.Str("action") != "invoke" || a["target"] is not JsonObject t) return null;
         if (t.Any(kv => kv.Key is not ("name" or "name_contains" or "aid" or "role"))) return null;
-        t.CheckTexts();
         if (t.Str("role") is string r && !r.Equals("Button", StringComparison.OrdinalIgnoreCase)) return null;
         string name = t.Str("name"), nc = t.Str("name_contains"), aid = t.Str("aid");
         var hits = Native.Descendants(w.H).Where(h => Native.IsWindowVisible(h)

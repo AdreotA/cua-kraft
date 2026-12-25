@@ -70,7 +70,7 @@ public class ClassicWindowTests
         using var app = FixtureApp.Start("Kraft Classic Slow Cells", rows: 20, mode: "slowcells");
         var res = s.Call("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" } }), out bool err);
         Assert.False(err, res.ToJsonString());
-        Assert.True((int)res["ms"] < 6500 && (string)res["truncated"] == "time", "truncated " + res["truncated"] + ", " + res["ms"] + " ms");
+        Assert.True((int)res["ms"] < 6500 && ((string)res["tree"]).Contains("Alarm 001"), "truncated " + res["truncated"] + ", " + res["ms"] + " ms");
     }
 
     /// Few rows stay as they were: cells are elements with their own IDs.
@@ -129,6 +129,19 @@ public class ClassicWindowTests
         app.WaitEvent("yes");
     }
 
+    /// Windows counts the program as hung: messages fail at once, the captions still come. A wrong selector is named
+    /// without waiting for the program.
+    [Fact]
+    public void HungProgramKeepsItsCaptions()
+    {
+        using var app = FixtureApp.Start("Kraft Hung", mode: "hung");
+        for (var sw = System.Diagnostics.Stopwatch.StartNew(); !Native.IsHungAppWindow(app.Hwnd) && sw.ElapsedMilliseconds < 15_000; Thread.Sleep(100)) { }
+        var res = s.Ok("read", Args(app, new JsonObject { ["native"] = true }));
+        Assert.True((bool?)res["busy"] == true && ((string)res["tree"]).Contains("Yes"), res.ToJsonString());
+        res = s.Call("act", Args(app, new JsonObject { ["action"] = "invoke", ["target"] = new JsonObject { ["name"] = true }, ["timeout_ms"] = 1500 }), out _);
+        Assert.True((string)res["code"] == "bad_args", res.ToJsonString());
+    }
+
     /// closest_windows, already_open and title changes must not tell titles of programs outside the allowlist.
     [Fact]
     public void WindowsOfOtherProgramsAreNotNamed()
@@ -184,6 +197,27 @@ public class ClassicWindowTests
         using var app = FixtureApp.Start("Kraft Classic Number", rows: 5, mode: "classic");
         var res = s.Ok("find", Args(app, new JsonObject { ["target"] = new JsonObject { ["aid"] = 2100 } }));
         Assert.True((int)res["count"] == 1 && (string)res["matches"][0]["aid"] == "2100", res.ToJsonString());
+    }
+
+    /// Tools with conditions: a criterion of the wrong type is an error at once, neither dropped nor waited for.
+    [Theory]
+    [InlineData("wait", "{\"window\":\"Kraft Title\",\"timeout_ms\":3000}", "window")]
+    [InlineData("wait", "{\"window\":{\"title\":true},\"timeout_ms\":3000}", "title")]
+    [InlineData("wait", "{\"any\":[{\"window_closed\":true,\"window\":{\"pid\":\"abc\"}}],\"timeout_ms\":3000}", "pid")]
+    [InlineData("verify", "{\"checks\":[{\"window_open\":{\"process\":\"kraft-fixture.exe\",\"title\":true}}]}", "title")]
+    public void AWrongCriterionFailsAtOnce(string tool, string json, string badKey)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var res = s.Call(tool, JsonNode.Parse(json).AsObject(), out bool err);
+        Assert.True(err && (string)res["code"] == "bad_args" && ((string)res["error"]).Contains(badKey) && sw.ElapsedMilliseconds < 2000, sw.ElapsedMilliseconds + " ms " + res.ToJsonString());
+    }
+
+    [Fact]
+    public void VerifyTakesTruthValuesAsText()
+    {
+        using var app = FixtureApp.Start("Kraft Classic Verify", rows: 5, mode: "classic");
+        var res = s.Ok("verify", Args(app, new JsonObject { ["checks"] = new JsonArray(new JsonObject { ["element"] = new JsonObject { ["name"] = "Install", ["role"] = "Button" }, ["enabled"] = "true" }) }));
+        Assert.True((bool)res["ok"], res.ToJsonString());
     }
 
     [Theory]

@@ -126,7 +126,8 @@ sealed class ClassicForm : Form
 }
 
 /// mode=slow: a small dialog whose accessibility answers late (every query costs the UI thread some time), as seen on an
-/// installer's confirmation dialog. Ordinary window messages are answered in between.
+/// installer's confirmation dialog. Ordinary window messages are answered in between. mode=hung: no message is answered
+/// any more once the window is shown.
 sealed class SlowForm : Form
 {
     const int WM_GETOBJECT = 0x003D, DelayMs = 600;
@@ -141,7 +142,7 @@ sealed class SlowForm : Form
     readonly bool rootFast;
 
     /// rootFast: only the buttons answer late, the window itself at once.
-    public SlowForm(string logFile, string title, bool rootFast = false)
+    public SlowForm(string logFile, string title, bool rootFast = false, bool hung = false)
     {
         this.rootFast = rootFast;
         int delay = rootFast ? 2500 : DelayMs;
@@ -157,7 +158,7 @@ sealed class SlowForm : Form
         yes.Click += (_, _) => log.Write("yes");
         no.Click += (_, _) => log.Write("no");
         Controls.AddRange(new Control[] { yes, no, status });
-        Shown += (_, _) => log.Write("shown");
+        Shown += (_, _) => { log.Write("shown"); if (hung) { Refresh(); Thread.Sleep(60_000); } };
     }
 
     protected override void WndProc(ref Message m) { if (m.Msg == WM_GETOBJECT && !rootFast) Thread.Sleep(DelayMs); base.WndProc(ref m); }

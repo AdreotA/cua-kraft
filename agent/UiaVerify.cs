@@ -38,6 +38,7 @@ static partial class Uia
             if (kind is "window_open" or "window_closed")
             {
                 c.Filter = o[kind] as JsonObject;
+                c.Filter?.CheckTexts();
                 if (c.Filter == null || !new[] { "title", "title_contains", "process" }.Any(k => c.Filter.Str(k) != null))
                     throw BadCheck(i, kind + " needs {title|title_contains|process}");
                 c.Expected = kind == "window_open" ? "open" : "closed";
@@ -48,7 +49,7 @@ static partial class Uia
                 c.Element = o["element"] ?? throw BadCheck(i, "element missing");
                 if (IsFlagKind(kind))
                 {
-                    if (o[kind] is not JsonValue bv || !bv.TryGetValue<bool>(out var b)) throw BadCheck(i, kind + " must be true or false");
+                    if (Decide.ArgBool(o[kind]) is not bool b) throw BadCheck(i, kind + " must be true or false");
                     c.Expected = b ? "true" : "false";
                 }
                 else

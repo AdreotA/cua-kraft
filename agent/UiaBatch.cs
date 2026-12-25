@@ -76,7 +76,7 @@ static partial class Uia
         bool batchFast = a.Bool("fast", false);
         // verify for every act step that does not set its own (e.g. none or fast for a run of deliberate clicks)
         string batchVerify = a["verify"] == null ? null
-            : Decide.ParseVerifyArg(a.Str("verify"), a["verify"] is JsonValue bvv && bvv.TryGetValue<bool>(out var bvb) ? bvb : null)
+            : Decide.ParseVerifyArg(a.Str("verify"), Decide.ArgBool(a["verify"]))
               ?? throw new ToolError("bad_args", "verify: full | fast | events | none (or true = full, false = none)");
         bool followWindow = a.Bool("follow_window", true);
         bool reuseTargets = a.Bool("reuse_targets", true);

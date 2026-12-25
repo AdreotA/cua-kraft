@@ -29,7 +29,7 @@ static partial class Uia
             polls++;
             Win w = null;
             ToolError err = null;
-            try { w = Wins.Resolve(a["window"]); } catch (ToolError te) { err = te; }
+            try { w = Wins.Resolve(a["window"]); } catch (ToolError te) when (te.Code != "bad_args") { err = te; }
             if (w != null && a["element"] != null) evh.Follow(w.Pid);
             if (a["element"] == null)
             {
@@ -139,7 +139,7 @@ static partial class Uia
         var beforeWins = needBefore ? Wins.All() : null;
         var beforeSet = beforeWins?.Select(x => x.H).ToHashSet();
         Win w0 = null;
-        if (a["window"] != null) { try { w0 = Wins.Resolve(a["window"]); } catch (ToolError) { } }
+        if (a["window"] != null) { try { w0 = Wins.Resolve(a["window"]); } catch (ToolError te) when (te.Code != "bad_args") { } }
         string sig0 = needSig && w0 != null && Native.Responsive(w0.H, 500) ? Signature(w0.H) : null;
         // Pre-compute element selectors on the shared window that can be resolved in one MultiSearch walk per poll.
         var batchQueries = new List<(string key, JsonObject sel, int need)>();
@@ -167,7 +167,7 @@ static partial class Uia
             bool wResponsive = false;
             if (a["window"] != null)
             {
-                try { w = Wins.Resolve(a["window"]); } catch (ToolError te) { werr = te; }
+                try { w = Wins.Resolve(a["window"]); } catch (ToolError te) when (te.Code != "bad_args") { werr = te; }
                 if (w != null && (needSig || conds.Any(x => x.kind == "element"))) evh.Follow(w.Pid);
                 if (w != null) wResponsive = Native.Responsive(w.H, 500);
                 if (sig0 == null && needSig && w != null && wResponsive) sig0 = Signature(w.H);
@@ -185,7 +185,7 @@ static partial class Uia
                 {
                     Win cw = w;
                     ToolError cerr = werr;
-                    if (c["window"] != null) { cw = null; cerr = null; try { cw = Wins.Resolve(c["window"]); } catch (ToolError te) { cerr = te; } }
+                    if (c["window"] != null) { cw = null; cerr = null; try { cw = Wins.Resolve(c["window"]); } catch (ToolError te) when (te.Code != "bad_args") { cerr = te; } }
                     if (cerr?.Code == "window_not_found")
                     {
                         var r = new JsonObject { ["met"] = true, ["matched"] = new JsonObject { ["index"] = idx, ["kind"] = kind }, ["ms"] = dl.Ms, ["polls"] = polls };
@@ -245,7 +245,7 @@ static partial class Uia
                     if (c["window"] != null)
                     {
                         ew = null; eerr = null;
-                        try { ew = Wins.Resolve(c["window"]); } catch (ToolError te) { eerr = te; }
+                        try { ew = Wins.Resolve(c["window"]); } catch (ToolError te) when (te.Code != "bad_args") { eerr = te; }
                         resp = ew != null && Native.Responsive(ew.H, 500);
                     }
                     bool egone = c.Bool("gone", false);

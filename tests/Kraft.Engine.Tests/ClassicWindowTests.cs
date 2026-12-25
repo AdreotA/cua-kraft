@@ -318,6 +318,7 @@ public class ClassicWindowTests
     [InlineData("wait", "{\"window\":{\"title\":true},\"timeout_ms\":3000}", "title")]
     [InlineData("wait", "{\"any\":[{\"window_closed\":true,\"window\":{\"pid\":\"abc\"}}],\"timeout_ms\":3000}", "pid")]
     [InlineData("verify", "{\"checks\":[{\"window_open\":{\"process\":\"kraft-fixture.exe\",\"title\":true}}]}", "title")]
+    [InlineData("verify", "{\"checks\":[{\"window_closed\":{\"process\":\"not-running.exe\",\"pid\":\"abc\"}}]}", "pid")]
     // "gone" and "exists: false" held at once for a window that is not there, whatever the selector said
     [InlineData("wait", "{\"window\":{\"title\":\"Not There\"},\"element\":{\"name\":true},\"gone\":true,\"timeout_ms\":3000}", "name")]
     [InlineData("wait", "{\"any\":[{\"element\":{\"aid\":true},\"gone\":true,\"window\":{\"title\":\"Not There\"}}],\"timeout_ms\":3000}", "aid")]

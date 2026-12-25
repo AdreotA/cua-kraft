@@ -78,7 +78,8 @@ changes, see "Changed"; selectors with unknown fields, which were ignored before
 - `menu` took the open menu itself for the effect of the command (WinForms and WPF menu bars) and ended with `changed`
   before a dialog that opens a second later; it now waits for the dialog (`window_opened`).
 - `verify` ignored `class` and `pid` in `window_open` and `window_closed`; both count now, and so does `hwnd`: a window
-  object copied from a result means that window, not every window with its title.
+  object copied from a result means that window, not every window with its title. The `title` of a `window_opened` filter
+  is compared like everywhere else, without `&`, a trailing `...` and case.
 - `act select` on a row of a Win32 list view selected nothing after 7.6 s if the window keeps the arrow keys for itself
   (WinForms does): kraft took the key for not processed yet. It now sees when the key has been handled, hands it to the
   list directly and has the row selected in 0.3 s.

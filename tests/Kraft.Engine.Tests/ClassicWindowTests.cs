@@ -75,15 +75,54 @@ public class ClassicWindowTests
         Assert.True((int)res["ms"] < 6500 && ((string)res["tree"]).Contains(expected), "truncated " + res["truncated"] + ", " + res["ms"] + " ms");
     }
 
-    /// Few rows stay as they were: cells are elements with their own IDs.
-    [Fact]
-    public void SmallListKeepsItsCellElements()
+    /// Every row is printed once, with all cells, the ID for act and its state, whatever the size of the list; with all rows
+    /// there the read is not truncated.
+    [Theory]
+    [InlineData(5)]
+    [InlineData(60)]
+    public void AListRowIsPrintedOnceWithItsId(int rows)
     {
-        using var app = FixtureApp.Start("Kraft Classic Short", rows: 5, mode: "classic");
-        var res = s.Ok("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" } }));
-        Assert.Null(res["native_rows"]);
-        Assert.Contains("\"r5c7\"", (string)res["tree"]);
+        using var app = FixtureApp.Start("Kraft Classic Short", rows: rows, mode: "classic");
+        JsonObject list() => Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" } });
+        var tree = (string)s.Ok("read", list())["tree"];
+        var id = System.Text.RegularExpressions.Regex.Match(tree, @"Row 2 (e\d+): Alarm 003 \| r3c2 ").Groups[1].Value;
+        Assert.True(id != "" && tree.Split("Alarm 003").Length == 2 && tree.Contains("r" + rows + "c7"), tree);
+        s.Ok("act", Args(app, new JsonObject { ["target"] = new JsonObject { ["id"] = id }, ["action"] = "select" }));
+        var diff = (string)s.Ok("read", (JsonObject)With(list(), "since", "latest"))["diff"];
+        Assert.True(diff.Split('\n', StringSplitOptions.RemoveEmptyEntries) is { Length: 1 } l && l[0].Contains("Row 2 " + id + " (selected)"), diff);
+        var res = s.Ok("read", list());
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch((string)res["tree"], @"Row 2 e\d+ \(selected\): Alarm 003 "), (string)res["tree"]);
+        Assert.Null((string)res["truncated"]);
+        Assert.Contains("\"r3c7\"", (string)s.Ok("read", (JsonObject)With(list(), "cells", true))["tree"]);
     }
+
+    /// The window keeps the arrow keys for itself (WinForms does): the list never gets the posted key, and nothing was selected.
+    [Theory]
+    [InlineData("Alarm 003")]
+    [InlineData("Alarm 001")]
+    public void ARowIsSelectedAlthoughItsWindowKeepsTheArrowKeys(string row)
+    {
+        using var app = FixtureApp.Start("Kraft Classic Keys", rows: 5, mode: "classic");
+        var res = s.Ok("act", Args(app, new JsonObject { ["target"] = new JsonObject { ["role"] = "ListItem", ["name"] = row }, ["action"] = "select" }));
+        Assert.True((string)res["effect"] == "changed" && ((JsonArray)res["list"]["selected"]).Count == 1 && (int)res["ms"] < 3000, res.ToJsonString());
+    }
+
+    /// A field kraft does not know is not dropped: the click would go to whatever matches the rest.
+    [Theory]
+    [InlineData("act", "{\"target\":{\"aid\":\"install\",\"text\":\"Cancel\"},\"action\":\"invoke\"}", "text")]
+    [InlineData("act", "{\"target\":{\"role\":\"Button\",\"within\":{\"title\":\"Kraft\"}},\"action\":\"invoke\"}", "title")]
+    [InlineData("find", "{\"target\":{\"automation_id\":\"install\"}}", "automation_id")]
+    [InlineData("find", "{\"window\":{\"name\":\"Kraft Classic Field\"},\"target\":{\"aid\":\"install\"}}", "name")]
+    public void AnUnknownSelectorFieldIsNamed(string tool, string json, string field)
+    {
+        using var app = FixtureApp.Start("Kraft Classic Field", rows: 5, mode: "classic");
+        var args = JsonNode.Parse(json).AsObject();
+        var res = s.Call(tool, args["window"] == null ? Args(app, args) : args, out bool err);
+        Assert.True(err && (string)res["code"] == "bad_args" && ((string)res["error"]).Contains("\"" + field + "\""), res.ToJsonString());
+        Assert.Equal(new[] { "shown" }, app.Events());
+    }
+
+    static JsonObject With(JsonObject o, string key, JsonNode value) { o[key] = value; return o; }
 
     /// An installer keeps its window and only changes the title: window_opened with a title filter means "a window with
     /// this title is there now".
@@ -199,6 +238,49 @@ public class ClassicWindowTests
         using var app = FixtureApp.Start("Kraft Classic Number", rows: 5, mode: "classic");
         var res = s.Ok("find", Args(app, new JsonObject { ["target"] = new JsonObject { ["aid"] = 2100 } }));
         Assert.True((int)res["count"] == 1 && (string)res["matches"][0]["aid"] == "2100", res.ToJsonString());
+    }
+
+    static JsonObject Edit(string name, string text) => new() { ["target"] = new JsonObject { ["role"] = "Edit", ["name"] = name }, ["action"] = "set_value", ["text"] = text };
+
+    /// The wait for a reaction to a text ends with the silence of the program, but not before a delayed filter has run.
+    [Theory]
+    [InlineData("Filter", true, 800)]
+    [InlineData("First", false, 750)]
+    public void AReactionToATextIsWaitedForAsLongAsNeeded(string field, bool reacts, int maxMs)
+    {
+        using var app = FixtureApp.Start("Kraft Classic Text", rows: 5, mode: "classic");
+        var res = s.Ok("act", Args(app, Edit(field, "abc")));
+        Assert.True((bool)res["reacted"] == reacts && (int)res["ms"] < maxMs && (string)res["target"]["value"] == "abc", res.ToJsonString());
+    }
+
+    /// A menu command that changes the window is done at once and says so; one that shows nothing yet is waited for: its
+    /// dialog comes a second later.
+    [Theory]
+    [InlineData("classic", "{\"context\":{\"role\":\"TreeItem\",\"name\":\"Menu root\"},\"path\":[\"Export...\"]}", "changed", null)]
+    [InlineData("classic", "{\"context\":{\"role\":\"TreeItem\",\"name\":\"Menu root\"},\"path\":[\"Properties...\"]}", "window_opened", "Properties")]
+    [InlineData(null, "{\"context\":{\"role\":\"ListItem\",\"name\":\"Item 0002\"},\"path\":[\"Delete\"]}", "changed", null)]
+    [InlineData(null, "{\"path\":[\"File\",\"Reset\"]}", "changed", null)]
+    [InlineData(null, "{\"path\":[\"File\",\"Print...\"]}", "window_opened", "Print")]
+    // a list cut off at another row each time is not a change
+    [InlineData("slowrows", "{\"context\":{\"role\":\"TreeItem\",\"name\":\"Menu root\"},\"path\":[\"Properties...\"]}", "window_opened", "Properties")]
+    // an explicit verify_ms waits for the window behind the first change, and still reports the change if none comes
+    [InlineData(null, "{\"path\":[\"File\",\"Publish...\"],\"verify_ms\":3000}", "window_opened", "Publish")]
+    [InlineData(null, "{\"path\":[\"File\",\"Reset\"],\"verify_ms\":1100}", "changed", null)]
+    public void AMenuCommandIsWaitedForUntilItsEffectIsKnown(string mode, string json, string effect, string opened)
+    {
+        using var app = FixtureApp.Start("Kraft Menu Effect", rows: 5, mode: mode);
+        var res = s.Ok("menu", Args(app, JsonNode.Parse(json).AsObject()));
+        Assert.True((string)res["effect"] == effect && (opened == null ? (int)res["ms"] < 1300 : (string)res["opened"]?[0]?["title"] == opened), res.ToJsonString());
+    }
+
+    /// The program works for 3.5 s and shows the result only then.
+    [Fact]
+    public void AChangeAfterALongCommandIsSeen()
+    {
+        using var app = FixtureApp.Start("Kraft Menu Busy", rows: 5);
+        var res = s.Ok("menu", Args(app, new JsonObject { ["path"] = new JsonArray("File", "Rebuild") }));
+        Assert.True((string)res["effect"] == "changed" && res["hint"] == null, res.ToJsonString());
+        app.WaitEvent("rebuilt");
     }
 
     /// Tools with conditions: a criterion of the wrong type is an error at once, neither dropped nor waited for.

@@ -28,8 +28,8 @@
   selected node into its title, so an exact `title` stops matching after a click).
 - `wait_timeout` lists `already_open` windows that matched a `window_opened` filter before the wait started, and says when
   the requested time was cut to the limit of 60 s.
-- Fixture windows `mode=classic` (plain Win32 tree and list, a title that changes) and `mode=slow` (late UI Automation
-  answers) for the engine tests.
+- Fixture windows `mode=classic` (plain Win32 tree and list, a title that changes), `slowrows`, `slowcells` and
+  `mode=slow` (late UI Automation answers) for the engine tests.
 
 ### Changed
 - **Breaking:** `passthrough` and `desktop_capture` are off unless `config.json` turns them on. Configurations written
@@ -49,6 +49,18 @@
   earlier versions. Package and staging names in the deploy scripts are English.
 - Live tests address message box buttons and dialog fields by control ID instead of their German captions;
   `befunde_062.py` and `befunde_070.py` are now `findings_062.py` and `findings_070.py`.
+- `menu` reports `effect: "changed"` as soon as the content of the window differs, instead of watching for a dialog for
+  another 1.5 s: a context menu command takes 0.44 s instead of 1.77 s (neutral test window). A command without a
+  visible change is still watched for 1.5 s. An explicit `verify_ms` watches that long for a window behind the first
+  change, also for the menu bars of WPF and WinForms programs, where it ended with the first change before. Menu names
+  in `steps`, errors and `available` are written without the `&` of the shortcut key.
+- `set_value` and `type` look for a reaction of the program until it has been silent for 400 ms, not always 800 ms:
+  0.53 s instead of 0.90 s per field.
+- `read` prints a row of a Win32 list view once, natively and with the ID and state of its element (`Row 2 e18
+  (selected): Alarm 003 | 10:15 | open`), instead of once as an element and once as native text or with one line per
+  cell: 36 % fewer bytes for the test window. A diff (`since`) lists only the rows that changed, not the whole list
+  again. `cells: true` still reads the cells as elements. Window objects in results leave out `owner` and flags that do
+  not apply.
 - The pre-push hook refuses every local branch that is not itself a `feat/<name>` branch (`ci/pre-push`).
 
 ### Fixed
@@ -57,18 +69,26 @@
 - Whole numbers and truth values given as text (`"timeout_ms": "3000"`, `"window": "1234"`) are converted; anything else is
   `bad_args` naming the argument instead of `InvalidOperationException` or a JSON-RPC internal error. `"secret": "true"`
   masks like `"secret": true`.
-- `read` with `max_children` above the number of rows lost cells of large Win32 list views to the time limit. With more
-  than 150 cells the rows are read natively whatever limit is given: a list with 700 rows and 7 columns reads completely in
-  1.1 s instead of stopping after 4.1 s with half of the rows complete. Natively read rows now have up to 32 columns
-  instead of 8, and reading them ends with the time of the call (`truncated: "time"`, `[+N more, offset]`).
+- An unknown field in a selector (`{"role": "Button", "text": "Cancel"}`) was ignored, so `act` operated whatever
+  matched the rest. It is `bad_args` now and the message names the field and the known ones; the same goes for window
+  selectors. `{"id": "e12"}`, as results write an element, is accepted like `"e12"`.
+- `menu` took the open menu itself for the effect of the command and ended with `changed` before a dialog that opens a
+  second later; it now waits for the dialog (`window_opened`).
+- `act select` on a row of a Win32 list view selected nothing after 7.6 s if the window keeps the arrow keys for itself
+  (WinForms does): kraft took the key for not processed yet. It now sees when the key has been handled, hands it to the
+  list directly and has the row selected in 0.3 s.
+- `read` with `max_children` above the number of rows lost cells of large Win32 list views to the time limit. The rows
+  are read natively now, whatever limit is given: a list with 700 rows and 7 columns reads completely in 1.1 s instead
+  of stopping after 4.1 s with half of the rows complete. Natively read rows have up to 32 columns instead of 8, and
+  reading them ends with the time of the call (`truncated: "time"`, `[+N more, offset]`).
 - `menu` with `context` took the system menu of the window for the context menu of the element: after a posted right
   click a tree or list passes the client point on as a screen point, which can lie on the title bar. The system menu is
   closed, the other ways are tried, and the error says so (`system_menu: true`).
 - `screenshot` (`auto`) failed with `screen_unavailable` behind a lock screen when nothing covered the window, but worked
   when something did. It now always falls back to `PrintWindow`.
 - `wait` with a `window_opened` filter missed a window that was already open and only got the matching title later
-  (installer: "Installing" to "Completed"); it is reported with `title_changed: true`. The filter also takes `pid`, which
-  was ignored.
+  (installer: "Installing" to "Completed"); it is reported with `title_changed: true`. The filter also takes `pid` and
+  `hwnd`, which were ignored.
 - `read` returned only the window, or `uia_timeout`, when a small dialog answered UI Automation too slowly. It now returns
   the Win32 view with the buttons (`uia_incomplete: true`).
 - `read` with `native: true` lost every caption of a program Windows counts as hung; buttons and labels are listed now

@@ -1,4 +1,4 @@
-# Installer test (Windows, elevated; CI job "build and test" after the package step):
+# Installer test (Windows, elevated; CI job "package and installer" after the package step):
 #  1. icacls fails -> install.ps1 stops with a clear message and never reports success (the ACL would stay open)
 #  2. real icacls  -> installed, bin contains the native starter kraft-start.exe and no start-agent.vbs
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\install\test_install.ps1 -Zip cua-kraft.zip [-BaseDir C:\kraft-test]

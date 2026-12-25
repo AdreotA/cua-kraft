@@ -408,7 +408,7 @@ static partial class Native
     /// row lookup by name. 64-bit and 32-bit (WOW64) target processes: the LVITEMW layout differs from pszText on.
     /// cols: number of columns to read (default all, at most maxCols). total is -1 if the list did not answer in time.
     /// states: filled per row with the state image index (0 none, 1 unchecked, 2 checked: lists with check boxes).
-    /// budgetMs: stop reading rows after this time (0 = no limit); the rows read so far are returned.
+    /// budgetMs: stop after this time (0 = no limit), also within a row; the complete rows read so far are returned.
     public static List<string[]> ListViewRows(IntPtr lv, int start, int max, out int total, int cols = 0,
         List<int> states = null, long budgetMs = 0, int maxCols = 8)
     {
@@ -447,14 +447,15 @@ static partial class Native
                 BitConverter.GetBytes(TXT).CopyTo(items, o + pMax);                              // cchTextMax
             }
             bool ok = true;
+            bool over() => budgetMs > 0 && Environment.TickCount64 - t0 >= budgetMs;
             var tb = new byte[TXT * 2];
-            for (int i = start; i < Math.Min(total, start + max) && ok; i++)
+            for (int i = start; i < Math.Min(total, start + max) && ok && !over(); i++)
             {
-                if (budgetMs > 0 && Environment.TickCount64 - t0 >= budgetMs) break;
                 if (!WriteProcessMemory(proc, mem, items, (UIntPtr)items.Length, out _)) break;
                 var row = new string[cols];
                 for (int c = 0; c < cols; c++)
                 {
+                    if (c > 0 && over()) { ok = false; break; }
                     if (SendMessageTimeout(lv, LVM_GETITEMTEXTW, (IntPtr)i, mem + c * ITEM, SMTO_ABORTIFHUNG, 2000, out var n) == IntPtr.Zero) { ok = false; mem = IntPtr.Zero; break; }
                     int len = Math.Clamp((int)(long)n, 0, TXT - 1);
                     if (len > 0 && !ReadProcessMemory(proc, mem + textAt, tb, (UIntPtr)(len * 2), out _)) len = 0;

@@ -63,6 +63,16 @@ public class ClassicWindowTests
         Assert.Contains("r100c7", (string)res["tree"]);
     }
 
+    /// One row alone takes longer (32 cells of 150 ms) than the call has left: the time limit counts within a row as well.
+    [Fact]
+    public void SlowCellsDoNotRunIntoTheLimitOfTheServer()
+    {
+        using var app = FixtureApp.Start("Kraft Classic Slow Cells", rows: 20, mode: "slowcells");
+        var res = s.Call("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" } }), out bool err);
+        Assert.False(err, res.ToJsonString());
+        Assert.True((int)res["ms"] < 6500 && (string)res["truncated"] == "time", "truncated " + res["truncated"] + ", " + res["ms"] + " ms");
+    }
+
     /// Few rows stay as they were: cells are elements with their own IDs.
     [Fact]
     public void SmallListKeepsItsCellElements()

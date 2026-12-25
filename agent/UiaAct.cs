@@ -710,6 +710,9 @@ static partial class Uia
         }
     }
 
+    /// Caption of a button as Windows keeps it, without a message: a busy program (the reason to be here) answers none.
+    static string ButtonText(IntPtr h) => Native.Text(h) is { Length: > 0 } t ? t : Native.GetText(h, 300) ?? "";
+
     /// act invoke on a push button of a dialog without any UIA call: the button is found among the Win32 child windows
     /// (name as read with native:true, or aid = control ID) and clicked with WM_COMMAND(BN_CLICKED) to its parent.
     /// Used when UIA to the window is blocked (pending call, uia_timeout, cooldown); null = not applicable.
@@ -717,14 +720,15 @@ static partial class Uia
     {
         if (a.Str("action") != "invoke" || a["target"] is not JsonObject t) return null;
         if (t.Any(kv => kv.Key is not ("name" or "name_contains" or "aid" or "role"))) return null;
+        t.CheckTexts();
         if (t.Str("role") is string r && !r.Equals("Button", StringComparison.OrdinalIgnoreCase)) return null;
         string name = t.Str("name"), nc = t.Str("name_contains"), aid = t.Str("aid");
         var hits = Native.Descendants(w.H).Where(h => Native.IsWindowVisible(h)
             && Decide.CommandButton(Native.Class(h), (long)Native.GetWindowLongPtr(h, -16), null)
-            && Decide.NativeButtonMatch(Native.GetText(h, 300) ?? "", Native.GetDlgCtrlID(h), name, nc, aid)).ToList();
+            && Decide.NativeButtonMatch(ButtonText(h), Native.GetDlgCtrlID(h), name, nc, aid)).ToList();
         if (hits.Count != 1) return null;
         var b = hits[0];
-        var tgt = new JsonObject { ["role"] = "Button", ["name"] = Decide.MenuText(Native.GetText(b, 300) ?? ""), ["aid"] = Native.GetDlgCtrlID(b).ToString(), ["class"] = Native.Class(b) };
+        var tgt = new JsonObject { ["role"] = "Button", ["name"] = Decide.MenuText(ButtonText(b)), ["aid"] = Native.GetDlgCtrlID(b).ToString(), ["class"] = Native.Class(b) };
         if (!Native.IsWindowEnabled(b)) throw new ToolError("disabled", "Element is disabled (Win32 button, read without UIA)", new JsonObject { ["target"] = tgt });
         if (!ChainEnabled(b))
             throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",

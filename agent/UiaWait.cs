@@ -107,6 +107,7 @@ static partial class Uia
         if (sel.Str("title") is string t && !string.Equals(x.Title, t, StringComparison.OrdinalIgnoreCase)) return false;
         if (sel.Str("title_contains") is string tc && !x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase)) return false;
         if (sel.Str("class") is string c && !string.Equals(x.Cls, c, StringComparison.OrdinalIgnoreCase)) return false;
+        if (sel["pid"] != null && x.Pid != sel.Int("pid", 0)) return false;
         return true;
     }
 
@@ -126,7 +127,11 @@ static partial class Uia
                 throw new ToolError("bad_args", "any[" + i + "] must have exactly one of: element, window_opened, window_closed, changed");
             if (kind is "element" or "window_closed" or "changed" && a["window"] == null && c["window"] == null)
                 throw new ToolError("bad_args", "any[" + i + "] (" + kind + ") needs window");
-            if (kind == "window_opened") { needBefore = true; (c["window_opened"] as JsonObject)?.CheckTexts(); }
+            if (kind == "window_opened")
+            {
+                needBefore = true;
+                if (c["window_opened"] is JsonObject f) { f.CheckTexts(); f.Int("pid", 0); }
+            }
             c.Flag("enabled"); c.Flag("gone");   // a value of the wrong type is an error now, not after the first match
             if (kind == "changed") needSig = true;
             conds.Add((i, kind, c));

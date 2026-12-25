@@ -22,8 +22,8 @@
   Certificates snap-in and File Explorer) with cua-kraft, agent-desktop and Cua Driver as local stdio MCP servers.
   `setup.ps1` downloads the tools and checks them against pinned SHA-256 values, `run.py` times every run until the effect is
   observed and checks it outside the tool, `summarize.py` prints the table. Results in `docs/BENCHMARKS.md`.
-- Every result and error carries `screen_locked: true` while the agent's session is locked. Reading and operating windows
-  works behind the lock screen, so callers had to look for the lock screen themselves.
+- Results and errors of kraft's own tools carry `screen_locked: true` while the agent's session is locked. Reading and
+  operating windows works behind the lock screen, so callers had to look for the lock screen themselves.
 - `window_not_found` lists `closest_windows`: open allowed windows with a similar title (a management console puts the
   selected node into its title, so an exact `title` stops matching after a click).
 - `wait_timeout` lists `already_open` windows that matched a `window_opened` filter before the wait started, and says when
@@ -57,17 +57,18 @@
 - Whole numbers and truth values given as text (`"timeout_ms": "3000"`, `"window": "1234"`) are converted; anything else is
   `bad_args` naming the argument instead of `InvalidOperationException` or a JSON-RPC internal error. `"secret": "true"`
   masks like `"secret": true`.
-- `read` with `max_children` above the number of rows lost cells of large Win32 list views to the time limit. From 150
-  cells on the rows are read natively whatever limit is given: a list with 700 rows and 7 columns reads completely in
+- `read` with `max_children` above the number of rows lost cells of large Win32 list views to the time limit. With more
+  than 150 cells the rows are read natively whatever limit is given: a list with 700 rows and 7 columns reads completely in
   1.1 s instead of stopping after 4.1 s with half of the rows complete. Natively read rows now have up to 32 columns
-  instead of 8.
+  instead of 8, and reading them ends with the time of the call (`truncated: "time"`, `[+N more, offset]`).
 - `menu` with `context` took the system menu of the window for the context menu of the element: after a posted right
   click a tree or list passes the client point on as a screen point, which can lie on the title bar. The system menu is
   closed, the other ways are tried, and the error says so (`system_menu: true`).
 - `screenshot` (`auto`) failed with `screen_unavailable` behind a lock screen when nothing covered the window, but worked
   when something did. It now always falls back to `PrintWindow`.
 - `wait` with a `window_opened` filter missed a window that was already open and only got the matching title later
-  (installer: "Installing" to "Completed"); it is reported with `title_changed: true`.
+  (installer: "Installing" to "Completed"); it is reported with `title_changed: true`. The filter also takes `pid`, which
+  was ignored.
 - `read` returned only the window, or `uia_timeout`, when a small dialog answered UI Automation too slowly. It now returns
   the Win32 view with the buttons (`uia_incomplete: true`).
 - Win32 list views of WinForms programs (`WindowsForms10.SysListView32.*`) get the native row handling of

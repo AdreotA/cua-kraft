@@ -44,11 +44,11 @@ sealed class FixtureApp : IDisposable
 
     FixtureApp(Process p, IntPtr h, string log) { Process = p; Hwnd = h; LogFile = log; }
 
-    public static FixtureApp Start(string title, bool mediumIntegrity = false, int rows = 2000, string mode = null)
+    public static FixtureApp Start(string title, bool mediumIntegrity = false, int rows = 2000, string mode = null, string exe = null)
     {
         var log = Path.Combine(Path.GetTempPath(), "kraft-fixture-" + Guid.NewGuid().ToString("N") + ".log");
         string args = "rows=" + rows + " \"title=" + title + "\" \"log=" + log + "\"" + (mode != null ? " mode=" + mode : "");
-        var p = mediumIntegrity ? MediumProcess.Start(Paths.Fixture, args, null).Process : Process.Start(new ProcessStartInfo(Paths.Fixture, args) { UseShellExecute = false });
+        var p = mediumIntegrity ? MediumProcess.Start(Paths.Fixture, args, null).Process : Process.Start(new ProcessStartInfo(exe ?? Paths.Fixture, args) { UseShellExecute = false });
         var app = new FixtureApp(p, IntPtr.Zero, log);
         try
         {

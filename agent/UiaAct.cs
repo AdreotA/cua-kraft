@@ -497,17 +497,10 @@ static partial class Uia
         }
         if (kids0 != null && verifyMode != "none" && v.Effect is "unchanged" or "silent" or "reacted" && (action is "invoke" or "click" || ext != null))
         {
-            // The button started another program whose window takes seconds (real case: "Monitor" in a setup program,
-            // window after 5 to 10 s). Wait for it instead of reporting "unchanged".
-            var kids = Native.ChildProcesses(w.Pid).Where(x => !kids0.Contains(x.pid)).ToList();
-            if (kids.Count > 0)
+            if (StartedProgram(w, kids0, Math.Min(a.Int("late_window_ms", 12000), 30000), out var exes) is { } started)
             {
-                var kp = kids.Select(x => x.pid).ToHashSet();
-                var kdl = new Deadline(Math.Min(a.Int("late_window_ms", 12000), 30000));
-                List<Win> kw = new();
-                while (!kdl.Over && (kw = Wins.All().Where(x => kp.Contains(x.Pid)).ToList()).Count == 0) Thread.Sleep(200);
-                v = kw.Count > 0 ? new Verify { Effect = "window_opened", Opened = kw } : new Verify { Effect = "process_started" };
-                res["started"] = new JsonArray(kids.Select(x => (JsonNode)x.exe).ToArray());
+                v = started;
+                res["started"] = new JsonArray(exes.Select(x => (JsonNode)x).ToArray());
             }
         }
         if (action is "invoke" or "click" || ext != null)

@@ -39,7 +39,7 @@ static class WinEvents
     static volatile bool active;
     static WinEventProc globalProc, processProc;   // kept alive: the system calls them for the life of the hooks
     static long signal;                            // any wake-worthy event (window or watched process)
-    static long windowSeq;                         // top-level window / foreground / dialog / menu events
+    static long windowTick;                        // time of the last top-level window / foreground / dialog / menu event
     static readonly Dictionary<int, Watched> watched = new();
     static readonly Dictionary<IntPtr, Watched> byHook = new();
 
@@ -55,7 +55,8 @@ static class WinEvents
     /// callers then keep their plain poll intervals, nothing else changes.
     public static bool Active { get { Ensure(); return active; } }
 
-    public static long WindowSeq => Interlocked.Read(ref windowSeq);
+    /// Milliseconds since the last event of a top-level window (any program); long.MaxValue if none yet.
+    public static long SinceWindowMs { get { long t = Interlocked.Read(ref windowTick); return t == 0 ? long.MaxValue : Environment.TickCount64 - t; } }
 
     static void Ensure()
     {
@@ -119,7 +120,7 @@ static class WinEvents
         }
         else if (ev is not (EVENT_SYSTEM_FOREGROUND or EVENT_SYSTEM_DIALOGSTART or EVENT_SYSTEM_DIALOGEND)
                  && (ev < EVENT_SYSTEM_MENUSTART || ev > EVENT_SYSTEM_MENUPOPUPEND)) return;
-        Interlocked.Increment(ref windowSeq);
+        Interlocked.Exchange(ref windowTick, Environment.TickCount64);
         Wake();
     }
 

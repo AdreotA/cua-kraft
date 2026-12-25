@@ -961,6 +961,21 @@ static class Decide
     /// Whether set_value/type polls for a reaction outside the field (up to 800 ms).
     public static bool CheckReaction(string verifyMode) => verifyMode == "full";
 
+    /// How long (ms) the window is watched after a menu closed whose command has shown nothing yet: dialogs of slow programs
+    /// appear late (real case 26.11.2026; 0.7 s before 0.6.2 was too short).
+    public const int MenuQuietMs = 1500;
+
+    /// Silence (ms) after which an entry that is still collapsed will not open by Expand any more.
+    public const int NoMenuQuietMs = 400;
+
+    /// Time (ms) for one look at the window content around a menu command.
+    public const int MenuLookMs = 200;
+
+    /// Roles that change with an open menu itself, so they say nothing about its command: the menu and its entries, and with
+    /// a Win32 menu the status bar, which explains the highlighted entry (MFC, MMC).
+    public static bool ChangesWithMenu(string role, bool win32Menu) =>
+        role is "Menu" or "MenuBar" or "MenuItem" || (win32Menu && role == "StatusBar");
+
     /// Adaptive sleep (ms) inside WaitEffect: starts quick for snappy Win32 dialogs, backs off for slow ones.
     public static int EffectPollMs(long elapsedMs) => elapsedMs < 120 ? 15 : elapsedMs < 350 ? 30 : elapsedMs < 1000 ? 60 : 100;
 

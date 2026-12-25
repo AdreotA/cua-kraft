@@ -561,7 +561,8 @@ static partial class Uia
                     steps.Add("started " + string.Join(", ", exes));
                 }
             }
-            busy = waiting;
+            // the change can be seen just before quiet() notices that the program answers again
+            busy = waiting && !(v.Effect == "changed" && Native.Responsive(w.H, 100));
             return v;
         }
         finally { winFormsMenus = previous; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `menu`: a long command whose result was seen (`effect: "changed"`) no longer carries the hint "The menu owner is still
+  busy" when the program answers again.
+
 ## 0.12.0 (2026-12-25)
 
 Local mode without administrator rights, faster and shorter answers, and engine tests on a real desktop. Two breaking

@@ -190,6 +190,7 @@ static partial class Wins
         if (o["pid"] != null) { int pid = o.Int("pid", 0); c = c.Where(x => x.Pid == pid); }
         if (proc != null) c = c.Where(x => string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase));
         if (cls != null) c = c.Where(x => x.Cls == cls);
+        var untitled = c;
         if (title != null) c = c.Where(x => Norm(x.Title) == Norm(title));
         if (tc != null) c = c.Where(x => x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase));
         var m = c.Where(x => !x.IsMenu && x.Allowed).ToList();
@@ -201,11 +202,24 @@ static partial class Wins
             if (hid.Count > 0)
                 throw new ToolError("not_allowed", "Matching window belongs to a process outside the allowlist: " + AllowHint(hid),
                     new JsonObject { ["hidden_matches"] = hid });
-            throw new ToolError("window_not_found", "no matching window", new JsonObject { ["windows_now"] = Listing(all, 12) });
+            var extra = new JsonObject { ["windows_now"] = Listing(all, 12) };
+            var msg = "no matching window";
+            if (Closest(untitled.Where(x => !x.IsMenu && x.Allowed).ToList(), title ?? tc) is { Count: > 0 } near)
+            {
+                // the title changed since the caller saw it (a management console puts the selected node into its title)
+                extra["closest_windows"] = Listing(near, 3);
+                msg += "; closest_windows have a similar title: address one by hwnd, or by the constant part of the title with title_contains";
+            }
+            throw new ToolError("window_not_found", msg, extra);
         }
         throw new ToolError("ambiguous_window", m.Count + " windows match, specify hwnd",
             new JsonObject { ["candidates"] = Listing(m, 12) });
     }
+
+    /// Windows whose title resembles the one asked for, best first. Only allowed windows go in: no other title leaves the machine.
+    static List<Win> Closest(List<Win> ws, string title) =>
+        Decide.RankNearMatches(ws.Select((x, i) => new Decide.NearElem(i, "", x.Title, "")).ToList(), title, null, null, maxClosest: 3)
+            .Closest.Select(i => ws[i]).ToList();
 
     public static Win Check(Win w)
     {

@@ -16,7 +16,7 @@ static partial class Uia
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
         if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         bool afterCompact = a.Bool("compact", false);
-        int tmo = Math.Min(a.Int("timeout_ms", 10000), 60000);
+        int tmo = Math.Min(a.Int("timeout_ms", 10000), MaxWaitMs);
         if (a["any"] != null) return WaitAny(a, tmo, afterRead, afterCompact);
         if (a["window"] == null) throw new ToolError("bad_args", "window or any missing");
         var dl = new Deadline(tmo);
@@ -84,11 +84,22 @@ static partial class Uia
                 }
             }
             if (dl.Over)
-                throw new ToolError("wait_timeout", "Condition not met after " + tmo + " ms",
+                throw new ToolError("wait_timeout", "Condition not met after " + tmo + " ms" + WaitLimit(a),
                     new JsonObject { ["windows_now"] = Wins.Listing(Wins.All(), 12), ["polls"] = polls });
             WinEvents.Sleep(Decide.WaitPollMs(dl.Ms));
         }
     }
+
+    const int MaxWaitMs = 60000;
+
+    static string WaitLimit(JsonObject a) =>
+        a.Int("timeout_ms", 0) > MaxWaitMs ? " (the limit of one call; repeat the call to wait longer)" : "";
+
+    /// Windows that were open before the wait and got a matching title since: installers keep their window and only change
+    /// its title ("...: Installing" to "...: Completed").
+    static List<Win> Retitled(List<Win> before, JsonObject filter) =>
+        before.Where(x => !x.IsMenu && !IsWinFormsMenu(x) && x.Allowed && !MatchesWindowFilter(x, filter))
+            .Select(x => Wins.TryFromHwnd(x.H)).Where(x => x != null && x.Allowed && MatchesWindowFilter(x, filter)).ToList();
 
     static bool MatchesWindowFilter(Win x, JsonObject sel)
     {
@@ -180,8 +191,12 @@ static partial class Uia
                 else if (kind == "window_opened")
                 {
                     var opened = openedNow.Where(x => !x.IsMenu && !IsWinFormsMenu(x) && x.Allowed).ToList();
+                    bool retitled = false;
                     if (c["window_opened"] is JsonObject wf)
+                    {
                         opened = opened.Where(x => MatchesWindowFilter(x, wf)).ToList();
+                        if (opened.Count == 0) retitled = (opened = Retitled(beforeWins, wf)).Count > 0;
+                    }
                     else if (w0 != null && opened.Count > 0)
                     {
                         var pp = Native.ParentPids(opened.Where(x => x.Pid != w0.Pid).Select(x => x.Pid));
@@ -194,6 +209,7 @@ static partial class Uia
                             ["met"] = true, ["matched"] = new JsonObject { ["index"] = idx, ["kind"] = kind },
                             ["opened"] = Wins.Listing(opened, 8), ["ms"] = dl.Ms, ["polls"] = polls,
                         };
+                        if (retitled) r["title_changed"] = true;   // the window was open before, its title matches only now
                         if (afterRead != null) AttachAfterRead(r, opened[0], afterRead, afterCompact, isNewWindow: true);
                         return r;
                     }
@@ -280,8 +296,18 @@ static partial class Uia
                 }
             }
             if (dl.Over)
-                throw new ToolError("wait_timeout", "None of the " + conds.Count + " conditions were met after " + tmo + " ms",
-                    new JsonObject { ["windows_now"] = Wins.Listing(Wins.All(), 12), ["polls"] = polls });
+            {
+                var now = Wins.All();
+                var extra = new JsonObject { ["windows_now"] = Wins.Listing(now, 12), ["polls"] = polls };
+                var already = now.Where(x => beforeSet?.Contains(x.H) == true && !x.IsMenu &&
+                    conds.Any(c => c.kind == "window_opened" && c.obj["window_opened"] is JsonObject f && MatchesWindowFilter(x, f))).ToList();
+                if (already.Count > 0 && Wins.Listing(already, 8) is { Count: > 0 } al)
+                {
+                    extra["already_open"] = al;
+                    extra["hint"] = "already_open matched before the wait started, so it did not count as opened: wait {window:{...}} returns at once for it";
+                }
+                throw new ToolError("wait_timeout", "None of the " + conds.Count + " conditions were met after " + tmo + " ms" + WaitLimit(a), extra);
+            }
             WinEvents.Sleep(Decide.WaitPollMs(dl.Ms));
         }
     }

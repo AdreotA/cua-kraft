@@ -47,6 +47,7 @@ static partial class Uia
             else
             {
                 c.Element = o["element"] ?? throw BadCheck(i, "element missing");
+                (c.Element as JsonObject)?.CheckTexts();
                 if (IsFlagKind(kind))
                 {
                     if (Decide.ArgBool(o[kind]) is not bool b) throw BadCheck(i, kind + " must be true or false");

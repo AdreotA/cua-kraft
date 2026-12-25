@@ -76,9 +76,12 @@ public class FindingsDec25Tests
     public void ACaptionWithANumericSelectorDoesNotFail() =>
         Assert.Contains("1157", RecordText.Caption("act", Json("{\"action\":\"invoke\",\"target\":{\"aid\":1157}}").AsObject(), null, true));
 
-    [Fact]
-    public void AMenuPathWithANumberDoesNotFail() =>
-        Assert.Contains("File › 1", RecordText.Caption("menu", Json("{\"path\":[\"File\",1]}").AsObject(), null, true));
+    [Theory]
+    [InlineData("menu", "{\"path\":[\"File\",1]}", "File › 1")]
+    [InlineData("launch", "{\"name\":7}", "7")]
+    [InlineData("act", "{\"action\":\"set_value\",\"text\":true}", "Value")]
+    public void ACaptionWithANumberDoesNotFail(string tool, string args, string expected) =>
+        Assert.Contains(expected, RecordText.Caption(tool, Json(args).AsObject(), null, true), System.StringComparison.OrdinalIgnoreCase);
 
     [Fact]
     public void SystemMenuIsRecognisedByItsCommands()

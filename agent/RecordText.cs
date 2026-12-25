@@ -72,7 +72,7 @@ static class RecordText
         string tname = Short((string)t?["name"] ?? TargetName(args?["target"]));
         string trole = Role((string)t?["role"] ?? Decide.ArgText((args?["target"] as JsonObject)?["role"]));
         string el = tname != "" ? trole + " " + Q(tname) : trole;
-        string text = (string)args?["text"];
+        string text = Decide.ArgText(args?["text"]);
         bool secret = Decide.ArgBool(args?["secret"]) == true;
         bool shown = TextShown(args, result, showText);
         switch (tool)
@@ -111,7 +111,7 @@ static class RecordText
             case "close":
                 return "Close window " + Q(Short((string)result?["window"]?["title"] ?? windowTitle ?? WindowName(args?["window"])));
             case "launch":
-                return "Start program " + Q(Short((string)args?["name"] ?? Path.GetFileName((string)args?["path"] ?? "")));
+                return "Start program " + Q(Short(Decide.ArgText(args?["name"]) ?? Path.GetFileName((string)args?["path"] ?? "")));
             case "verify":
                 int total = (result?["checks"] as JsonArray)?.Count ?? (args?["checks"] as JsonArray)?.Count ?? 0;
                 int failed = (int?)result?["failed"] ?? 0;

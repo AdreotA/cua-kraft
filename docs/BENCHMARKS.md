@@ -16,7 +16,7 @@ PowerShell, `wevtutil`, or the file system). Raw result lines:
 
 | | |
 |---|---|
-| cua-kraft | 0.11.0 plus the unreleased changes of this version (local mode `kraft.exe mcp`) |
+| cua-kraft | 0.11.0 plus the local mode `kraft.exe mcp`, before the speed-ups of 0.12.0 |
 | agent-desktop | 1.4.1 (`agent-desktop.exe mcp`, release binary, checksum verified) |
 | Cua Driver | `cua-driver-rs` 0.82.1 (`cua-driver.exe mcp`, release binary, checksum verified) |
 | Machine | Windows 11 Enterprise Evaluation build 26300, English UI, Hyper-V VM with 4 vCPU (AMD Ryzen 7 5800X3D host) and 8 GB RAM, 1024×768 at 100 % |

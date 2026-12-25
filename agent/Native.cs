@@ -396,6 +396,13 @@ static partial class Native
         return map;
     }
 
+    /// Columns of a list view (1 without a header: list, icon view).
+    public static int ListViewColumns(IntPtr lv)
+    {
+        var hdr = Send(lv, LVM_GETHEADER, 0, 0, 1000);
+        return hdr == IntPtr.Zero ? 1 : Math.Max(1, (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 1000));
+    }
+
     /// Rows of a foreign SysListView32 via LVM_GETITEMTEXTW: LVITEM + text buffer in the target process.
     /// For lists whose items the UIA proxy does not return (MMC on Server 2022, measured 2026-10-29) and for the fast
     /// row lookup by name. 64-bit and 32-bit (WOW64) target processes: the LVITEMW layout differs from pszText on.

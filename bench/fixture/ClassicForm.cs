@@ -124,11 +124,18 @@ sealed class SlowForm : Form
 
     sealed class SlowButton : Button
     {
-        protected override void WndProc(ref Message m) { if (m.Msg == WM_GETOBJECT) Thread.Sleep(DelayMs); base.WndProc(ref m); }
+        readonly int delay;
+        public SlowButton(int delay) { this.delay = delay; }
+        protected override void WndProc(ref Message m) { if (m.Msg == WM_GETOBJECT) Thread.Sleep(delay); base.WndProc(ref m); }
     }
 
-    public SlowForm(string logFile, string title)
+    readonly bool rootFast;
+
+    /// rootFast: only the buttons answer late, the window itself at once.
+    public SlowForm(string logFile, string title, bool rootFast = false)
     {
+        this.rootFast = rootFast;
+        int delay = rootFast ? 2500 : DelayMs;
         Text = title;
         ClientSize = new Size(360, 120);
         StartPosition = FormStartPosition.Manual;
@@ -136,13 +143,13 @@ sealed class SlowForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         var status = new Label { Name = "status", Text = "Really continue?", Location = new Point(12, 16), AutoSize = true };
         var log = new EventLog(logFile, new Label());
-        var yes = new SlowButton { Text = "&Yes", Location = new Point(150, 70), Size = new Size(90, 28) };
-        var no = new SlowButton { Text = "&No", Location = new Point(250, 70), Size = new Size(90, 28) };
+        var yes = new SlowButton(delay) { Text = "&Yes", Location = new Point(150, 70), Size = new Size(90, 28) };
+        var no = new SlowButton(delay) { Text = "&No", Location = new Point(250, 70), Size = new Size(90, 28) };
         yes.Click += (_, _) => log.Write("yes");
         no.Click += (_, _) => log.Write("no");
         Controls.AddRange(new Control[] { yes, no, status });
         Shown += (_, _) => log.Write("shown");
     }
 
-    protected override void WndProc(ref Message m) { if (m.Msg == WM_GETOBJECT) Thread.Sleep(DelayMs); base.WndProc(ref m); }
+    protected override void WndProc(ref Message m) { if (m.Msg == WM_GETOBJECT && !rootFast) Thread.Sleep(DelayMs); base.WndProc(ref m); }
 }

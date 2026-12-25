@@ -36,10 +36,10 @@ static partial class Native
     static extern IntPtr SendMessageTimeoutSb(IntPtr hwnd, uint msg, IntPtr w, StringBuilder l, uint flags, uint timeoutMs, out IntPtr result);
 
     /// Text of a foreign control (the system marshals WM_GETTEXT across processes)
-    public static string GetText(IntPtr h, int max = 4096)
+    public static string GetText(IntPtr h, int max = 4096, uint ms = 2000)
     {
         var sb = new StringBuilder(max);
-        SendMessageTimeoutSb(h, 0x000D, (IntPtr)max, sb, SMTO_ABORTIFHUNG, 2000, out _);
+        SendMessageTimeoutSb(h, 0x000D, (IntPtr)max, sb, SMTO_ABORTIFHUNG, ms, out _);
         return sb.ToString();
     }
 

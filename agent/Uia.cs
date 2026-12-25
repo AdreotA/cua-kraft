@@ -408,11 +408,12 @@ static partial class Uia
     public static JsonObject Read(JsonObject a)
     {
         var w = Wins.Resolve(a["window"]);
-        if (a.Bool("native", false)) return NativeRead(w, a.Int("max_elements", 400));
+        int tmo = Math.Min(a.Int("timeout_ms", 4000), 20000);
+        if (a.Bool("native", false)) return NativeRead(w, a.Int("max_elements", 400), new Deadline(tmo));
         if (PendingCall(w.Pid))
         {
             // UIA would only time out (and block the window for 60 s): give the Win32 view at once
-            var nr = NativeRead(w, a.Int("max_elements", 400));
+            var nr = NativeRead(w, a.Int("max_elements", 400), new Deadline(tmo));
             nr["pending_call"] = true;
             nr["hint"] = "UIA to this program is blocked: an earlier act invoke has not returned (its click opened a modal dialog). " +
                          "Win32 view without UIA; act invoke on a button of that dialog by name works without UIA";
@@ -421,7 +422,7 @@ static partial class Uia
         Guard(w);
         if (a["collect"] != null) return Collect(w, a);
         int maxEl = a.Int("max_elements", 400), maxDepth = a.Int("max_depth", 30), maxKids = a.Int("max_children", 40);
-        int tmo = Math.Min(a.Int("timeout_ms", 4000), 20000), offset = a.Int("offset", 0);
+        int offset = a.Int("offset", 0);
         var dl = new Deadline(tmo);
         IUIAutomationElement root;
         bool whole = a["within"] == null;
@@ -510,6 +511,26 @@ static partial class Uia
         foreach (var n in nodes) n.Id = Decide.IdMark.ToString();
         bool rects = a.Bool("rects", false);
         int nativeRows = 0, rowsTotal = -1;
+        // All native row reads of the call share the time that is left, at least 1.5 s. Without a limit a list with 20 000
+        // rows ran into the time limit of the server, which then blocks the window.
+        var rowTime = new Deadline((int)Math.Max(1500, tmo - dl.Ms));
+        // All rows of a list view, not only max_children; returns their number, -1 = the list did not answer
+        int appendRows(StringBuilder tb, IntPtr lv, int depth, Func<int, string> head)
+        {
+            int lim = Math.Max(maxKids, 500), cols = Native.ListViewColumns(lv);
+            var rows = Native.ListViewRows(lv, offset, lim, out int total, budgetMs: Math.Max(1, rowTime.Left), maxCols: ReadCols);
+            if (total <= 0) return total;
+            var ind = new string(' ', (depth + 1) * 2);
+            rowsTotal = Math.Max(rowsTotal, total);
+            tb.Append(ind).Append('[').Append(head(total)).Append(offset > 0 ? " from offset " + offset : "")
+              .Append(cols > ReadCols ? ", first " + ReadCols + " of " + cols + " columns" : "").Append(", target via {role:ListItem,name}]\n");
+            for (int r = 0; r < rows.Count; r++)
+                tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
+            if (total > offset + rows.Count) tb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
+            if (rows.Count < Math.Min(total - offset, lim)) trunc ??= "time";
+            nativeRows += rows.Count;
+            return total;
+        }
         // Output block of a node: the head (its line, with the ID mark) and the tail (native list rows under it)
         (string head, string tail) parts(int i)
         {
@@ -535,39 +556,16 @@ static partial class Uia
             {
                 // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
                 // (real case 04.12.2026: 38 of 113 rows, the rows wanted were missing without any notice)
-                int lim = Math.Max(maxKids, 500);
-                var rows = Native.ListViewRows(lh, offset, lim, out int total, maxCols: ReadCols);
-                var ind = new string(' ', (n.Depth + 1) * 2);
-                if (total > 0)
-                {
-                    rowsTotal = Math.Max(rowsTotal, total);
-                    tb.Append(ind).Append(total > uiaRows ? "[UIA shows " + uiaRows + " of " + total + " rows; all rows read natively"
-                                                          : "[cells of all " + total + " rows read natively, cells:true reads them as elements")
-                      .Append(offset > 0 ? " from offset " + offset : "").Append(", target via {role:ListItem,name}]\n");
-                    for (int r = 0; r < rows.Count; r++)
-                        tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
-                    if (total > offset + rows.Count) tb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
-                    nativeRows += rows.Count;
-                }
+                appendRows(tb, lh, n.Depth, total => total > uiaRows ? "UIA shows " + uiaRows + " of " + total + " rows; all rows read natively"
+                                                                     : "cells of all " + total + " rows read natively, cells:true reads them as elements");
             }
             if (Role(n.E) == "List" && uiaRows == 0)
             {
                 var h = NativeHwnd(n.E);
                 if (h != IntPtr.Zero && Decide.IsListViewClass(Native.Class(h)))
                 {
-                    var rows = Native.ListViewRows(h, offset, Math.Max(maxKids, 500), out int total, maxCols: ReadCols);   // all rows, not only max_children
-                    if (total < 0)
+                    if (appendRows(tb, h, n.Depth, total => "read natively: UIA exposes no rows, " + total + " rows") < 0)
                         tb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
-                    if (total > 0)
-                    {
-                        var ind = new string(' ', (n.Depth + 1) * 2);
-                        rowsTotal = Math.Max(rowsTotal, total);
-                        tb.Append(ind).Append("[read natively: UIA exposes no rows, ").Append(total).Append(" rows; target via {role:ListItem,name}]\n");
-                        for (int r = 0; r < rows.Count; r++)
-                            tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
-                        if (total > offset + rows.Count) tb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
-                        nativeRows += rows.Count;
-                    }
                 }
             }
             return (line + "\n", tb.ToString());
@@ -698,7 +696,8 @@ static partial class Uia
     /// an installer, 6 s for the window alone, its two buttons missing). Null: the window has no Win32 controls to show.
     static JsonObject NativeInstead(Win w, JsonObject a, Deadline dl)
     {
-        var nr = NativeRead(w, a.Int("max_elements", 400));
+        // the time of the call is used up already: 0.8 s more, at most 0.5 s for a text
+        var nr = NativeRead(w, a.Int("max_elements", 400), new Deadline(800), 500);
         if ((int)nr["elements"] == 0) return null;
         nr["truncated"] = "time";
         nr["uia_incomplete"] = true;
@@ -711,9 +710,21 @@ static partial class Uia
     /// Win32 child windows of a window without any UIA call: class, control ID, text, state, combo box entries.
     /// For dialogs whose UIA provider hangs (real case 26.11.2026: WinForms dialog, uia_timeout five times in a row,
     /// only screenshot and close worked). Texts of password fields are not read.
-    static JsonObject NativeRead(Win w, int max)
+    static JsonObject NativeRead(Win w, int max, Deadline dl, uint textMs = 2000)
     {
         var sb = new StringBuilder();
+        // A busy program answers no message, and every control would cost the full wait: after the first late answer only
+        // the captions Windows keeps itself (buttons, labels; not the content of edit fields).
+        bool busy = false;
+        string text(IntPtr h)
+        {
+            busy |= dl.Over;
+            if (busy) return Native.Text(h);
+            var t0 = dl.Ms;
+            var t = Native.GetText(h, 300, textMs) ?? "";
+            busy = t == "" && dl.Ms - t0 >= textMs - 50;
+            return busy ? Native.Text(h) : t;
+        }
         int n = 0;
         foreach (var h in Native.Descendants(w.H))
         {
@@ -726,25 +737,31 @@ static partial class Uia
             for (var p = Native.GetParent(h); p != IntPtr.Zero && p != w.H && depth < 20; p = Native.GetParent(p)) depth++;
             long style = (long)Native.GetWindowLongPtr(h, -16);
             bool pw = cls.Contains("Edit", StringComparison.OrdinalIgnoreCase) && (style & 0x20 /* ES_PASSWORD */) != 0;
-            var txt = pw ? "***" : Native.GetText(h, 300) ?? "";
+            var txt = pw ? "***" : text(h);
             Native.GetWindowRect(h, out var r);
             sb.Append(' ', depth * 2).Append(cls).Append(" #").Append(id);
             if (txt != "") sb.Append(" \"").Append(txt.Replace("\r", " ").Replace("\n", " ")).Append('"');
             if (!Native.IsWindowEnabled(h)) sb.Append(" (disabled)");
             sb.Append(" @").Append(r.Left).Append(',').Append(r.Top).Append(',').Append(r.Right - r.Left).Append(',').Append(r.Bottom - r.Top);
-            if (cls.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) || cls == "ComboBox")
+            if (!busy && cls.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase))
             {
                 int cn = Native.ComboCount(h);
                 if (cn > 0) sb.Append(" items=").Append(cn).Append(": ").Append(string.Join(" | ", Enumerable.Range(0, Math.Min(cn, 50)).Select(i => Native.ComboItem(h, i) ?? "?")));
             }
             sb.Append('\n');
         }
-        return new JsonObject
+        var res = new JsonObject
         {
             ["window"] = w.ToJson(), ["elements"] = n, ["native"] = true, ["tree"] = sb.ToString(),
             ["hint"] = "Win32 view without UIA (class #control-ID \"text\" @screen rect). act invoke on a push button by name or " +
                        "aid (control ID) works without UIA when UIA is blocked; other actions need UIA; close works without it",
         };
+        if (busy)
+        {
+            res["busy"] = true;
+            res["hint"] = (string)res["hint"] + ". The program was busy: texts of edit fields and entries of combo boxes can be missing";
+        }
+        return res;
     }
 
     // ------------------------------------------------------------ Selectors

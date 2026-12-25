@@ -52,6 +52,17 @@ public class ClassicWindowTests
         Assert.Null((string)res["truncated"]);
     }
 
+    /// More rows than fit into the time: the read ends in time, says so and names the offset for the rest.
+    [Fact]
+    public void AVeryLargeListIsCutByTimeNotByTheServer()
+    {
+        using var app = FixtureApp.Start("Kraft Classic Huge", rows: 20000, mode: "classic");
+        var res = s.Ok("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" }, ["max_children"] = 30000, ["max_elements"] = 400 }));
+        Assert.True((int)res["ms"] < 6500 && res["truncated"] != null && (int)res["native_rows"] > 100, "truncated " + res["truncated"] + ", " + res["ms"] + " ms, native rows " + res["native_rows"]);
+        Assert.Contains("more, offset]", (string)res["tree"]);
+        Assert.Contains("r100c7", (string)res["tree"]);
+    }
+
     /// Few rows stay as they were: cells are elements with their own IDs.
     [Fact]
     public void SmallListKeepsItsCellElements()
@@ -93,17 +104,56 @@ public class ClassicWindowTests
     }
 
     /// UI Automation answers too late: the dialog's buttons come from the Win32 view instead of an almost empty tree.
-    [Fact]
-    public void SlowDialogIsReadNatively()
+    [Theory]
+    [InlineData("slow")]           // the window itself is late: uia_timeout before
+    [InlineData("slowbuttons")]    // only the buttons are late: the window without its buttons before
+    public void SlowDialogIsReadNatively(string mode)
     {
-        using var app = FixtureApp.Start("Kraft Slow", mode: "slow");
+        using var app = FixtureApp.Start("Kraft Slow", mode: mode);
         var res = s.Call("read", Args(app, new JsonObject()), out bool err);
         Assert.False(err, res.ToJsonString());
-        Assert.True((bool)res["uia_incomplete"]);
+        Assert.True((bool?)res["uia_incomplete"] == true, res.ToJsonString());
         Assert.Contains("Yes", (string)res["tree"]);
         Assert.Contains("No", (string)res["tree"]);
         s.Ok("act", Args(app, new JsonObject { ["target"] = new JsonObject { ["name"] = "Yes", ["role"] = "Button" }, ["action"] = "invoke" }));
         app.WaitEvent("yes");
+    }
+
+    /// closest_windows, already_open and title changes must not tell titles of programs outside the allowlist.
+    [Fact]
+    public void WindowsOfOtherProgramsAreNotNamed()
+    {
+        var other = Path.Combine(Path.GetDirectoryName(Paths.Fixture), "other-program.exe");
+        File.Copy(Paths.Fixture, other, true);   // the starter finds the program next to it: same window, not an allowed name
+        try
+        {
+            using var app = FixtureApp.Start("Kraft Secret Report 4711", rows: 5, mode: "classic", exe: other);
+            foreach (var (tool, args) in new[]
+            {
+                ("read", """{"window":{"title":"Kraft Secret Report"}}"""),
+                ("read", """{"window":{"title_contains":"Secret Report 471"}}"""),
+                ("wait", """{"any":[{"window_opened":{"title_contains":"Secret Report"}}],"timeout_ms":400}"""),
+            })
+            {
+                var res = s.Call(tool, JsonNode.Parse(args).AsObject(), out bool err);
+                Assert.True(err);
+                Assert.DoesNotContain("4711", res.ToJsonString());
+            }
+        }
+        finally { File.Delete(other); }
+    }
+
+    /// pid belongs to the window selector everywhere, so it counts in the window_opened filter as well.
+    [Fact]
+    public void WindowOpenedFilterTakesThePid()
+    {
+        using var app = FixtureApp.Start("Kraft Classic Pid", rows: 5, mode: "classic");
+        JsonObject Wait(int pid) => s.Call("wait", new JsonObject
+        {
+            ["any"] = new JsonArray(new JsonObject { ["window_opened"] = new JsonObject { ["title_contains"] = "Classic Pid", ["pid"] = pid } }), ["timeout_ms"] = 400,
+        }, out _);
+        Assert.NotNull(Wait(app.Process.Id)["already_open"]);
+        Assert.Null(Wait(app.Process.Id + 1)["already_open"]);
     }
 
     /// The title changed since the caller last saw the window: the error names the window that is probably meant.

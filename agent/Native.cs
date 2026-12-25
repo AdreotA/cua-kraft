@@ -860,6 +860,15 @@ static partial class Native
         finally { WTSFreeMemory(buf); }
     }
 
+    /// The agent's own session is locked; false also when Windows cannot say. UI Automation and window messages keep
+    /// working behind the lock screen, only the screen itself does not show the windows.
+    public static bool SessionLocked()
+    {
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, -1 /* WTS_CURRENT_SESSION */, 25 /* WTSSessionInfoEx */, out var buf, out var n) || buf == IntPtr.Zero) return false;
+        try { return n >= 20 && Marshal.ReadInt32(buf) == 1 /* Level */ && Marshal.ReadInt32(buf, 16) == 0 /* SessionFlags: WTS_SESSIONSTATE_LOCK */; }
+        finally { WTSFreeMemory(buf); }
+    }
+
     [DllImport("wtsapi32.dll", SetLastError = true)]
     static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr info, out int count);
 

@@ -246,14 +246,23 @@ static partial class Capture
                 "screenshot with restore:true restores it without activating, takes the image and minimizes it again");
             bmp = null; rc = frame; used = null; check = null;
             long tPrep = sw.ElapsedMilliseconds, tGrab;
-            if (canScreen && Decide.PreferWindowCapture(method, Native.SessionConnectState()))
+            bool useScreen = method == "screen" || (method == "auto" && canScreen);
+            int conn = Native.SessionConnectState();
+            string noScreen = !useScreen || !Decide.PreferWindowCapture(method, conn, Native.SessionLocked()) ? null
+                : conn == 4 ? "Session disconnected" : "Screen is locked";
+            if (useScreen && noScreen == null)
+            {
+                // a UAC prompt or a lock screen the session state does not tell: the window itself can still be drawn
+                try { ScreenAvailable(); }
+                catch (ToolError e) when (method == "auto" && e.Code == "screen_unavailable") { noScreen = e.Message; }
+            }
+            if (noScreen != null)
             {
                 res["method_fallback"] = "printwindow";
-                res["method_fallback_reason"] = "Session disconnected";
+                res["method_fallback_reason"] = noScreen;
             }
-            else if (method == "screen" || (method == "auto" && canScreen))
+            else if (useScreen)
             {
-                ScreenAvailable();
                 tPrep = sw.ElapsedMilliseconds;
                 try { bmp = Screen(frame); }
                 catch (ToolError e) when (e.Code == "capture_failed")

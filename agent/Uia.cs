@@ -41,7 +41,7 @@ static class J
     public static void CheckWindow(this JsonObject o)
     {
         if (o["hwnd"] is JsonNode h) { if (Decide.ArgLong(h) == null) throw Bad("hwnd", "a whole number", h); }
-        else o.CheckFields("hwnd", "title", "title_contains", "process", "class", "pid");
+        else { o.CheckFields("hwnd", "title", "title_contains", "process", "class", "pid"); o.Int("pid", 0); }
     }
     static void CheckFields(this JsonObject o, params string[] known)
     {

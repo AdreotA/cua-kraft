@@ -132,7 +132,7 @@ static partial class Uia
             if (kind == "window_opened")
             {
                 needBefore = true;
-                if (c["window_opened"] is JsonObject f) { f.CheckWindow(); f.Int("pid", 0); }
+                (c["window_opened"] as JsonObject)?.CheckWindow();
             }
             c.Flag("enabled"); c.Flag("gone"); (c["element"] as JsonObject)?.CheckElement();   // a value of the wrong type is an error now, not after the first match
             if (kind == "changed") needSig = true;

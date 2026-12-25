@@ -6,8 +6,11 @@ namespace KraftFixture;
 /// while the window stays.
 ///   SysTreeView32 #2000 "Root" > "Server", "Client": the program has no context menu for it, so WM_CONTEXTMENU ends at the
 ///     frame, which opens its own system menu when the point lies on the title bar
-///   SysTreeView32 #2001 "Menu root": the frame opens a popup menu (Import, Export) for it on WM_CONTEXTMENU
-///   SysListView32 #2100 with rows=N rows and 7 columns; mode=slowcells: 32 columns, every cell takes 150 ms
+///   SysTreeView32 #2001 "Menu root": the frame opens a popup menu (Import, Export, Properties: a dialog one second
+///     later) for it on WM_CONTEXTMENU
+///   SysListView32 #2100 with rows=N rows and 7 columns; mode=slowcells: 32 columns, every cell takes 150 ms;
+///     mode=slowrows: every cell takes 1 to 15 ms
+///   edit "Filter": the label under it follows 300 ms after the last change; edits "First", "Second": nothing follows
 ///   button "Install": title "...: Installing", 1.5 s later "...: Completed"
 /// Every WM_CONTEXTMENU is logged with its point and what lies there ("context 36,9 hit 2": the title bar).
 sealed class ClassicForm : Form
@@ -34,18 +37,19 @@ sealed class ClassicForm : Form
     readonly EventLog log;
     readonly int rows;
     readonly string title;
-    readonly bool slowCells;
+    readonly int cellMs, cols;
     readonly SlowCells slow = new();
     IntPtr menuTree;
 
     sealed class SlowCells : NativeWindow
     {
-        protected override void WndProc(ref Message m) { if (m.Msg == 0x1073 /* LVM_GETITEMTEXTW */) Thread.Sleep(150); base.WndProc(ref m); }
+        public int Ms;
+        protected override void WndProc(ref Message m) { if (m.Msg == 0x1073 /* LVM_GETITEMTEXTW */) Thread.Sleep(Ms); base.WndProc(ref m); }
     }
 
-    public ClassicForm(int rows, string logFile, string title, bool slowCells = false)
+    public ClassicForm(int rows, string logFile, string title, int cellMs = 0, int cols = 7)
     {
-        this.rows = rows; this.title = title; this.slowCells = slowCells;
+        this.rows = rows; this.title = title; this.cellMs = cellMs; this.cols = cols;
         Text = title;
         ClientSize = new Size(900, 640);
         StartPosition = FormStartPosition.Manual;
@@ -61,7 +65,14 @@ sealed class ClassicForm : Form
             t.Tick += (_, _) => { t.Dispose(); Text = title + ": Completed"; log.Write("completed"); };
             t.Start();
         };
-        Controls.AddRange(new Control[] { install, status });
+        var filter = new TextBox { Name = "filter", AccessibleName = "Filter", Location = new Point(140, 14), Size = new Size(120, 28) };
+        var first = new TextBox { Name = "first", AccessibleName = "First", Location = new Point(272, 14), Size = new Size(120, 28) };
+        var second = new TextBox { Name = "second", AccessibleName = "Second", Location = new Point(404, 14), Size = new Size(120, 28) };
+        var found = new Label { Name = "found", Text = "all", Location = new Point(536, 18), AutoSize = true };
+        var late = new System.Windows.Forms.Timer { Interval = 300 };
+        late.Tick += (_, _) => { late.Stop(); found.Text = "filter " + filter.Text; };
+        filter.TextChanged += (_, _) => { late.Stop(); late.Start(); };
+        Controls.AddRange(new Control[] { install, filter, first, second, found, status });
         Shown += (_, _) => log.Write("shown");
     }
 
@@ -71,7 +82,6 @@ sealed class ClassicForm : Form
         Tree(2000, 12, "Root", "Server", "Client");
         menuTree = Tree(2001, 222, "Menu root");
         var lv = CreateWindowExW(0, "SysListView32", "", CHILD | 0x1 /* REPORT */ | 0x8 /* SHOWSELALWAYS */, 432, 50, 456, 540, Handle, 2100, 0, 0);
-        int cols = slowCells ? 32 : 7;
         for (int c = 0; c < cols; c++)
         {
             var col = new LVCOLUMN { mask = 0x2 | 0x4 | 0x8, cx = 90, text = "Column " + (c + 1), sub = c };
@@ -87,7 +97,7 @@ sealed class ClassicForm : Form
                 SendMessageW(lv, 0x1074 /* LVM_SETITEMTEXTW */, r, ref sub);
             }
         }
-        if (slowCells) slow.AssignHandle(lv);
+        if (cellMs > 0) { slow.Ms = cellMs; slow.AssignHandle(lv); }
     }
 
     IntPtr Tree(int id, int x, string root, params string[] children)
@@ -115,10 +125,11 @@ sealed class ClassicForm : Form
         if (m.Msg == 0x007B && m.WParam == menuTree && menuTree != 0)
         {
             var menu = CreatePopupMenu();
-            AppendMenuW(menu, 0, 1, "&Import..."); AppendMenuW(menu, 0, 2, "&Export...");
+            AppendMenuW(menu, 0, 1, "&Import..."); AppendMenuW(menu, 0, 2, "&Export..."); AppendMenuW(menu, 0, 3, "&Properties...");
             int cmd = TrackPopupMenu(menu, 0x100 /* TPM_RETURNCMD */, 300, 300, 0, Handle, 0);
             DestroyMenu(menu);
-            log.Write("tree menu:" + cmd);
+            if (cmd == 3) MainForm.ShowLate("Properties");
+            else log.Write("tree menu:" + cmd);
             return;
         }
         base.WndProc(ref m);

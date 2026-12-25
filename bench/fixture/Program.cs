@@ -1,7 +1,7 @@
 namespace KraftFixture;
 
 /// Neutral test window. Arguments (all optional): rows=N (list view rows, default 2000), log=FILE (append one line per
-/// reaction: "<ms since start> <event>"), title=TEXT (window title, default "Kraft Fixture"), mode=classic|slowcells|slow|slowbuttons|hung
+/// reaction: "<ms since start> <event>"), title=TEXT (window title, default "Kraft Fixture"), mode=classic|slowrows|slowcells|slow|slowbuttons|hung
 /// (other test windows, see ClassicForm.cs; default: the window of the benchmark).
 static class Program
 {
@@ -16,7 +16,8 @@ static class Program
         Application.Run(opt.GetValueOrDefault("mode") switch
         {
             "classic" => new ClassicForm(rows, log, title),
-            "slowcells" => new ClassicForm(rows, log, title, slowCells: true),
+            "slowrows" => new ClassicForm(rows, log, title, cellMs: 1),
+            "slowcells" => new ClassicForm(rows, log, title, cellMs: 150, cols: 32),
             "slow" => new SlowForm(log, title),
             "slowbuttons" => new SlowForm(log, title, rootFast: true),
             "hung" => new SlowForm(log, title, hung: true),
@@ -66,6 +67,9 @@ sealed class MainForm : Form
         var menu = new MenuStrip { Name = "menuBar" };
         var file = new ToolStripMenuItem("&File");
         file.DropDownItems.Add(new ToolStripMenuItem("&Reset", null, (_, _) => Reset()));
+        file.DropDownItems.Add(new ToolStripMenuItem("&Print...", null, (_, _) => ShowLate("Print")));
+        file.DropDownItems.Add(new ToolStripMenuItem("Pu&blish...", null, (_, _) => { log.Write("publish"); ShowLate("Publish"); }));
+        file.DropDownItems.Add(new ToolStripMenuItem("Re&build", null, (_, _) => { Thread.Sleep(3500); log.Write("rebuilt"); }));
         file.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Close()));
         var view = new ToolStripMenuItem("&View");
         var sort = new ToolStripMenuItem("&Sort");
@@ -120,6 +124,14 @@ sealed class MainForm : Form
     }
 
     void Reset() => log.Write("reset");
+
+    /// A command that shows nothing at first and opens its dialog a second later (a slow program).
+    internal static void ShowLate(string title)
+    {
+        var t = new System.Windows.Forms.Timer { Interval = 1000 };
+        t.Tick += (_, _) => { t.Dispose(); new Form { Text = title, ClientSize = new Size(240, 80) }.Show(); };
+        t.Start();
+    }
 
     void ShowSettings()
     {

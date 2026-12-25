@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-25)
+
+Local mode without administrator rights, faster and shorter answers, and engine tests on a real desktop. Two breaking
+changes, see "Changed"; selectors with unknown fields, which were ignored before, are refused now.
 
 ### Added
 - Local unprivileged mode: `kraft.exe mcp [--allow a.exe,b.exe] [--config-dir <dir>]` is a stdio MCP server that runs as

@@ -296,6 +296,7 @@ static class Server
                     Wins.Holder = holder;
                     try { res = Recorder.Wrap(name, args, () => Tools.Run(name, args)); }
                     catch (Exception e) { ex = e; }
+                    locked = Native.SessionLocked();
                 }) { IsBackground = true };
                 th.SetApartmentState(ApartmentState.MTA);
                 th.Start();
@@ -329,6 +330,7 @@ static class Server
         if (res?["_image"] is JsonObject im) { res.Remove("_image"); img = im; }
         var outObj = res ?? new JsonObject { ["code"] = code, ["error"] = err };
         if (res == null && extra != null) foreach (var kv in extra.ToList()) { extra.Remove(kv.Key); outObj[kv.Key] = kv.Value; }
+        if (locked) outObj["screen_locked"] = true;   // the call worked behind the lock screen: callers may have to stop there
         Log.Write(Log.Scrub($"{name} {Log.Redact(args)} -> {(res != null ? "ok " + ((string)res["effect"] ?? (img != null ? (string)res["method"] + " " + res["width"] + "x" + res["height"] + " " + res["bytes"] + "B" : "")) : code)} {sw.ElapsedMilliseconds}ms", secrets));
         var content = new JsonArray();
         if (img != null) content.Add(new JsonObject { ["type"] = "image", ["mimeType"] = img["mimeType"]?.DeepClone(), ["data"] = img["data"]?.DeepClone() });

@@ -475,7 +475,7 @@ static partial class Native
     }
 
 
-    public const uint LVM_GETNEXTITEM = 0x1000 + 12;
+    public const uint LVM_GETNEXTITEM = 0x1000 + 12, LVM_GETSELECTIONMARK = 0x1000 + 66, LVM_SETSELECTIONMARK = 0x1000 + 67;
     public const int LVIS_STATEIMAGEMASK = 0xF000;
 
     /// Indices of the selected rows of a SysListView32 (LVM_GETNEXTITEM with LVNI_SELECTED, no buffer needed).

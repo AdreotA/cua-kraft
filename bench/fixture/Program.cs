@@ -1,7 +1,7 @@
 namespace KraftFixture;
 
 /// Neutral test window. Arguments (all optional): rows=N (list view rows, default 2000), log=FILE (append one line per
-/// reaction: "<ms since start> <event>"), title=TEXT (window title, default "Kraft Fixture"), mode=classic|slowcells|slow|slowbuttons
+/// reaction: "<ms since start> <event>"), title=TEXT (window title, default "Kraft Fixture"), mode=classic|slowcells|slow|slowbuttons|hung
 /// (other test windows, see ClassicForm.cs; default: the window of the benchmark).
 static class Program
 {
@@ -19,6 +19,7 @@ static class Program
             "slowcells" => new ClassicForm(rows, log, title, slowCells: true),
             "slow" => new SlowForm(log, title),
             "slowbuttons" => new SlowForm(log, title, rootFast: true),
+            "hung" => new SlowForm(log, title, hung: true),
             _ => new MainForm(rows, log, title),
         });
         return 0;

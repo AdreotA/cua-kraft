@@ -720,11 +720,9 @@ static partial class Uia
         string text(IntPtr h)
         {
             busy |= dl.Over;
-            if (busy) return Native.Text(h);
-            var t0 = dl.Ms;
-            var t = Native.GetText(h, 300, textMs) ?? "";
-            busy = t == "" && dl.Ms - t0 >= textMs - 50;
-            return busy ? Native.Text(h) : t;
+            if (!busy && Native.TryGetText(h, 300, textMs) is string t) return t;
+            busy |= Native.IsWindow(h);   // no answer although the control is still there
+            return Native.Text(h);
         }
         int n = 0;
         foreach (var h in Native.Descendants(w.H))

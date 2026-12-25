@@ -70,7 +70,7 @@ static class RecordText
     {
         var t = result?["target"] as JsonObject;
         string tname = Short((string)t?["name"] ?? TargetName(args?["target"]));
-        string trole = Role((string)t?["role"] ?? (string)(args?["target"] as JsonObject)?["role"]);
+        string trole = Role((string)t?["role"] ?? Decide.ArgText((args?["target"] as JsonObject)?["role"]));
         string el = tname != "" ? trole + " " + Q(tname) : trole;
         string text = (string)args?["text"];
         bool secret = Decide.ArgBool(args?["secret"]) == true;
@@ -101,7 +101,7 @@ static class RecordText
                     default: return "Action " + action + " " + el;
                 }
             case "menu":
-                var path = args?["path"] is JsonArray pa ? string.Join(" › ", pa.Select(x => Short((string)x, 40))) : "";
+                var path = args?["path"] is JsonArray pa ? string.Join(" › ", pa.Select(x => Short(Decide.ArgText(x), 40))) : "";
                 if (args?["context"] != null)
                 {
                     var cn = Short(TargetName(args["context"]));

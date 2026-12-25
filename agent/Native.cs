@@ -36,11 +36,13 @@ static partial class Native
     static extern IntPtr SendMessageTimeoutSb(IntPtr hwnd, uint msg, IntPtr w, StringBuilder l, uint flags, uint timeoutMs, out IntPtr result);
 
     /// Text of a foreign control (the system marshals WM_GETTEXT across processes)
-    public static string GetText(IntPtr h, int max = 4096, uint ms = 2000)
+    public static string GetText(IntPtr h, int max = 4096) => TryGetText(h, max, 2000) ?? "";
+
+    /// Null: no answer within ms, or at once from a window Windows already counts as hung.
+    public static string TryGetText(IntPtr h, int max, uint ms)
     {
         var sb = new StringBuilder(max);
-        SendMessageTimeoutSb(h, 0x000D, (IntPtr)max, sb, SMTO_ABORTIFHUNG, ms, out _);
-        return sb.ToString();
+        return SendMessageTimeoutSb(h, 0x000D, (IntPtr)max, sb, SMTO_ABORTIFHUNG, ms, out _) == IntPtr.Zero ? null : sb.ToString();
     }
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -399,8 +401,8 @@ static partial class Native
     /// Columns of a list view (1 without a header: list, icon view).
     public static int ListViewColumns(IntPtr lv)
     {
-        var hdr = Send(lv, LVM_GETHEADER, 0, 0, 1000);
-        return hdr == IntPtr.Zero ? 1 : Math.Max(1, (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 1000));
+        var hdr = Send(lv, LVM_GETHEADER, 0, 0, 2000);
+        return hdr == IntPtr.Zero ? 1 : Math.Max(1, (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 2000));
     }
 
     /// Rows of a foreign SysListView32 via LVM_GETITEMTEXTW: LVITEM + text buffer in the target process.
@@ -417,11 +419,7 @@ static partial class Native
         total = TrySend(lv, LVM_GETITEMCOUNT, 0, 0, 2000, out var cnt) ? (int)(long)cnt : -1;
         var rows = new List<string[]>();
         if (total <= 0) return rows;
-        if (cols <= 0)
-        {
-            var hdr = Send(lv, LVM_GETHEADER, 0, 0, 2000);
-            cols = Math.Clamp(hdr == IntPtr.Zero ? 1 : (int)(long)Send(hdr, HDM_GETITEMCOUNT, 0, 0, 2000), 1, Math.Max(1, maxCols));
-        }
+        if (cols <= 0) cols = Math.Min(ListViewColumns(lv), Math.Max(1, maxCols));
         var proc = OpenProcess(0x0008 | 0x0020 | 0x0010 | 0x0400, false, Pid(lv));
         if (proc == IntPtr.Zero) return rows;
         try

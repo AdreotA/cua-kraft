@@ -77,6 +77,10 @@ public class FindingsDec25Tests
         Assert.Contains("1157", RecordText.Caption("act", Json("{\"action\":\"invoke\",\"target\":{\"aid\":1157}}").AsObject(), null, true));
 
     [Fact]
+    public void AMenuPathWithANumberDoesNotFail() =>
+        Assert.Contains("File › 1", RecordText.Caption("menu", Json("{\"path\":[\"File\",1]}").AsObject(), null, true));
+
+    [Fact]
     public void SystemMenuIsRecognisedByItsCommands()
     {
         Assert.True(Decide.IsSystemMenu(new uint[] { 0xF120, 0xF010, 0xF000, 0xF020, 0xF030, 0, 0xF060 }));

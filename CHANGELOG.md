@@ -71,6 +71,10 @@
   was ignored.
 - `read` returned only the window, or `uia_timeout`, when a small dialog answered UI Automation too slowly. It now returns
   the Win32 view with the buttons (`uia_incomplete: true`).
+- `read` with `native: true` lost every caption of a program Windows counts as hung; buttons and labels are listed now
+  (`busy: true`).
+- `wait` with `gone: true` and `verify` with `exists: false` were met for a missing window although the selector itself
+  was invalid; `windows` ignored a filter of the wrong type. All three are `bad_args` now.
 - Win32 list views of WinForms programs (`WindowsForms10.SysListView32.*`) get the native row handling of
   `SysListView32` (row search, read, signatures): a row of a 2000-row WinForms list is found in about 0.2 s instead of
   running into the search time limit.

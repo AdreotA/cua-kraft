@@ -21,15 +21,22 @@ class Win
 
     public bool CannotOperate => DecideWins.IsForeign(!Foreign, Foreign ? -1 : Native.Integrity(Pid), Native.OwnIntegrity());
 
-    public JsonObject ToJson() => new()
+    /// owner and the flags only when they apply: the object is part of nearly every answer.
+    public JsonObject ToJson()
     {
-        ["hwnd"] = (long)H, ["pid"] = Pid, ["process"] = Proc, ["title"] = Title, ["class"] = Cls,
-        ["rect"] = new JsonArray(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top),
-        ["owner"] = Owner == IntPtr.Zero ? null : (long)Owner,
-        ["menu"] = IsMenu ? true : null, ["minimized"] = Min ? true : null, ["hung"] = Hung ? true : null,
-        ["foreground"] = Fg ? true : null, ["foreign"] = CannotOperate ? true : null, ["dpi"] = Dpi, ["monitor_dpi"] = Native.MonitorDpi(H),
-        ["dpi_awareness"] = Native.Awareness(H) switch { 0 => "unaware", 1 => "system", 2 => "per_monitor", _ => "?" },
-    };
+        var o = new JsonObject
+        {
+            ["hwnd"] = (long)H, ["pid"] = Pid, ["process"] = Proc, ["title"] = Title, ["class"] = Cls,
+            ["rect"] = new JsonArray(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top),
+        };
+        if (Owner != IntPtr.Zero) o["owner"] = (long)Owner;
+        foreach (var (flag, on) in new[] { ("menu", IsMenu), ("minimized", Min), ("hung", Hung), ("foreground", Fg), ("foreign", CannotOperate) })
+            if (on) o[flag] = true;
+        o["dpi"] = Dpi;
+        o["monitor_dpi"] = Native.MonitorDpi(H);
+        o["dpi_awareness"] = Native.Awareness(H) switch { 0 => "unaware", 1 => "system", 2 => "per_monitor", _ => "?" };
+        return o;
+    }
 }
 
 /// Top-level windows without helper windows (OLEChannelWnd, IME, 0x0, invisible, cloaked).

@@ -294,14 +294,7 @@ static partial class Uia
         if (aid != "" && aid.Length < 60) sb.Append(" #").Append(aid);
         var role = Role(e);
         if (aid == "" && (role == "Pane" || role == "Custom" || role == "Window" || role == "Group")) { var c = S(e, P_Cls); if (c != "") sb.Append(" .").Append(c); }
-        foreach (var kv in States(e))
-        {
-            if (kv.Key == "value") sb.Append(" =\"").Append(kv.Value.ToString().Replace("\n", " ")).Append('"');
-            else if (kv.Key == "enabled") sb.Append(" (disabled)");
-            else if (kv.Key == "selected") { if ((bool)kv.Value) sb.Append(" (selected)"); }
-            else sb.Append(" (").Append(kv.Value).Append(')');
-        }
-        if (B(e, P_Focus)) sb.Append(" (focus)");
+        AppendStates(sb, e);
         if (B(e, P_HasGrid) && Get(e, P_GridRows) is int rows) sb.Append(" [rows=").Append(rows).Append(']');
         sb.Append(Pats(e));
         if (n.More) sb.Append(" [+more children]");
@@ -312,19 +305,33 @@ static partial class Uia
         return sb.ToString();
     }
 
+    static StringBuilder AppendStates(StringBuilder sb, IUIAutomationElement e, bool value = true)
+    {
+        foreach (var kv in States(e))
+        {
+            if (kv.Key == "value") { if (value) sb.Append(" =\"").Append(kv.Value.ToString().Replace("\n", " ")).Append('"'); }
+            else if (kv.Key == "enabled") sb.Append(" (disabled)");
+            else if (kv.Key == "selected") { if ((bool)kv.Value) sb.Append(" (selected)"); }
+            else sb.Append(" (").Append(kv.Value).Append(')');
+        }
+        return B(e, P_Focus) ? sb.Append(" (focus)") : sb;
+    }
+
+    /// Natively read rows of a list view, printed under its node. Node: the row element that UI Automation shows as well (-1:
+    /// none); its line carries the ID mark and the state, and it is printed only here.
+    sealed record RowBlock(string Head, List<(int Node, string Line)> Rows, string More);
+
     // ------------------------------------------------------------ bounded traversal (breadth-first)
 
-    /// The list is a Win32 list view that is too large to read cell by cell (see Decide.ReadRowsNatively) and gives its
-    /// texts natively: Read then prints all its rows natively. Not if one row takes longer than 0.5 s: UI Automation may
-    /// have the cells sooner (measured: 640 slow cells in 1.5 s, 5 s for one row natively).
-    static bool NativeListLarger(IUIAutomationElement list, int kidMax)
+    /// The list is a Win32 list view that gives its texts natively: Read then prints all its rows natively, because each cell
+    /// costs a proxy call of up to 20 ms through UI Automation. Not if one row takes longer than 0.5 s: UI Automation may have
+    /// the cells sooner (measured: 640 slow cells in 1.5 s, 5 s for one row natively).
+    static bool NativeList(IUIAutomationElement list, int kidMax)
     {
         var h = NativeHwnd(list);
         if (h == IntPtr.Zero || !Decide.IsListViewClass(Native.Class(h)) || !Native.TrySend(h, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var n)) return false;
-        if ((int)(long)n > kidMax) return true;
-        int cols = Native.ListViewColumns(h);
-        return Decide.ReadRowsNatively((long)n, cols, kidMax)
-            && Native.ListViewRows(h, 0, 1, out _, cols: Math.Min(cols, ReadCols), budgetMs: 500).Any(r => r.Any(c => !string.IsNullOrWhiteSpace(c)));
+        return (int)(long)n > kidMax
+            || Native.ListViewRows(h, 0, 1, out _, budgetMs: 500, maxCols: ReadCols).Any(r => r.Any(c => !string.IsNullOrWhiteSpace(c)));
     }
 
     /// Columns of a natively read row in read.
@@ -472,7 +479,7 @@ static partial class Uia
             // Win32 list view with more rows than UIA will show: all rows with all columns follow natively below the list,
             // so the cells of the UIA rows are not walked (each cell costs a slow proxy call: 4 s for 36 rows of a
             // service list, cut off by time, against about 1 s)
-            rowsNative: a.Bool("cells", false) ? null : e => Role(e) == "List" && NativeListLarger(e, maxKids));
+            rowsNative: a.Bool("cells", false) ? null : e => Role(e) == "List" && NativeList(e, maxKids));
         long tWalk = dl.Ms;
         if (whole && !a.Bool("_woken", false) && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w) && WakeForWeb(w))
         {
@@ -539,20 +546,36 @@ static partial class Uia
         // All native row reads of the call share the time that is left, at least 1.5 s. Without a limit a list with 20 000
         // rows ran into the time limit of the server, which then blocks the window.
         var rowTime = new Deadline((int)Math.Max(1500, tmo - dl.Ms));
+        var blocks = new Dictionary<int, RowBlock>();
+        var rowNodes = new HashSet<int>();   // row elements printed in the block of their list
         // All rows of a list view, not only max_children; returns their number, -1 = the list did not answer
-        int appendRows(StringBuilder tb, IntPtr lv, int depth, Func<int, string> head)
+        int readRows(int i, IntPtr lv, Func<int, string> head)
         {
+            var n = nodes[i];
             int lim = Math.Max(maxKids, 500);
             var rows = Native.ListViewRows(lv, offset, lim, out int total, budgetMs: Math.Max(1, rowTime.Left), maxCols: ReadCols);
             if (total <= 0) return total;
             int cols = rows.Count > 0 && rows[0].Length == ReadCols ? Native.ListViewColumns(lv) : 0;
-            var ind = new string(' ', (depth + 1) * 2);
             rowsTotal = Math.Max(rowsTotal, total);
-            tb.Append(ind).Append('[').Append(head(total)).Append(offset > 0 ? " from offset " + offset : "")
-              .Append(cols > ReadCols ? ", first " + ReadCols + " of " + cols + " columns" : "").Append(", target via {role:ListItem,name}]\n");
-            for (int r = 0; r < rows.Count; r++)
-                tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
-            if (total > offset + rows.Count) tb.Append(ind).Append("[+").Append(total - offset - rows.Count).Append(" more, offset]\n");
+            var ind = new string(' ', (n.Depth + 1) * 2);
+            int missing = total - offset - rows.Count;
+            if (missing <= 0) n.More = false;   // nothing is missing, whatever UI Automation has shown
+            var byRow = new Dictionary<int, int>();
+            if (!rects)
+                foreach (var k in n.Kids)
+                    if (Decide.ListViewRowOf(S(nodes[k].E, P_Aid)) - offset is var r && r >= 0 && r < rows.Count && nodes[k].Kids.Count == 0 && nodes[k].Err == null
+                        && (rows[r][0] ?? "").Trim() == S(nodes[k].E, P_Name).Trim() && byRow.TryAdd(r, k)) rowNodes.Add(k);
+            blocks[i] = new RowBlock(
+                ind + "[" + head(total) + (offset > 0 ? " from offset " + offset : "") + (cols > ReadCols ? ", first " + ReadCols + " of " + cols + " columns" : "") +
+                    ", target via {role:ListItem,name}]\n",
+                rows.Select((cells, r) =>
+                {
+                    var line = new StringBuilder(ind).Append("Row ").Append(offset + r);
+                    if (!byRow.TryGetValue(r, out int k)) k = -1;
+                    else AppendStates(line.Append(' ').Append(Decide.IdMark), nodes[k].E, value: false);
+                    return (k, line.Append(": ").Append(string.Join(" | ", cells.Select(x => (x ?? "").Trim()))).Append('\n').ToString());
+                }).ToList(),
+                missing > 0 ? ind + "[+" + missing + " more, offset]\n" : "");
             if (rows.Count < Math.Min(total - offset, lim)) trunc ??= "time";
             nativeRows += rows.Count;
             return total;
@@ -560,10 +583,26 @@ static partial class Uia
         // Output block of a node: the head (its line, with the ID mark) and the tail (native list rows under it)
         (string head, string tail) parts(int i)
         {
-            var line = Line(nodes[i], rects);
+            var n = nodes[i];
+            string tail = "";
+            if (Role(n.E) == "List" && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lh)))
+            {
+                int uiaRows = n.Kids.Count(k => Role(nodes[k].E) == "ListItem"), got = 0;
+                if (uiaRows == 0) got = readRows(i, lh, total => "read natively: UIA exposes no rows, " + total + " rows");
+                // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
+                // (real case 04.12.2026: 38 of 113 rows, the rows wanted were missing without any notice)
+                else if (n.NativeRows || Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows)
+                    got = readRows(i, lh, total => total > uiaRows ? "UIA shows " + uiaRows + " of " + total + " rows; all rows read natively"
+                                                                   : "all " + total + " rows read natively, cells:true reads the cells as elements");
+                if (got < 0)
+                {
+                    tail = new string(' ', (n.Depth + 1) * 2) + "[rows and cells missing: the list did not answer natively (program busy or hung)]\n";
+                    trunc ??= "time";
+                }
+            }
+            var line = Line(n, rects);
             if (layoutLabels.TryGetValue(i, out var lb))
                 line += " label=\"" + (lb.Length > 60 ? lb[..60] + "…" : lb) + "\"";
-            var n = nodes[i];
             if (Role(n.E) == "ComboBox" && NativeHwnd(n.E) is var ch && ch != IntPtr.Zero && IsComboClass(Native.Class(ch)))
             {
                 // Entries natively and complete: the UIA list below is cut at max_children (real case 27.11.2026: 40 of 60
@@ -575,32 +614,16 @@ static partial class Uia
                     line += " items=" + cn + "\n" + new string(' ', (n.Depth + 1) * 2) + "[entries natively, complete" + (cn > 300 ? " up to 300" : "") + ": " + string.Join(" | ", ents) + "]";
                 }
             }
-            var tb = new StringBuilder();
-            int uiaRows = Role(n.E) == "List" ? n.Kids.Count(k => Role(nodes[k].E) == "ListItem") : 0;
-            if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lh))
-                && (n.NativeRows || Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows))
-            {
-                // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
-                // (real case 04.12.2026: 38 of 113 rows, the rows wanted were missing without any notice)
-                appendRows(tb, lh, n.Depth, total => total > uiaRows ? "UIA shows " + uiaRows + " of " + total + " rows; all rows read natively"
-                                                                     : "cells of all " + total + " rows read natively, cells:true reads them as elements");
-            }
-            if (Role(n.E) == "List" && uiaRows == 0)
-            {
-                var h = NativeHwnd(n.E);
-                if (h != IntPtr.Zero && Decide.IsListViewClass(Native.Class(h)))
-                {
-                    if (appendRows(tb, h, n.Depth, total => "read natively: UIA exposes no rows, " + total + " rows") < 0)
-                        tb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
-                }
-            }
-            return (line + "\n", tb.ToString());
+            return (line + "\n", tail);
         }
         var heads = new string[nodes.Count];
         var tails = new string[nodes.Count];
         for (int i = 0; i < nodes.Count; i++) (heads[i], tails[i]) = parts(i);
+        // A row element is its line in the block; the content of the list itself are the rows without an element
+        foreach (var (k, line) in blocks.Values.SelectMany(b => b.Rows)) if (k >= 0) heads[k] = line;
         var contents = new string[nodes.Count];
-        for (int i = 0; i < nodes.Count; i++) contents[i] = heads[i] + tails[i];
+        for (int i = 0; i < nodes.Count; i++)
+            contents[i] = heads[i] + (blocks.TryGetValue(i, out var b) ? b.Head + string.Concat(b.Rows.Where(r => r.Node < 0).Select(r => r.Line)) + b.More : tails[i]);
         var keys = Decide.NodeKeys(nodes.Select(n => (n.Parent, RidKey(n.E), Role(n.E), S(n.E, P_Name))).ToList());
 
         string sig = SnapSig(a), sinceReq = a.Str("since");
@@ -637,8 +660,11 @@ static partial class Uia
         void emit(int i)
         {
             sb.Append(Decide.WithId(heads[i], nodes[i].Id));
-            foreach (var k in nodes[i].Kids) emit(k);
-            sb.Append(tails[i]);
+            foreach (var k in nodes[i].Kids) if (!rowNodes.Contains(k)) emit(k);
+            if (!blocks.TryGetValue(i, out var b)) { sb.Append(tails[i]); return; }
+            sb.Append(b.Head);
+            foreach (var (k, line) in b.Rows) sb.Append(k < 0 ? line : Decide.WithId(line, nodes[k].Id));
+            sb.Append(b.More);
         }
         var res = new JsonObject
         {

@@ -70,7 +70,7 @@ static partial class Uia
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
         if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
         bool afterCompact = a.Bool("compact", false);
-        (a["target"] as JsonObject)?.CheckTexts();
+        (a["target"] as JsonObject)?.CheckElement();
         var w = Wins.Resolve(a["window"]);
         // UIA to this program is blocked by an earlier call that has not returned (modal dialog): dialog buttons natively
         if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np)

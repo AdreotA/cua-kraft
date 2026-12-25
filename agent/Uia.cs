@@ -17,7 +17,7 @@ static class J
 
     /// Texts that select a window or an element: a number counts as its text. {"aid": 1157} was dropped without a word
     /// before, and the selector then matched every element.
-    static readonly HashSet<string> SelectorTexts = new() { "name", "name_contains", "aid", "role", "class", "title", "title_contains", "process" };
+    static readonly HashSet<string> SelectorTexts = new() { "name", "name_contains", "aid", "role", "class", "title", "title_contains", "process", "ref", "id" };
     public static string Str(this JsonObject o, string k) =>
         o?[k] is not JsonValue v ? null : v.TryGetValue<string>(out var s) ? s : SelectorTexts.Contains(k) ? Decide.ArgText(v) : null;
 
@@ -25,6 +25,29 @@ static class J
     public static void CheckTexts(this JsonObject o)
     {
         if (o.BadText() is string k) throw Bad(k, "text", o[k]);
+    }
+
+    /// ID of an element that a selector names: "e12", {"id":"e12"} as results write it, or {"ref":"e12"}.
+    public static string RefOf(JsonNode sel) =>
+        sel is JsonObject o ? o.Str("id") ?? o.Str("ref") : sel is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// Element and window selectors: an unknown field ({"role":"Button","text":"Cancel"}) must not be ignored either. An
+    /// object taken from a result carries other fields as well; its ID or handle is enough.
+    public static void CheckElement(this JsonObject o)
+    {
+        if (RefOf(o) == null) o.CheckFields("id", "ref", "name", "name_contains", "aid", "role", "class", "index", "within", "max_elements", "max_children");
+        (o["within"] as JsonObject)?.CheckElement();
+    }
+    public static void CheckWindow(this JsonObject o)
+    {
+        if (o["hwnd"] is JsonNode h) { if (Decide.ArgLong(h) == null) throw Bad("hwnd", "a whole number", h); }
+        else o.CheckFields("hwnd", "title", "title_contains", "process", "class", "pid");
+    }
+    static void CheckFields(this JsonObject o, params string[] known)
+    {
+        o.CheckTexts();
+        if (o.Select(f => f.Key).FirstOrDefault(k => !known.Contains(k)) is string bad)
+            throw new ToolError("bad_args", "unknown selector field \"" + bad + "\"; known: " + string.Join(", ", known));
     }
     public static string BadText(this JsonObject o) => SelectorTexts.FirstOrDefault(k => o?[k] is JsonNode n && Decide.ArgText(n) == null);
 
@@ -780,7 +803,7 @@ static partial class Uia
     static readonly HashSet<string> ListRoles = new() { "List", "DataGrid", "Table" };
 
     static bool IsRefSelector(JsonNode sel) =>
-        sel is JsonValue || (sel as JsonObject)?.Str("ref") != null;
+        sel is JsonValue || J.RefOf(sel) != null;
 
     static List<(IUIAutomationElement e, int depth)> Win32ByAid(Win w, IntPtr scopeHwnd, JsonObject s, int need)
     {
@@ -812,7 +835,7 @@ static partial class Uia
             && !string.Equals(targetRole, "Thumb", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// Selector: "e12" (ID from read/find) or {name|name_contains|aid|role|class, index, within, ref}.
+    /// Selector: "e12" (ID from read/find) or {id} or {name|name_contains|aid|role|class, index, within}.
     /// Stage 1 does not descend into lists/tables (event list with thousands of rows); stage 2 only runs if stage 1 found nothing
     /// or the requested role is a list-only role (ListItem, DataItem, HeaderItem).
     /// Note: elements returned by Search (other than ref lookups) carry crSearch properties; callers that need full
@@ -820,11 +843,10 @@ static partial class Uia
     static List<(IUIAutomationElement e, int depth)> Search(Win w, JsonNode sel, Deadline dl, int need, out string trunc, List<IUIAutomationElement> nearPool = null)
     {
         trunc = null;
-        if (sel is JsonValue v && v.TryGetValue<string>(out var rid)) return new() { (FromRefChecked(rid), 0) };
+        if (J.RefOf(sel) is string rid) return new() { (FromRefChecked(rid), 0) };
         var s = sel as JsonObject ?? throw new ToolError("bad_args", "Selector must be \"e12\" or an object");
-        if (s.Str("ref") is string r2) return new() { (FromRefChecked(r2), 0) };
         if (s.Count == 0 || (s.Count == 1 && s["index"] != null)) throw new ToolError("bad_args", "empty selector");
-        s.CheckTexts();
+        s.CheckElement();
         IUIAutomationElement root = null;
         if (s["within"] != null)
         {
@@ -894,7 +916,7 @@ static partial class Uia
 
     static bool CanBatchSearch(JsonNode sel) =>
         sel is JsonObject s && s.Count > 0 && !(s.Count == 1 && s["index"] != null) && s.BadText() == null
-        && s.Str("ref") == null && s["within"] == null
+        && J.RefOf(s) == null && s["within"] == null
         && s["max_elements"] == null && s["max_children"] == null
         && !Decide.DirectListSearchRole(s.Str("role"));
 

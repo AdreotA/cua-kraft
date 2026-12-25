@@ -24,7 +24,7 @@ static partial class Tools
     static JsonObject Bool(bool def, string desc) => Obj(("type", "boolean"), ("default", def), ("description", desc));
 
     const string WinDesc = "hwnd or {title|title_contains|process|class|pid}";
-    const string SelDesc = "ID (e12) or {name|name_contains|aid|role|class,index,within}";
+    const string SelDesc = "ID (e12) or {id|name|name_contains|aid|role|class,index,within}";
     const string AfterRead = "auto|diff|tree|compact: attach a fresh read";
     const string CompactRead = "compact after_read";
 

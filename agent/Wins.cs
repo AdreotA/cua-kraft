@@ -181,8 +181,8 @@ static partial class Wins
             return ResolveHwnd(Decide.ArgLong(v) ?? throw new ToolError("bad_args", "window must be a window handle (hwnd) or an object " +
                 "like {\"title_contains\":\"...\"} or {\"process\":\"...\"}, got " + Decide.ArgKind(v)));
         if (spec is not JsonObject o) throw J.Bad("window", "a window handle (hwnd) or an object", spec);
-        o.CheckTexts();
-        if (o["hwnd"] is JsonNode hn) return ResolveHwnd(Decide.ArgLong(hn) ?? throw J.Bad("window.hwnd", "a whole number", hn));
+        o.CheckWindow();
+        if (Decide.ArgLong(o["hwnd"]) is long hwnd) return ResolveHwnd(hwnd);
         var all = All();
         // Filter by cheap metadata fields before evaluating x.Allowed (which may check allow_paths ACLs or allow_children process trees).
         IEnumerable<Win> c = all;

@@ -22,7 +22,7 @@ static partial class Uia
         var dl = new Deadline(tmo);
         bool gone = a.Bool("gone", false);
         bool? wantEnabled = a.Flag("enabled");
-        (a["element"] as JsonObject)?.CheckTexts();
+        (a["element"] as JsonObject)?.CheckElement();
         int polls = 0;
         using var evh = new WinEvents.Holder();   // wake on window events and on object events of the watched program
         while (true)
@@ -104,6 +104,7 @@ static partial class Uia
 
     static bool MatchesWindowFilter(Win x, JsonObject sel)
     {
+        if (Decide.ArgLong(sel["hwnd"]) is long h) return (long)x.H == h;
         if (sel.Str("process") is string p && !string.Equals(x.Proc, p, StringComparison.OrdinalIgnoreCase)) return false;
         if (sel.Str("title") is string t && !string.Equals(x.Title, t, StringComparison.OrdinalIgnoreCase)) return false;
         if (sel.Str("title_contains") is string tc && !x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase)) return false;
@@ -131,9 +132,9 @@ static partial class Uia
             if (kind == "window_opened")
             {
                 needBefore = true;
-                if (c["window_opened"] is JsonObject f) { f.CheckTexts(); f.Int("pid", 0); }
+                if (c["window_opened"] is JsonObject f) { f.CheckWindow(); f.Int("pid", 0); }
             }
-            c.Flag("enabled"); c.Flag("gone"); (c["element"] as JsonObject)?.CheckTexts();   // a value of the wrong type is an error now, not after the first match
+            c.Flag("enabled"); c.Flag("gone"); (c["element"] as JsonObject)?.CheckElement();   // a value of the wrong type is an error now, not after the first match
             if (kind == "changed") needSig = true;
             conds.Add((i, kind, c));
         }

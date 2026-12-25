@@ -1,6 +1,6 @@
 # CI for cua-kraft. Every PR (both jobs are required checks, so docs-only PRs run too) and pushes to main
-# (not docs-only), no schedule, older runs on the same branch are cancelled. Three Windows jobs side by side (unit tests,
-# engine tests, package) and one short Linux job; "build and test (Windows)" is the required check and collects the
+# (not docs-only), no schedule, older runs on the same branch are cancelled. Windows jobs side by side (unit tests,
+# engine tests on three machines, package) and one short Linux job; "build and test (Windows)" is the required check and collects the
 # Windows jobs. Package artifact only on push, 2 days (500 MB artifact storage in the free tier, one package ~10 MB).
 name: ci
 
@@ -36,10 +36,18 @@ jobs:
 
   # UI Automation engine against the WinForms fixture on the runner's desktop, plus kraft.exe mcp started at medium
   # integrity over stdio (the runner is elevated, so the fixture window is foreign to it: foreign_integrity)
+  # The tests share one desktop and check times, so they run one after the other; three machines share the list instead.
+  # "rest" runs everything the other two do not name: a new or renamed test always runs somewhere.
   engine:
-    name: engine tests (Windows)
+    name: engine tests, ${{ matrix.shard }} (Windows)
     runs-on: windows-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [slow windows, menus, rest]
+    env:
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -49,12 +57,26 @@ jobs:
         run: |
           dotnet build bench/fixture/KraftFixture.csproj -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet build agent/Kraft.csproj -c Release
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # only the stdio tests start kraft.exe, they are in "rest"
+          if ($env:SHARD -eq 'rest') {
+            dotnet build agent/Kraft.csproj -c Release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           dotnet build tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release
       # an xunit v3 test executable: run it directly (dotnet test on the .NET 10 SDK refuses VSTest for it)
       - name: engine test
-        run: dotnet run --project tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-build
+        run: |
+          # about 35 s each (December 2026)
+          $shards = @{
+            'slow windows' = 'SlowDialogIsReadNatively', 'SystemMenuIsNotTakenForAContextMenu', 'SlowCellsDoNotRunIntoTheLimitOfTheServer'
+            'menus'        = 'AMenuCommandIsWaitedForUntilItsEffectIsKnown', 'AMenuCommandWithoutEffectIsNotAChange',
+                             'AChangeAfterALongCommandIsSeen', 'HungProgramKeepsItsCaptions', 'AVeryLargeListIsCutByTimeNotByTheServer'
+          }
+          if ($env:SHARD -eq 'rest') { $option = '-method-'; $names = $shards.Values | ForEach-Object { $_ } }
+          else { $option = '-method'; $names = $shards[$env:SHARD] }
+          if (-not $names) { throw "no tests listed for shard '$env:SHARD'" }
+          $filter = $names | ForEach-Object { $option; "Kraft.Engine.Tests.ClassicWindowTests.$_" }
+          dotnet run --project tests/Kraft.Engine.Tests/Kraft.Engine.Tests.csproj -c Release --no-build -- $filter
 
   # publishes kraft.exe, kraftw.exe and kraft-start.exe ahead of time (this also compiles agent/w), then installs the zip.
   # The three publishes stay one after the other: the native compiler uses all cores, side by side gained nothing.

@@ -52,15 +52,16 @@ public class ClassicWindowTests
         Assert.Null((string)res["truncated"]);
     }
 
-    /// More rows than fit into the time: the read ends in time, says so and names the offset for the rest.
+    /// More rows than fit into the time, on a fast machine as well (at least 1 ms per cell): the read ends in time, says so and
+    /// names the offset for the rest.
     [Fact]
     public void AVeryLargeListIsCutByTimeNotByTheServer()
     {
-        using var app = FixtureApp.Start("Kraft Classic Huge", rows: 20000, mode: "classic");
-        var res = s.Ok("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" }, ["max_children"] = 30000, ["max_elements"] = 400 }));
-        Assert.True((int)res["ms"] < 6500 && res["truncated"] != null && (int)res["native_rows"] > 100, "truncated " + res["truncated"] + ", " + res["ms"] + " ms, native rows " + res["native_rows"]);
+        using var app = FixtureApp.Start("Kraft Classic Huge", rows: 5000, mode: "slowrows");
+        var res = s.Ok("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" }, ["max_children"] = 30000, ["max_elements"] = 50 }));
+        Assert.True((int)res["ms"] < 6500 && res["truncated"] != null && (int)res["native_rows"] > 10, "truncated " + res["truncated"] + ", " + res["ms"] + " ms, native rows " + res["native_rows"]);
         Assert.Contains("more, offset]", (string)res["tree"]);
-        Assert.Contains("r100c7", (string)res["tree"]);
+        Assert.Contains("r10c7", (string)res["tree"]);
     }
 
     /// One row alone takes longer (32 cells of 150 ms) than the call has left: the time limit counts within a row as well.

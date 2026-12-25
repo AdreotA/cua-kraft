@@ -79,11 +79,9 @@ static class Decide
 
     // ------------------------------------------------------------ Reading
 
-    /// Cells of a Win32 list view are slow through UI Automation (a proxy call each, up to 20 ms): from this many on, or
-    /// with more rows than the walk shows, the rows are read natively and the walk stops at the rows.
-    public const int MaxUiaCells = 150;
-    public static bool ReadRowsNatively(long rows, long cols, int maxChildren) =>
-        rows > maxChildren || rows * Math.Max(1, cols) > MaxUiaCells;
+    /// Row number in the AutomationId UI Automation gives the rows of a Win32 list view ("ListViewItem-7"); -1: none.
+    public static int ListViewRowOf(string aid) =>
+        aid != null && aid.StartsWith("ListViewItem-", StringComparison.Ordinal) && int.TryParse(aid.AsSpan(13), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
 
     /// A read of a whole window that got nothing but the window itself, because UI Automation did not answer in time.
     public static bool OnlyRootInTime(int nodes, string truncated, string rootErr) =>

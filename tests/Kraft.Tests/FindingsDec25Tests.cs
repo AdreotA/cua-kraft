@@ -102,14 +102,20 @@ public class FindingsDec25Tests
     public void OnlyTheTitleBarOwnsTheSystemMenu(string role, long hit, bool expected) => Assert.Equal(expected, Decide.OwnsSystemMenu(role, hit));
 
     [Theory]
-    [InlineData(127, 7, 300, true)]      // the finding: 889 cells, 83 rows lost their last columns
-    [InlineData(245, 5, 40, true)]
-    [InlineData(41, 1, 40, true)]        // more rows than the walk shows
-    [InlineData(40, 3, 40, false)]
-    [InlineData(5, 7, 40, false)]        // small lists keep their cell elements
-    [InlineData(150, 0, 300, false)]     // no header: one column
-    public void LargeListsAreReadNatively(long rows, long cols, int maxChildren, bool expected) =>
-        Assert.Equal(expected, Decide.ReadRowsNatively(rows, cols, maxChildren));
+    [InlineData("ListViewItem-0", 0)]
+    [InlineData("ListViewItem-1234", 1234)]
+    [InlineData("ListViewItem-", -1)]
+    [InlineData("ListViewItem--1", -1)]
+    [InlineData("ListViewSubItem-3", -1)]
+    [InlineData(null, -1)]
+    public void ARowElementKnowsItsRow(string aid, int expected) => Assert.Equal(expected, Decide.ListViewRowOf(aid));
+
+    [Theory]
+    [InlineData("MenuItem", false, true)]
+    [InlineData("StatusBar", true, true)]    // MFC explains the highlighted entry there
+    [InlineData("StatusBar", false, false)]
+    [InlineData("Text", true, false)]
+    public void WhatAnOpenMenuChangesDoesNotCount(string role, bool win32, bool expected) => Assert.Equal(expected, Decide.ChangesWithMenu(role, win32));
 
     [Theory]
     [InlineData(1, "time", null, true)]

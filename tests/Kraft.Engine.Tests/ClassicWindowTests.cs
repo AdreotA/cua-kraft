@@ -64,13 +64,15 @@ public class ClassicWindowTests
     }
 
     /// One row alone takes longer (32 cells of 150 ms) than the call has left: the time limit counts within a row as well.
-    [Fact]
-    public void SlowCellsDoNotRunIntoTheLimitOfTheServer()
+    [Theory]
+    [InlineData(20, "r1c5")]                 // all rows fit into max_children: UI Automation has the cells sooner
+    [InlineData(50, "[+50 more, offset]")]   // more rows: read natively, cut within the first row
+    public void SlowCellsDoNotRunIntoTheLimitOfTheServer(int rows, string expected)
     {
-        using var app = FixtureApp.Start("Kraft Classic Slow Cells", rows: 20, mode: "slowcells");
+        using var app = FixtureApp.Start("Kraft Classic Slow Cells", rows: rows, mode: "slowcells");
         var res = s.Call("read", Args(app, new JsonObject { ["within"] = new JsonObject { ["aid"] = "2100" } }), out bool err);
         Assert.False(err, res.ToJsonString());
-        Assert.True((int)res["ms"] < 6500 && ((string)res["tree"]).Contains("Alarm 001"), "truncated " + res["truncated"] + ", " + res["ms"] + " ms");
+        Assert.True((int)res["ms"] < 6500 && ((string)res["tree"]).Contains(expected), "truncated " + res["truncated"] + ", " + res["ms"] + " ms");
     }
 
     /// Few rows stay as they were: cells are elements with their own IDs.

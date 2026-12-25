@@ -343,7 +343,7 @@ static partial class Uia
         void fire(bool win32)
         {
             win32Menu = win32;
-            sig0 = MenuSignature(w, win32);
+            sig0 = MenuSignature(w, before, win32);
             evSeq0 = ev?.Seq ?? 0;
             menuFired = true;
         }
@@ -469,7 +469,7 @@ static partial class Uia
                 }
             }
         }
-        var v = MenuEffect(w, before, kids0, sig0, () => MenuSignature(w, win32Menu), ev, evSeq0, verifyMs, autoWait, steps, out bool busy);
+        var v = MenuEffect(w, before, kids0, sig0, () => MenuSignature(w, before, win32Menu), ev, evSeq0, verifyMs, autoWait, steps, out bool busy);
         // The command ran, but a menu window is still shown (real case: a configuration program opened, an empty popup of the caller stayed
         // visible): it is a leftover, close it.
         bool menuOpen = Popups(w.Pid).Count > 0;
@@ -488,18 +488,24 @@ static partial class Uia
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
         if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => !x.IsMenu).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
         if (v.Effect == "unchanged" && !menuOpen) res["effect"] = "menu_closed";
-        if (busy && v.Effect == "unchanged")
-            res["hint"] = "The menu owner is still busy. Check for a delayed window before repeating the command.";
+        if (busy && v.Effect is "changed" or "unchanged") res["hint"] = MenuBusyHint;
         HiddenOpened(before, res, v.AllOpened);
         return res;
     }
 
+    const string MenuBusyHint = "The menu owner is still busy. Check for a delayed window before repeating the command.";
+
     /// Content of the window, to compare before and after a menu command. Null when that takes too long: then only windows and
     /// processes count. The management console never answers in time (its lists take a second), so it is not even asked.
-    /// button: RidKey of the button that opened the menu, its expanded state is no effect either.
-    static string MenuSignature(Win w, bool win32Menu, string button = null) =>
-        w.Cls != "MMCMainFrame" && Native.Responsive(w.H, 100)
-        && Signature(w.H, ms: Decide.MenuLookMs, excludeRid: button, skipRole: r => Decide.ChangesWithMenu(r, win32Menu)) is { } s && s.StartsWith("C\n") ? s : null;
+    /// The open menu itself is left out: its entries, the button that opened it (RidKey), and windows that were not there before,
+    /// because UI Automation shows the popup of a WPF menu as an element below the window it belongs to.
+    static string MenuSignature(Win w, List<Win> before, bool win32Menu, string button = null)
+    {
+        bool ofMenu(IUIAutomationElement e) => Decide.ChangesWithMenu(Role(e), win32Menu)
+            || NativeHwnd(e) is var h && h != IntPtr.Zero && h != w.H && Native.GetAncestor(h, 2 /* GA_ROOT */) == h && !before.Any(x => x.H == h);
+        return w.Cls != "MMCMainFrame" && Native.Responsive(w.H, 100)
+            && Signature(w.H, ms: Decide.MenuLookMs, excludeRid: button, leaveOut: ofMenu) is { } s && s.StartsWith("C\n") ? s : null;
+    }
 
     /// What the chosen menu command did: a window opened or closed, another program started, the window itself changed (only
     /// with sig0), or "unchanged" when none of that happened. quietMs after the menu closed, because dialogs of slow programs
@@ -534,15 +540,20 @@ static partial class Uia
             var watch = Stopwatch.StartNew();
             Verify watchFor(int ms) => WaitEffect(w, before, ms, quiet, autoWait ? sig0 : null, ev: ev, evSeq0: evSeq0, look: look);
             var v = watchFor(Math.Max(verifyMs, quietMs + 300));
+            bool changed = v.Effect == "changed" && !settled;
             if (v.Effect is "changed" or "unchanged" && autoWait && !settled)
             {
                 if (Popups(w.Pid).Count == 0 && !Native.Responsive(w.H, 100)) wait();
                 int left = 12000 - (int)watch.ElapsedMilliseconds;
-                if (waiting && left > 0) v = watchFor(left);
+                if (waiting && left > 0)
+                {
+                    v = watchFor(left);
+                    changed |= v.Effect == "changed" && !settled;
+                }
             }
             if (v.Effect is "changed" or "unchanged")
             {
-                bool changed = v.Effect == "changed" && !settled || !autoWait && Decide.SignatureDiffers(sig0, look());
+                changed |= !autoWait && Decide.SignatureDiffers(sig0, look());
                 v.Effect = changed ? "changed" : "unchanged";
                 if (StartedProgram(w, kids0, Math.Max(verifyMs, 12000), out var exes) is { } started)
                 {
@@ -619,17 +630,16 @@ static partial class Uia
             }
             else
             {
-                sig0 = MenuSignature(w, false, button);
+                sig0 = MenuSignature(w, before, false, button);
                 evSeq0 = ev?.Seq ?? 0;
                 menuFired = true;
                 steps.Add(S(next, P_Name) + ": " + DoInvoke(next, null) + " (UIA)");
             }
         }
-        var v = MenuEffect(w, before, kids0, sig0, () => MenuSignature(w, false, button), ev, evSeq0, verifyMs, a["verify_ms"] == null, steps, out bool busy);
+        var v = MenuEffect(w, before, kids0, sig0, () => MenuSignature(w, before, false, button), ev, evSeq0, verifyMs, a["verify_ms"] == null, steps, out bool busy);
         var res = new JsonObject { ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = v.Effect, ["ms"] = t0.ElapsedMilliseconds };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
-        if (busy && v.Effect == "unchanged")
-            res["hint"] = "The menu owner is still busy. Check for a delayed window before repeating the command.";
+        if (busy && v.Effect is "changed" or "unchanged") res["hint"] = MenuBusyHint;
         HiddenOpened(before, res, v.AllOpened);
         return res;
     }

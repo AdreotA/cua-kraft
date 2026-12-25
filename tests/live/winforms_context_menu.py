@@ -68,4 +68,8 @@ for path, want in ((["File", "Open"], "ctx Open"), (["File", "Recent", "Report"]
 r = call("menu", {"window": H, "context": {"role": "ListItem", "name": "one.wav"}, "path": ["No such entry"]})
 check("missing entry names the available ones", r.get("code") == "not_found" and "Delete file" in (r.get("available") or []), r)
 check("no menu left open", len(forms()) == 1, forms())
+r = call("menu", {"window": H, "context": {"role": "ListItem", "name": "one.wav"}, "path": ["Properties..."]})
+check("a dialog one second after the command", r.get("effect") == "window_opened" and r["opened"][0]["title"] == "kraft late dialog", r)
+if r.get("opened"):
+    call("close", {"window": r["opened"][0]["hwnd"]})
 sys.exit(fails)

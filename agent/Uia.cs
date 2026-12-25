@@ -136,8 +136,8 @@ static partial class Uia
             P_HasWindow, P_Value, P_GridRows, P_Expand, P_Selected, P_Toggle);
         // Lean cache requests avoid querying expensive properties (Value, Rect, pattern availability) during searches and signatures.
         crSearch = MakeCache(P_Rid, P_Ctl, P_Name, P_Aid, P_Cls, P_Hwnd);
-        crSig = MakeCache(P_Rid, P_Ctl, P_Name, P_Cls, P_Toggle, P_Expand, P_Selected, P_Enabled, P_Pw, P_Value);
-        crSigNoVal = MakeCache(P_Rid, P_Ctl, P_Name, P_Cls, P_Toggle, P_Expand, P_Selected, P_Enabled);
+        crSig = MakeCache(P_Rid, P_Ctl, P_Name, P_Cls, P_Hwnd, P_Toggle, P_Expand, P_Selected, P_Enabled, P_Pw, P_Value);
+        crSigNoVal = MakeCache(P_Rid, P_Ctl, P_Name, P_Cls, P_Hwnd, P_Toggle, P_Expand, P_Selected, P_Enabled);
         crLayout = MakeCache(P_Rid, P_Ctl, P_Name, P_Rect);
     }
 
@@ -1695,9 +1695,9 @@ static partial class Uia
 
     /// Short fingerprint of the window content (bounded) to detect "something changed".
     /// covered: filled with the RuntimeIds of all elements when the walk saw the whole window (nothing cut off).
-    static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null, HashSet<string> covered = null, Func<string, bool> skipRole = null)
+    static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null, HashSet<string> covered = null, Func<IUIAutomationElement, bool> leaveOut = null)
     {
-        try { return Signature(auto.ElementFromHandleBuildCache(h, values ? crSig : crSigNoVal), maxEl, ms, values, excludeRid, covered, skipRole); }
+        try { return Signature(auto.ElementFromHandleBuildCache(h, values ? crSig : crSigNoVal), maxEl, ms, values, excludeRid, covered, leaveOut); }
         catch { return null; }
     }
 
@@ -1723,14 +1723,14 @@ static partial class Uia
         catch { return null; }
     }
 
-    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null, HashSet<string> covered = null, Func<string, bool> skipRole = null)
+    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null, HashSet<string> covered = null, Func<IUIAutomationElement, bool> leaveOut = null)
     {
         try
         {
             // excludeRid: leave out this element and its subtree (the field that was just written: its own list items,
             // edit part and selection state are not a reaction of the window)
-            Func<IUIAutomationElement, bool> skip = excludeRid == null && skipRole == null ? null
-                : e => (excludeRid != null && RidKey(e) == excludeRid) || (skipRole != null && skipRole(Role(e)));
+            Func<IUIAutomationElement, bool> skip = excludeRid == null ? leaveOut
+                : e => RidKey(e) == excludeRid || (leaveOut != null && leaveOut(e));
             // Win32 list views: rows, cells and selection natively instead of through the UIA proxy. One proxy call per
             // cell made the signature of a console window with a short list cost a second and cut longer lists off by time.
             Dictionary<string, IntPtr> lists = null;

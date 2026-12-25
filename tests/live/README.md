@@ -90,5 +90,5 @@ cancelled.
 `winforms_testwindow.ps1` shows a list with a ContextMenuStrip and rows wider than the window. Start it like the windows above, allow
 `powershell.exe`, then run `tests/live/winforms_context_menu.py <kraft-host>`: entry on a text cell, on a wide row and in a submenu (each
 must reach the right row), one row out of two selected ones, entries of a submenu, a table row (the right one or nothing), the menu bar,
-`available` for a missing entry, no menu left open.
+`available` for a missing entry, no menu left open, a dialog that opens one second after the command.
 Run it a second time with the window started with `-Modern` (accessibility of .NET Framework 4.8).

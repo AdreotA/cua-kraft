@@ -1669,9 +1669,9 @@ static partial class Uia
 
     /// Short fingerprint of the window content (bounded) to detect "something changed".
     /// covered: filled with the RuntimeIds of all elements when the walk saw the whole window (nothing cut off).
-    static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null, HashSet<string> covered = null)
+    static string Signature(IntPtr h, int maxEl = 250, int ms = 1200, bool values = true, string excludeRid = null, HashSet<string> covered = null, Func<string, bool> skipRole = null)
     {
-        try { return Signature(auto.ElementFromHandleBuildCache(h, values ? crSig : crSigNoVal), maxEl, ms, values, excludeRid, covered); }
+        try { return Signature(auto.ElementFromHandleBuildCache(h, values ? crSig : crSigNoVal), maxEl, ms, values, excludeRid, covered, skipRole); }
         catch { return null; }
     }
 
@@ -1697,13 +1697,14 @@ static partial class Uia
         catch { return null; }
     }
 
-    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null, HashSet<string> covered = null)
+    static string Signature(IUIAutomationElement root, int maxEl, int ms, bool values, string excludeRid = null, HashSet<string> covered = null, Func<string, bool> skipRole = null)
     {
         try
         {
             // excludeRid: leave out this element and its subtree (the field that was just written: its own list items,
             // edit part and selection state are not a reaction of the window)
-            Func<IUIAutomationElement, bool> skip = excludeRid == null ? null : e => RidKey(e) == excludeRid;
+            Func<IUIAutomationElement, bool> skip = excludeRid == null && skipRole == null ? null
+                : e => (excludeRid != null && RidKey(e) == excludeRid) || (skipRole != null && skipRole(Role(e)));
             // Win32 list views: rows, cells and selection natively instead of through the UIA proxy. One proxy call per
             // cell made the signature of a console window with a short list cost a second and cut longer lists off by time.
             Dictionary<string, IntPtr> lists = null;
@@ -1718,8 +1719,8 @@ static partial class Uia
             };
             var sigDl = new Deadline(ms);
             var nodes = Walk(root, maxEl, 12, 60, 0, sigDl, out var trunc, noDescend: noDescend, cache: values ? crSig : crSigNoVal);
-            var sb = new StringBuilder(trunc == "time" ? "T\n" : "C\n");
-            bool complete = trunc == null;
+            var sb = new StringBuilder();
+            bool complete = trunc == null, cut = trunc == "time";
             foreach (var n in nodes)
             {
                 if (skip != null && n.Parent >= 0 && skip(n.E)) continue;
@@ -1736,6 +1737,7 @@ static partial class Uia
                     var states = new List<int>();
                     var rows = Native.ListViewRows(lv, 0, Decide.SigListRows, out int total, states: states,
                         budgetMs: Math.Max(150, sigDl.Left), maxCols: Decide.SigListCols);
+                    cut |= total < 0 || rows.Count < Math.Min(total, Decide.SigListRows);
                     // A list that does not answer both times gives the same line before and after. One that answers
                     // only one of the two times, or is cut off at a different row, reads as a change (as a UIA walk
                     // cut off by time did before).
@@ -1748,7 +1750,7 @@ static partial class Uia
             }
             if (covered != null && complete)
                 foreach (var n in nodes) if (RidKey(n.E) is string ck) covered.Add(ck);
-            return sb.ToString();
+            return (cut ? "T\n" : "C\n") + sb;
         }
         catch { return null; }
     }
@@ -1792,9 +1794,10 @@ static partial class Uia
     /// ev: object events of the window's process, watched since before the action. Events only wake the loop early and
     /// trigger a signature check once a burst has settled; a silent program (no window or object event for quietMs,
     /// the last state/signature check unchanged, the window responsive) ends the wait early as "unchanged".
+    /// look: another signature than that of the whole window, taken like sig0.
     static Verify WaitEffect(Win w, List<Win> before, int verifyMs, Func<bool?> want, string sig0, bool expectMenu = false,
                              (Func<string> now, string before)? near = null, string verifyMode = "full", bool wantImmediate = false,
-                             WinEvents.Watch ev = null, int quietMs = 0, long evSeq0 = -1)
+                             WinEvents.Watch ev = null, int quietMs = 0, long evSeq0 = -1, Func<string> look = null)
     {
         var dl = new Deadline(verifyMs);
         var v = new Verify();
@@ -1806,8 +1809,6 @@ static partial class Uia
         if (!hooked) quietMs = 0;
         long evAtSig = long.MinValue;          // process event count at the last signature check
         long lastSigCost = 0;                  // how long the last signature walk took
-        long win0 = WinEvents.WindowSeq;       // window events at the start (any new one means: look, and not quiet)
-        long lastWinTick = Environment.TickCount64;
         while (true)
         {
             bool? st0 = null;
@@ -1823,8 +1824,6 @@ static partial class Uia
                 first = false;
                 WinEvents.Sleep(Decide.EffectPollMs(dl.Ms));
             }
-            long winNow = WinEvents.WindowSeq;
-            if (winNow != win0) { win0 = winNow; lastWinTick = Environment.TickCount64; }
             Wins.PollDiff(before, beforeSet, out var allOpened, out var closed);
             v.AllOpened = allOpened;
             var opened = FilterOpened(w, allOpened);
@@ -1838,11 +1837,10 @@ static partial class Uia
             {
                 // nothing is read from the window: the program's own events since the action decide. With a checkable
                 // target state (toggle, expand, select, value) that state decides and silence only ends the wait.
-                long sinceWin = Environment.TickCount64 - lastWinTick;
                 v.Events = evNow - evSeq0;
                 if (want == null)
                 {
-                    var verdict = Decide.EventsVerdict(v.Events, ev.SinceLastMs, dl.Ms, sinceWin, dl.Over);
+                    var verdict = Decide.EventsVerdict(v.Events, ev.SinceLastMs, dl.Ms, WinEvents.SinceWindowMs, dl.Over);
                     // a program busy inside its handler raises no events: silence then proves nothing
                     if (verdict == "silent" && !Native.Responsive(w.H, 150))
                     {
@@ -1852,7 +1850,7 @@ static partial class Uia
                     if (verdict != null) { v.Effect = verdict; return v; }
                 }
                 else if (dl.Over) { v.Effect = "unchanged"; return v; }
-                else if (Decide.QuietEnough(dl.Ms, ev.SinceLastMs, sinceWin, Decide.EventsQuietMs) && Native.Responsive(w.H, 150))
+                else if (Decide.QuietEnough(dl.Ms, ev.SinceLastMs, WinEvents.SinceWindowMs, Decide.EventsQuietMs) && Native.Responsive(w.H, 150))
                 {
                     v.Effect = "unchanged"; v.Quiet = true; return v;
                 }
@@ -1868,7 +1866,7 @@ static partial class Uia
                 evAtSig = evNow;
                 // never run past the budget: a signature of a slow program (MMC list proxies) takes up to 1.2 s; a cut-off
                 // signature is compared on its common prefix
-                var s1 = Signature(w.H, ms: (int)Math.Clamp(dl.Left, 150, Decide.SigBudgetMs(verifyMode)));
+                var s1 = look != null ? look() : Signature(w.H, ms: (int)Math.Clamp(dl.Left, 150, Decide.SigBudgetMs(verifyMode)));
                 lastSigCost = dl.Ms - lastSig;
                 if (Decide.SignatureDiffers(sig0, s1) || (near is { } nr && Decide.SignatureDiffers(nr.before, NearNow(nr.now))))
                 {
@@ -1880,8 +1878,6 @@ static partial class Uia
                         while (!g.Over)
                         {
                             WinEvents.Sleep((int)Math.Min(70, Math.Max(1, g.Left)));
-                            long winG = WinEvents.WindowSeq;
-                            if (winG != win0) { win0 = winG; lastWinTick = Environment.TickCount64; }
                             Wins.PollDiff(before, beforeSet, out var allOp2, out var cl2);
                             v.AllOpened = allOp2;
                             if (cl2.Any(x => x.H == w.H)) { v.Effect = "window_closed"; v.Closed = cl2; return v; }
@@ -1890,7 +1886,7 @@ static partial class Uia
                             // the program raised events since the action started and has been quiet for the whole of
                             // this look-again time (GraceQuiet: at least 150 ms): nothing is closing
                             if (hooked && evSeq0 >= 0 && ev.Seq > evSeq0
-                                && Decide.GraceQuiet(g.Ms, ev.SinceLastMs, Environment.TickCount64 - lastWinTick)
+                                && Decide.GraceQuiet(g.Ms, ev.SinceLastMs, WinEvents.SinceWindowMs)
                                 && Native.Responsive(w.H, 100)) break;
                         }
                     }
@@ -1898,11 +1894,27 @@ static partial class Uia
                 }
             }
             if (dl.Over) { v.Effect = "unchanged"; return v; }
-            if (quietMs > 0 && Decide.QuietEnough(dl.Ms, ev.SinceLastMs, Environment.TickCount64 - lastWinTick, quietMs)
+            if (quietMs > 0 && Decide.QuietEnough(dl.Ms, ev.SinceLastMs, WinEvents.SinceWindowMs, quietMs)
                 && (sig0 == null || evAtSig == evNow) && Native.Responsive(w.H, 150))
             {
                 v.Effect = "unchanged"; v.Quiet = true; return v;
             }
+        }
+    }
+
+    /// The action started another program (a separate EXE): its window can take seconds (real cases: "Monitor" and "Configure"
+    /// in setup programs, 5 to 10 s). Waits for it instead of reporting that nothing happened. Null: none was started.
+    static Verify StartedProgram(Win w, HashSet<int> kids0, int ms, out string[] exes)
+    {
+        var kids = Native.ChildProcesses(w.Pid).Where(x => !kids0.Contains(x.pid)).ToList();
+        exes = kids.Select(x => x.exe).ToArray();
+        if (kids.Count == 0) return null;
+        var pids = kids.Select(x => x.pid).ToHashSet();
+        for (var dl = new Deadline(ms); ; WinEvents.Sleep(200))
+        {
+            var open = Wins.All().Where(x => pids.Contains(x.Pid)).ToList();
+            if (open.Count > 0) return new Verify { Effect = "window_opened", Opened = open };
+            if (dl.Over) return new Verify { Effect = "process_started" };
         }
     }
 

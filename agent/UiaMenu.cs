@@ -201,6 +201,7 @@ static partial class Uia
             while (Popups(w.Pid).Count > 0 && !cd.Over) Thread.Sleep(50);
             steps.Add("closed old menu");
         }
+        using var ev = WinEvents.WatchProcess(w.Pid);
         var kids0 = Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet();
         if (Blocking(w) is JsonArray blk)
             throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): close it first",
@@ -270,7 +271,7 @@ static partial class Uia
                 var xp = Pat<IUIAutomationExpandCollapsePattern>(top, PT_Expand);
                 Fire(() => xp.Expand());
                 steps.Add(path[0] + ": Expand (popup button)");
-                var wr0 = UiaMenuPath(w, top, path, steps, before, verifyMs, t0, a);
+                var wr0 = UiaMenuPath(w, top, path, steps, before, verifyMs, t0, a, ev);
                 if (wr0 != null) return wr0;
                 throw new ToolError("menu_not_opened", "Popup of \"" + path[0] + "\" has no matching entry", new JsonObject { ["steps"] = steps });
             }
@@ -327,7 +328,7 @@ static partial class Uia
             if (popup == null)
             {
                 // WPF/UIA menus: no #32768 window; the items hang as UIA children under the expanded menu item
-                var wr = UiaMenuPath(w, top, path, steps, before, verifyMs, t0, a);
+                var wr = UiaMenuPath(w, top, path, steps, before, verifyMs, t0, a, ev);
                 if (wr != null) return wr;
                 CloseMenus(w);
                 throw new ToolError("menu_not_opened", "Menu \"" + path[0] + "\" did not open",
@@ -335,6 +336,17 @@ static partial class Uia
             }
         }
 
+        // The window right before the command
+        bool autoWait = a["verify_ms"] == null, win32Menu = false;
+        string sig0 = null;
+        long evSeq0 = 0;
+        void fire(bool win32)
+        {
+            win32Menu = win32;
+            sig0 = MenuSignature(w, win32);
+            evSeq0 = ev?.Seq ?? 0;
+            menuFired = true;
+        }
         IUIAutomationElement parentItem = null;
         for (int i = start; i < path.Count; i++)
         {
@@ -359,15 +371,16 @@ static partial class Uia
                         "Menu item \"" + path[i] + "\" " + (cands.Count == 0 ? "missing" : "ambiguous"),
                         new JsonObject
                         {
-                            ["available"] = new JsonArray(entries.Where(x => !x.Separator).Select(x => (JsonNode)(x.Text.Split('\t')[0] + (x.Disabled ? " (disabled)" : "") + (x.Sub ? " >" : ""))).ToArray()),
+                            ["available"] = new JsonArray(entries.Where(x => !x.Separator).Select(x => (JsonNode)(Decide.MenuText(x.Text.Split('\t')[0]) + (x.Disabled ? " (disabled)" : "") + (x.Sub ? " >" : ""))).ToArray()),
                             ["steps"] = steps,
                         });
                 }
                 var en = cands[0];
+                var label = Decide.MenuText(en.Text.Split('\t')[0]);
                 if (en.Disabled)
                 {
                     CloseMenus(w);
-                    throw new ToolError("disabled", "Menu item \"" + en.Text + "\" is disabled", new JsonObject { ["steps"] = steps });
+                    throw new ToolError("disabled", "Menu item \"" + label + "\" is disabled", new JsonObject { ["steps"] = steps });
                 }
                 if (!Native.TrySend(popup.H, Native.MN_SELECTITEM, en.Pos, 0, 1000, out _))
                 {
@@ -381,21 +394,21 @@ static partial class Uia
                     // entries like for a single menu name; Enter would only open it and kraft reported "menu_closed".
                     Native.PostMessage(popup.H, 0x0100, (IntPtr)0x27, IntPtr.Zero);
                     Native.PostMessage(popup.H, 0x0101, (IntPtr)0x27, (IntPtr)unchecked((int)0xC0000001));
-                    steps.Add(en.Text.Split('\t')[0] + ": MN_SELECTITEM(" + en.Pos + ") + VK_RIGHT (submenu)");
+                    steps.Add(label + ": MN_SELECTITEM(" + en.Pos + ") + VK_RIGHT (submenu)");
                     var sp = WaitPopup(w.Pid, known, 2000);
-                    if (sp == null) { CloseMenus(w); throw new ToolError("menu_not_opened", "Submenu \"" + en.Text + "\" did not open", new JsonObject { ["steps"] = steps }); }
+                    if (sp == null) { CloseMenus(w); throw new ToolError("menu_not_opened", "Submenu \"" + label + "\" did not open", new JsonObject { ["steps"] = steps }); }
                     return PopupListing(w, sp, steps, a, t0);
                 }
                 var vk = (IntPtr)(last ? 0x0D : 0x27);
-                if (last) menuFired = true;
+                if (last) fire(true);
                 Native.PostMessage(popup.H, 0x0100, vk, IntPtr.Zero);
                 Native.PostMessage(popup.H, 0x0101, vk, (IntPtr)unchecked((int)0xC0000001));
-                steps.Add(en.Text.Split('\t')[0] + ": MN_SELECTITEM(" + en.Pos + ") + " + (last ? "VK_RETURN" : "VK_RIGHT"));
+                steps.Add(label + ": MN_SELECTITEM(" + en.Pos + ") + " + (last ? "VK_RETURN" : "VK_RIGHT"));
                 if (!last)
                 {
-                    if (!en.Sub) { CloseMenus(w); throw new ToolError("bad_args", "\"" + en.Text + "\" has no submenu", new JsonObject { ["steps"] = steps }); }
+                    if (!en.Sub) { CloseMenus(w); throw new ToolError("bad_args", "\"" + label + "\" has no submenu", new JsonObject { ["steps"] = steps }); }
                     popup = WaitPopup(w.Pid, known, 2000);
-                    if (popup == null) { CloseMenus(w); throw new ToolError("menu_not_opened", "Submenu \"" + en.Text + "\" did not open", new JsonObject { ["steps"] = steps, ["blocking_windows"] = Blocking(w, true) }); }
+                    if (popup == null) { CloseMenus(w); throw new ToolError("menu_not_opened", "Submenu \"" + label + "\" did not open", new JsonObject { ["steps"] = steps, ["blocking_windows"] = Blocking(w, true) }); }
                 }
                 continue;
             }
@@ -442,7 +455,7 @@ static partial class Uia
             }
             else
             {
-                menuFired = true;
+                fire(popup.IsMenu);
                 bool wf = IsWinFormsMenu(popup);
                 var m = DoInvoke(it.e, null);
                 steps.Add(it.name + ": " + m);
@@ -456,60 +469,7 @@ static partial class Uia
                 }
             }
         }
-        var closedSince = new Stopwatch();
-        // After the menu closed, keep watching for a window: dialogs of slow programs appear seconds later (real case
-        // 26.11.2026: "element_gone"/no dialog on the first call, the window came later). Default 1.5 s, with an explicit
-        // verify_ms up to that time (before 0.6.2: 0.7 s, then "menu_closed").
-        int quietMs = a["verify_ms"] != null ? Math.Max(700, verifyMs - 300) : 1500;
-        // A disappearing popup does not mean the command handler has returned. Probe only
-        // after the normal quiet period, and never repeat the command. Respect explicit budgets.
-        bool autoWait = a["verify_ms"] == null, busy = false;
-        bool? MenuSettled()
-        {
-            if (Popups(w.Pid).Count > 0) { closedSince.Reset(); return false; }
-            if (!closedSince.IsRunning) closedSince.Start();
-            if (closedSince.ElapsedMilliseconds <= quietMs) return false;
-            if (!autoWait) return true;
-            if (!Native.Responsive(w.H, 100))
-            {
-                if (!busy) steps.Add("waiting for busy menu owner");
-                busy = true;
-                return false;
-            }
-            if (!busy) return true;
-            // A dialog can start pumping messages during the probe. Check windows again.
-            busy = false;
-            quietMs = 250;
-            closedSince.Restart();
-            return false;
-        }
-        var watch = Stopwatch.StartNew();
-        var v = WaitEffect(w, before, Math.Max(verifyMs, quietMs + 300), MenuSettled, null);
-        // If popup dismissal consumed most of the initial window, MenuSettled may not have reached its responsiveness probe yet.
-        if (autoWait && !busy && v.Effect == "unchanged" && Popups(w.Pid).Count == 0 && !Native.Responsive(w.H, 100))
-        {
-            steps.Add("waiting for busy menu owner");
-            busy = true;
-        }
-        int remaining = 12000 - (int)watch.ElapsedMilliseconds;
-        if (busy && v.Effect == "unchanged" && remaining > 0)
-            v = WaitEffect(w, before, remaining, MenuSettled, null);
-        // The command started another program (separate EXE): its window can take seconds (real case: "Configure"
-        // started a separate configuration program, kraft reported "unchanged"). Wait for it instead of reporting "menu_closed".
-        if (v.Effect != "window_opened" && v.Effect != "window_closed")
-        {
-            var kids = Native.ChildProcesses(w.Pid).Where(x => !kids0.Contains(x.pid)).ToList();
-            if (kids.Count > 0)
-            {
-                var kp = kids.Select(x => x.pid).ToHashSet();
-                var kdl = new Deadline(Math.Max(verifyMs, 12000));   // WPF programs need more than 5 s (27.11.2026)
-                List<Win> kw = new();
-                while (!kdl.Over && (kw = Wins.All().Where(x => kp.Contains(x.Pid)).ToList()).Count == 0) Thread.Sleep(200);
-                if (kw.Count > 0) { v.Effect = "window_opened"; v.Opened = kw; }
-                else v.Effect = "process_started";
-                steps.Add("started " + string.Join(", ", kids.Select(x => x.exe)));
-            }
-        }
+        var v = MenuEffect(w, before, kids0, sig0, () => MenuSignature(w, win32Menu), ev, evSeq0, verifyMs, autoWait, steps, out bool busy);
         // The command ran, but a menu window is still shown (real case: a configuration program opened, an empty popup of the caller stayed
         // visible): it is a leftover, close it.
         bool menuOpen = Popups(w.Pid).Count > 0;
@@ -527,21 +487,84 @@ static partial class Uia
         };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
         if (v.Closed.Count > 0) res["closed"] = new JsonArray(v.Closed.Where(x => !x.IsMenu).Select(x => (JsonNode)new JsonObject { ["hwnd"] = (long)x.H, ["title"] = x.Title }).ToArray());
-        if ((v.Effect == "changed" || v.Effect == "unchanged") && !menuOpen) res["effect"] = "menu_closed";
+        if (v.Effect == "unchanged" && !menuOpen) res["effect"] = "menu_closed";
         if (busy && v.Effect == "unchanged")
             res["hint"] = "The menu owner is still busy. Check for a delayed window before repeating the command.";
         HiddenOpened(before, res, v.AllOpened);
         return res;
     }
 
+    /// Content of the window, to compare before and after a menu command. Null when that takes too long: then only windows and
+    /// processes count. The management console never answers in time (its lists take a second), so it is not even asked.
+    /// button: RidKey of the button that opened the menu, its expanded state is no effect either.
+    static string MenuSignature(Win w, bool win32Menu, string button = null) =>
+        w.Cls != "MMCMainFrame" && Native.Responsive(w.H, 100)
+        && Signature(w.H, ms: Decide.MenuLookMs, excludeRid: button, skipRole: r => Decide.ChangesWithMenu(r, win32Menu)) is { } s && s.StartsWith("C\n") ? s : null;
+
+    /// What the chosen menu command did: a window opened or closed, another program started, the window itself changed (only
+    /// with sig0), or "unchanged" when none of that happened. quietMs after the menu closed, because dialogs of slow programs
+    /// appear late; up to 12 s while the program does not answer: a menu that is gone does not mean that the command has
+    /// returned. The command is never repeated. busy: the program had not answered by the end. autoWait: a change of the window
+    /// itself ends the wait; with an explicit verify_ms the caller wants to know about late windows, so it is only reported.
+    static Verify MenuEffect(Win w, List<Win> before, HashSet<int> kids0, string sig0, Func<string> look, WinEvents.Watch ev, long evSeq0,
+                             int verifyMs, bool autoWait, JsonArray steps, out bool busy)
+    {
+        int quietMs = autoWait ? Decide.MenuQuietMs : Math.Max(700, verifyMs - 300);
+        bool waiting = false, settled = false;
+        var closedSince = new Stopwatch();
+        void wait() { if (!waiting) steps.Add("waiting for busy menu owner"); waiting = true; }
+        bool? quiet()
+        {
+            if (Popups(w.Pid).Count > 0) { closedSince.Reset(); return false; }
+            if (!closedSince.IsRunning) closedSince.Start();
+            if (closedSince.ElapsedMilliseconds <= quietMs) return false;
+            if (autoWait && !Native.Responsive(w.H, 100)) { wait(); return false; }
+            if (!waiting) return settled = true;
+            // it answers again: a dialog can start pumping messages during the probe, look at the windows once more
+            waiting = false;
+            quietMs = 250;
+            closedSince.Restart();
+            return false;
+        }
+        // drop-downs of WinForms menus are still visible while the command starts and must not count as new dialogs
+        bool previous = winFormsMenus;
+        winFormsMenus = true;
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            Verify watchFor(int ms) => WaitEffect(w, before, ms, quiet, autoWait ? sig0 : null, ev: ev, evSeq0: evSeq0, look: look);
+            var v = watchFor(Math.Max(verifyMs, quietMs + 300));
+            if (v.Effect is "changed" or "unchanged" && autoWait && !settled)
+            {
+                if (Popups(w.Pid).Count == 0 && !Native.Responsive(w.H, 100)) wait();
+                int left = 12000 - (int)watch.ElapsedMilliseconds;
+                if (waiting && left > 0) v = watchFor(left);
+            }
+            if (v.Effect is "changed" or "unchanged")
+            {
+                bool changed = v.Effect == "changed" && !settled || !autoWait && Decide.SignatureDiffers(sig0, look());
+                v.Effect = changed ? "changed" : "unchanged";
+                if (StartedProgram(w, kids0, Math.Max(verifyMs, 12000), out var exes) is { } started)
+                {
+                    v = started;
+                    steps.Add("started " + string.Join(", ", exes));
+                }
+            }
+            busy = waiting;
+            return v;
+        }
+        finally { winFormsMenus = previous; }
+    }
+
     /// Menu path via UIA children (WPF): expand the menu item, find the next entry under it, Invoke the last one.
     static JsonObject UiaMenuPath(Win w, IUIAutomationElement top, List<string> path, JsonArray steps, List<Win> before,
-                                  int verifyMs, Stopwatch t0, JsonObject a)
+                                  int verifyMs, Stopwatch t0, JsonObject a, WinEvents.Watch ev)
     {
         var cur = top;
         var bh = before.Select(x => x.H).ToHashSet();
         var kids0 = Native.ChildProcesses(w.Pid).Select(x => x.pid).ToHashSet();
-        string sig0 = null;
+        string sig0 = null, button = RidKey(top);
+        long evSeq0 = 0;
         for (int i = 1; i < path.Count; i++)
         {
             IUIAutomationElement next = null;
@@ -596,56 +619,13 @@ static partial class Uia
             }
             else
             {
-                sig0 = Signature(w.H);
+                sig0 = MenuSignature(w, false, button);
+                evSeq0 = ev?.Seq ?? 0;
                 menuFired = true;
                 steps.Add(S(next, P_Name) + ": " + DoInvoke(next, null) + " (UIA)");
             }
         }
-        // A WinForms menu bar uses UIA children for navigation. Its drop-downs are
-        // still visible while Invoke is pending and must not count as new dialogs.
-        // Enable the same role check as for context menus only during verification.
-        bool previous = winFormsMenus;
-        winFormsMenus = true;
-        bool autoWait = a["verify_ms"] == null, busy = false;
-        var watch = Stopwatch.StartNew();
-        Verify v;
-        try
-        {
-            v = WaitEffect(w, before, verifyMs, null, sig0);
-            if (autoWait && v.Effect == "unchanged" && !Native.Responsive(w.H, 100))
-            {
-                steps.Add("waiting for busy menu owner");
-                busy = true;
-                var settledSince = new Stopwatch();
-                bool? UiaSettled()
-                {
-                    if (!Native.Responsive(w.H, 100)) { settledSince.Reset(); return false; }
-                    if (!settledSince.IsRunning) settledSince.Start();
-                    return settledSince.ElapsedMilliseconds > 250;
-                }
-                int remaining = 12000 - (int)watch.ElapsedMilliseconds;
-                if (remaining > 0)
-                {
-                    v = WaitEffect(w, before, remaining, UiaSettled, sig0);
-                    if (Native.Responsive(w.H, 100)) busy = false;
-                }
-            }
-            if (v.Effect != "window_opened" && v.Effect != "window_closed")
-            {
-                var kids = Native.ChildProcesses(w.Pid).Where(x => !kids0.Contains(x.pid)).ToList();
-                if (kids.Count > 0)
-                {
-                    var kp = kids.Select(x => x.pid).ToHashSet();
-                    var kdl = new Deadline(Math.Max(verifyMs, 12000));
-                    List<Win> kw = new();
-                    while (!kdl.Over && (kw = Wins.All().Where(x => kp.Contains(x.Pid)).ToList()).Count == 0) Thread.Sleep(200);
-                    if (kw.Count > 0) { v.Effect = "window_opened"; v.Opened = kw; }
-                    else v.Effect = "process_started";
-                    steps.Add("started " + string.Join(", ", kids.Select(x => x.exe)));
-                }
-            }
-        }
-        finally { winFormsMenus = previous; }
+        var v = MenuEffect(w, before, kids0, sig0, () => MenuSignature(w, false, button), ev, evSeq0, verifyMs, a["verify_ms"] == null, steps, out bool busy);
         var res = new JsonObject { ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = v.Effect, ["ms"] = t0.ElapsedMilliseconds };
         if (v.Opened.Count > 0) res["opened"] = Wins.Listing(v.Opened.Where(x => !x.IsMenu), 8);
         if (busy && v.Effect == "unchanged")
@@ -743,6 +723,7 @@ static partial class Uia
     {
         uiaOpened = false;
         var dl = new Deadline(ms);
+        using var ev = ep == null ? null : WinEvents.WatchProcess(pid);
         while (!dl.Over)
         {
             var p = Popups(pid).FirstOrDefault(x => !known.Contains(x.H));
@@ -759,6 +740,9 @@ static partial class Uia
                         bool hasNewWin = !hasChild && Wins.ForPid(pid).Any(x => !beforeWins.Contains(x.H) && !known.Contains(x.H));
                         if (hasChild || hasNewWin) { uiaOpened = true; return null; }
                     }
+                    // Expand did nothing (command bar of the management console in the background): still collapsed, and the
+                    // program answers but has been silent since. The caller goes on with Invoke.
+                    else if (ev?.Hooked == true && Decide.QuietEnough(dl.Ms, ev.SinceLastMs, WinEvents.SinceWindowMs, Decide.NoMenuQuietMs)) return null;
                 }
                 catch { }
             }

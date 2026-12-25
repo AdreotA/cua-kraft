@@ -36,7 +36,7 @@ sealed class ClassicForm : Form
     readonly string title;
     readonly bool slowCells;
     readonly SlowCells slow = new();
-    IntPtr plainTree, menuTree;
+    IntPtr menuTree;
 
     sealed class SlowCells : NativeWindow
     {
@@ -68,7 +68,7 @@ sealed class ClassicForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        plainTree = Tree(2000, 12, "Root", "Server", "Client");
+        Tree(2000, 12, "Root", "Server", "Client");
         menuTree = Tree(2001, 222, "Menu root");
         var lv = CreateWindowExW(0, "SysListView32", "", CHILD | 0x1 /* REPORT */ | 0x8 /* SHOWSELALWAYS */, 432, 50, 456, 540, Handle, 2100, 0, 0);
         int cols = slowCells ? 32 : 7;

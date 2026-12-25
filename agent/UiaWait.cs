@@ -22,6 +22,7 @@ static partial class Uia
         var dl = new Deadline(tmo);
         bool gone = a.Bool("gone", false);
         bool? wantEnabled = a.Flag("enabled");
+        (a["element"] as JsonObject)?.CheckTexts();
         int polls = 0;
         using var evh = new WinEvents.Holder();   // wake on window events and on object events of the watched program
         while (true)
@@ -132,7 +133,7 @@ static partial class Uia
                 needBefore = true;
                 if (c["window_opened"] is JsonObject f) { f.CheckTexts(); f.Int("pid", 0); }
             }
-            c.Flag("enabled"); c.Flag("gone");   // a value of the wrong type is an error now, not after the first match
+            c.Flag("enabled"); c.Flag("gone"); (c["element"] as JsonObject)?.CheckTexts();   // a value of the wrong type is an error now, not after the first match
             if (kind == "changed") needSig = true;
             conds.Add((i, kind, c));
         }

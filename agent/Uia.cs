@@ -555,7 +555,7 @@ static partial class Uia
             var tb = new StringBuilder();
             int uiaRows = Role(n.E) == "List" ? n.Kids.Count(k => Role(nodes[k].E) == "ListItem") : 0;
             if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lh))
-                && Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && ((int)(long)lcnt > uiaRows || n.NativeRows))
+                && (n.NativeRows || Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows))
             {
                 // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
                 // (real case 04.12.2026: 38 of 113 rows, the rows wanted were missing without any notice)

@@ -106,6 +106,7 @@ static partial class Tools
 
     static JsonObject WindowsTool(JsonObject a)
     {
+        a.CheckTexts();
         var all = Wins.All();
         var ok = all.Where(w => w.Allowed);
         if (a.Str("process") is string p) ok = ok.Where(w => string.Equals(w.Proc, p, StringComparison.OrdinalIgnoreCase));

@@ -30,10 +30,22 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/cache@v6
+      # The key covers what decides the packages: the references and target settings of all projects, and the SDK (it picks
+      # the versions of the compiler and runtime packs). Not the whole project files: their version changes with every release.
+      - name: package cache key
+        id: nuget-key
+        shell: pwsh
+        run: |
+          $lines = @(Get-ChildItem agent, tests, bench -Recurse -Filter *.csproj | Sort-Object FullName |
+            Select-String -Pattern '<(PackageReference|TargetFramework|RuntimeIdentifier|SelfContained|PublishAot|UseWPF|UseWindowsForms)\b' |
+            ForEach-Object { $_.Line.Trim() }) + (dotnet --version)
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lines -join "`n")))
+          "key=nuget-$($hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@v6
+        id: nuget
         with:
           path: ${{ github.workspace }}\.nuget\packages
-          key: nuget-${{ hashFiles('agent/**/*.csproj', 'tests/**/*.csproj', 'bench/**/*.csproj') }}
+          key: ${{ steps.nuget-key.outputs.key }}
           restore-keys: nuget-
       - name: restore
         run: |
@@ -79,6 +91,12 @@ jobs:
       - name: installer test
         shell: powershell
         run: ./tests/install/test_install.ps1 -Zip cua-kraft.zip
+      # only pushes save: a copy saved by a PR is readable by that PR alone and pushes the shared ones out of the 10 GB
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && steps.nuget.outputs.cache-hit != 'true'
+        with:
+          path: ${{ github.workspace }}\.nuget\packages
+          key: ${{ steps.nuget-key.outputs.key }}
       # artifact names may not contain "/": a branch like fix/x would fail the upload
       - name: artifact name
         if: github.event_name == 'push'

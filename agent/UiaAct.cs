@@ -541,13 +541,11 @@ static partial class Uia
         {
             // Did the window react to the input (a button enabled, text shown, ...)? Values themselves do not count.
             bool reacted = false;
-            var rd = new Deadline(800);
-            while (sigNV0 != null)
+            int quiet = Math.Min(quietMs, Decide.ReactQuietMs);
+            for (var rd = new Deadline(Decide.ReactMs); sigNV0 != null; Thread.Sleep(100))
             {
-                var s1 = Signature(w.H, values: false, excludeRid: excl);
-                if (Decide.SignatureDiffers(sigNV0, s1)) { reacted = true; break; }
-                if (rd.Over) break;
-                Thread.Sleep(120);
+                if (Decide.SignatureDiffers(sigNV0, Signature(w.H, values: false, excludeRid: excl))) { reacted = true; break; }
+                if (rd.Over || (Decide.QuietEnough(rd.Ms, evWatch?.SinceLastMs ?? 0, WinEvents.SinceWindowMs, quiet) && Native.Responsive(w.H, 150))) break;
             }
             res["reacted"] = reacted;
             v.Effect = Decide.InputEffect(v.Effect, reacted, win32Input, value0 != null && value0 == a.Str("text"));

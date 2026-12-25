@@ -44,18 +44,22 @@ sealed class FixtureApp : IDisposable
 
     FixtureApp(Process p, IntPtr h, string log) { Process = p; Hwnd = h; LogFile = log; }
 
-    public static FixtureApp Start(string title, bool mediumIntegrity = false, int rows = 2000)
+    public static FixtureApp Start(string title, bool mediumIntegrity = false, int rows = 2000, string mode = null)
     {
         var log = Path.Combine(Path.GetTempPath(), "kraft-fixture-" + Guid.NewGuid().ToString("N") + ".log");
-        string args = "rows=" + rows + " \"title=" + title + "\" \"log=" + log + "\"";
+        string args = "rows=" + rows + " \"title=" + title + "\" \"log=" + log + "\"" + (mode != null ? " mode=" + mode : "");
         var p = mediumIntegrity ? MediumProcess.Start(Paths.Fixture, args, null).Process : Process.Start(new ProcessStartInfo(Paths.Fixture, args) { UseShellExecute = false });
         var app = new FixtureApp(p, IntPtr.Zero, log);
-        app.WaitEvent("shown", 30_000);
-        IntPtr h = IntPtr.Zero;
-        for (var sw = Stopwatch.StartNew(); h == IntPtr.Zero && sw.ElapsedMilliseconds < 10_000; Thread.Sleep(50))
-            h = TopLevel(p.Id, title);
-        Assert.True(h != IntPtr.Zero, "fixture window not found");
-        return new FixtureApp(p, h, log) { seen = app.seen };
+        try
+        {
+            app.WaitEvent("shown", 30_000);
+            IntPtr h = IntPtr.Zero;
+            for (var sw = Stopwatch.StartNew(); h == IntPtr.Zero && sw.ElapsedMilliseconds < 10_000; Thread.Sleep(50))
+                h = TopLevel(p.Id, title);
+            Assert.True(h != IntPtr.Zero, "fixture window not found");
+            return new FixtureApp(p, h, log) { seen = app.seen };
+        }
+        catch { app.Dispose(); throw; }   // a fixture left running also keeps the test run from ending
     }
 
     internal static IntPtr TopLevel(int pid, string title)
@@ -70,9 +74,18 @@ sealed class FixtureApp : IDisposable
         return found;
     }
 
-    public string[] Events() => File.Exists(LogFile)
-        ? File.ReadAllLines(LogFile).Select(l => l.Split(' ', 2)).Where(a => a.Length == 2).Select(a => a[1]).ToArray()
-        : Array.Empty<string>();
+    public string[] Events()
+    {
+        for (int i = 0; ; i++)
+        {
+            try
+            {
+                return File.Exists(LogFile) ? File.ReadAllLines(LogFile).Select(l => l.Split(' ', 2)).Where(a => a.Length == 2).Select(a => a[1]).ToArray()
+                                            : Array.Empty<string>();
+            }
+            catch (IOException) when (i < 20) { Thread.Sleep(10); }   // the fixture is appending right now
+        }
+    }
 
     /// Marks all events so far as seen; WaitEvent then looks only at newer ones.
     public void Mark() => seen = Events().Length;
@@ -85,6 +98,7 @@ sealed class FixtureApp : IDisposable
             ev = Events();
             for (int i = seen; i < ev.Length; i++)
                 if (ev[i] == expected) { seen = i + 1; return ev[i]; }
+            if (Process.HasExited) break;   // it will not log anything any more
         }
         Assert.Fail("event '" + expected + "' not logged within " + ms + " ms; new events: [" + string.Join(", ", ev.Skip(seen)) + "]" + (context != null ? "; tool result: " + context : ""));
         return null;

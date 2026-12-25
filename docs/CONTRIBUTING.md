@@ -71,8 +71,8 @@ also for admins.
 **CI and costs:** `.github/workflows/ci.yml` runs on every PR and on pushes to `main` (pushes to `feat/**` run only
 through their PR; the guard below allows only `feat/<name>` branches here anyway).
 No schedule; a new run cancels the previous one on the same branch, time limit
-15 min per job. Jobs: "unit tests (Windows)", "engine tests (Windows)" and "package and installer (Windows)" side by
-side (on push the package is also kept as artifact `cua-kraft-<branch>-<sha>`; use it only from a run that is green as a
+15 min per job. Jobs: "unit tests (Windows)", "engine tests, … (Windows)" on three machines and "package and
+installer (Windows)" side by side (on push the package is also kept as artifact `cua-kraft-<branch>-<sha>`; use it only from a run that is green as a
 whole), "build and test (Windows)", which passes only if these all passed, and "python tests and gitleaks (Linux)" (gitleaks
 with verified checksum, Python tests, plus `ci/extra-tests.sh` if a branch brings its own tests). Standard runners are free
 for a public repository; in a private copy every job is billed in full minutes, Windows at a higher rate.

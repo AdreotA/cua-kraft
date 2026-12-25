@@ -86,7 +86,8 @@ static class Decide
         rows > maxChildren || rows * Math.Max(1, cols) > MaxUiaCells;
 
     /// A read of a whole window that got nothing but the window itself, because UI Automation did not answer in time.
-    public static bool OnlyRootInTime(int nodes, string truncated, bool rootFailed) => nodes <= 1 && (truncated == "time" || rootFailed);
+    public static bool OnlyRootInTime(int nodes, string truncated, string rootErr) =>
+        nodes <= 1 && (truncated == "time" || rootErr == "0x80131505" /* UIA_E_TIMEOUT */);
 
     // A painted title bar can make an otherwise black, white (WPF), or uniform PrintWindow result look complete.
     public static bool UniformClient(int width, int height, Func<int, int, int> rgb, out int color)

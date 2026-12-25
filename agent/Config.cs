@@ -385,7 +385,7 @@ static class Log
                 bool mark = MarkedSecret(o);
                 foreach (var kv in o)
                 {
-                    if (mark && !SecretKeep.Contains(kv.Key) && kv.Value is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0)
+                    if (mark && kv.Key != "secret" && !SecretKeep.Contains(kv.Key) && kv.Value is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0)
                         found.Add(s);
                     else walk(kv.Value);
                 }

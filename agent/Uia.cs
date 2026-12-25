@@ -460,7 +460,7 @@ static partial class Uia
             r2["display_woken"] = true;
             return r2;
         }
-        if (whole && !web && !WebEmpty(w) && Decide.OnlyRootInTime(nodes.Count, trunc, nodes[0].Err != null) && NativeInstead(w, a, dl) is { } nat) return nat;
+        if (whole && !web && !WebEmpty(w) && Decide.OnlyRootInTime(nodes.Count, trunc, nodes[0].Err) && NativeInstead(w, a, dl) is { } nat) return nat;
         bool compact = a.Bool("compact", false);
         int rawCount = nodes.Count;
         // Pre-compute layout labels against the full sibling list before compact filtering drops sibling Text containers.

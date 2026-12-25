@@ -98,7 +98,7 @@ static partial class Uia
     /// Windows that were open before the wait and got a matching title since: installers keep their window and only change
     /// its title ("...: Installing" to "...: Completed").
     static List<Win> Retitled(List<Win> before, JsonObject filter) =>
-        before.Where(x => !x.IsMenu && !IsWinFormsMenu(x) && x.Allowed && !MatchesWindowFilter(x, filter))
+        before.Where(x => Native.Text(x.H) != x.Title && !x.IsMenu && !IsWinFormsMenu(x) && x.Allowed && !MatchesWindowFilter(x, filter))
             .Select(x => Wins.TryFromHwnd(x.H)).Where(x => x != null && x.Allowed && MatchesWindowFilter(x, filter)).ToList();
 
     static bool MatchesWindowFilter(Win x, JsonObject sel)

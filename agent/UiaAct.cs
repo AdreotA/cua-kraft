@@ -724,11 +724,12 @@ static partial class Uia
         if (t.Str("role") is string r && !r.Equals("Button", StringComparison.OrdinalIgnoreCase)) return null;
         string name = t.Str("name"), nc = t.Str("name_contains"), aid = t.Str("aid");
         var hits = Native.Descendants(w.H).Where(h => Native.IsWindowVisible(h)
-            && Decide.CommandButton(Native.Class(h), (long)Native.GetWindowLongPtr(h, -16), null)
-            && Decide.NativeButtonMatch(ButtonText(h), Native.GetDlgCtrlID(h), name, nc, aid)).ToList();
+            && Decide.CommandButton(Native.Class(h), (long)Native.GetWindowLongPtr(h, -16), null))
+            .Select(h => (h, text: ButtonText(h)))
+            .Where(x => Decide.NativeButtonMatch(x.text, Native.GetDlgCtrlID(x.h), name, nc, aid)).ToList();
         if (hits.Count != 1) return null;
-        var b = hits[0];
-        var tgt = new JsonObject { ["role"] = "Button", ["name"] = Decide.MenuText(ButtonText(b)), ["aid"] = Native.GetDlgCtrlID(b).ToString(), ["class"] = Native.Class(b) };
+        var (b, text) = hits[0];
+        var tgt = new JsonObject { ["role"] = "Button", ["name"] = Decide.MenuText(text), ["aid"] = Native.GetDlgCtrlID(b).ToString(), ["class"] = Native.Class(b) };
         if (!Native.IsWindowEnabled(b)) throw new ToolError("disabled", "Element is disabled (Win32 button, read without UIA)", new JsonObject { ["target"] = tgt });
         if (!ChainEnabled(b))
             throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",

@@ -292,7 +292,8 @@ static partial class Uia
     // ------------------------------------------------------------ bounded traversal (breadth-first)
 
     /// The list is a Win32 list view that is too large to read cell by cell (see Decide.ReadRowsNatively) and gives its
-    /// texts natively: Read then prints all its rows natively.
+    /// texts natively: Read then prints all its rows natively. Not if one row takes longer than 0.5 s: UI Automation may
+    /// have the cells sooner (measured: 640 slow cells in 1.5 s, 5 s for one row natively).
     static bool NativeListLarger(IUIAutomationElement list, int kidMax)
     {
         var h = NativeHwnd(list);
@@ -518,9 +519,10 @@ static partial class Uia
         // All rows of a list view, not only max_children; returns their number, -1 = the list did not answer
         int appendRows(StringBuilder tb, IntPtr lv, int depth, Func<int, string> head)
         {
-            int lim = Math.Max(maxKids, 500), cols = Native.ListViewColumns(lv);
-            var rows = Native.ListViewRows(lv, offset, lim, out int total, cols: Math.Min(cols, ReadCols), budgetMs: Math.Max(1, rowTime.Left));
+            int lim = Math.Max(maxKids, 500);
+            var rows = Native.ListViewRows(lv, offset, lim, out int total, budgetMs: Math.Max(1, rowTime.Left), maxCols: ReadCols);
             if (total <= 0) return total;
+            int cols = rows.Count > 0 && rows[0].Length == ReadCols ? Native.ListViewColumns(lv) : 0;
             var ind = new string(' ', (depth + 1) * 2);
             rowsTotal = Math.Max(rowsTotal, total);
             tb.Append(ind).Append('[').Append(head(total)).Append(offset > 0 ? " from offset " + offset : "")
@@ -720,7 +722,7 @@ static partial class Uia
         string text(IntPtr h)
         {
             busy |= dl.Over;
-            if (!busy && Native.TryGetText(h, 300, textMs) is string t) return t;
+            if (!busy && Native.TryGetText(h, 300, (uint)Math.Clamp(dl.Left, 1, textMs)) is string t) return t;
             busy |= Native.IsWindow(h);   // no answer although the control is still there
             return Native.Text(h);
         }

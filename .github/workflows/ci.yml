@@ -27,10 +27,25 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '8.0.x'
+      # Plain git: actions/checkout takes 7 to 8 s on Windows with its clean-up, this 2 to 4 s. These jobs
+      # need no history. The .NET 8 SDK is part of the runner image.
+      - name: checkout
+        env: &checkout_env
+          TOKEN: ${{ github.token }}
+        run: &checkout |
+          git init -q .
+          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
+          # the token is for private copies of the repository; it is not written to the git configuration
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          foreach ($wait in 0, 5, 10) {
+            Start-Sleep $wait
+            git -c "http.extraheader=AUTHORIZATION: basic $basic" fetch -q --no-tags --depth=1 origin $env:GITHUB_SHA
+            if (-not $LASTEXITCODE) { break }
+          }
+          if ($LASTEXITCODE) { throw 'git fetch failed' }
+          git checkout -q --detach FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'git checkout failed' }
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'wrong commit' }
       - name: test
         run: dotnet test tests/Kraft.Tests/Kraft.Tests.csproj -c Release
 
@@ -49,10 +64,9 @@ jobs:
     env:
       SHARD: ${{ matrix.shard }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '8.0.x'
+      - name: checkout
+        env: *checkout_env
+        run: *checkout
       - name: build
         run: |
           dotnet build bench/fixture/KraftFixture.csproj -c Release
@@ -87,10 +101,9 @@ jobs:
     env:
       NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '8.0.x'
+      - name: checkout
+        env: *checkout_env
+        run: *checkout
       # The key covers what decides the packages: the references and target settings of all projects, and the SDK (it picks
       # the versions of the compiler and runtime packs). Not the whole project files: their version changes with every release.
       - name: package cache key

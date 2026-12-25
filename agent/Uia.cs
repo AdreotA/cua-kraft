@@ -291,13 +291,19 @@ static partial class Uia
 
     // ------------------------------------------------------------ bounded traversal (breadth-first)
 
-    /// The list is a Win32 list view with more rows than a walk shows (kidMax): Read then prints all its rows natively.
+    /// The list is a Win32 list view that is too large to read cell by cell (see Decide.ReadRowsNatively) and gives its
+    /// texts natively: Read then prints all its rows natively.
     static bool NativeListLarger(IUIAutomationElement list, int kidMax)
     {
         var h = NativeHwnd(list);
-        return h != IntPtr.Zero && Decide.IsListViewClass(Native.Class(h))
-            && Native.TrySend(h, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var n) && (int)(long)n > kidMax;
+        if (h == IntPtr.Zero || !Decide.IsListViewClass(Native.Class(h)) || !Native.TrySend(h, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var n)) return false;
+        if ((int)(long)n > kidMax) return true;
+        return Decide.ReadRowsNatively((long)n, Native.ListViewColumns(h), kidMax)
+            && Native.ListViewRows(h, 0, 1, out _, maxCols: ReadCols).Any(r => r.Any(c => !string.IsNullOrWhiteSpace(c)));
     }
+
+    /// Columns of a natively read row in read.
+    const int ReadCols = 32;
 
     /// Web content: fetch the children of page containers in one call (see Decide.BatchDocChildrenRole).
     static bool DocBatchDefault = true;
@@ -421,7 +427,15 @@ static partial class Uia
         bool whole = a["within"] == null;
         bool web = whole && WebRoots(w, dl, cache: crSearch).Count > 0;   // Chromium: switch on web content accessibility first
         long tWeb = dl.Ms;
-        if (whole) root = Root(w);
+        if (whole)
+        {
+            try { root = Root(w); }
+            catch (ToolError te) when (te.Code == "uia_timeout")
+            {
+                if (!web && NativeInstead(w, a, dl) is { } late) return late;
+                throw;
+            }
+        }
         else root = One(w, a["within"], dl, out _, collectHints: true);
         long tRoot = dl.Ms;
         var nodes = Walk(root, maxEl, maxDepth, maxKids, offset, dl, out var trunc, tw: a.Str("view") == "raw" ? rawWalker : walker,
@@ -444,6 +458,7 @@ static partial class Uia
             r2["display_woken"] = true;
             return r2;
         }
+        if (whole && !web && !WebEmpty(w) && Decide.OnlyRootInTime(nodes.Count, trunc, nodes[0].Err != null) && NativeInstead(w, a, dl) is { } nat) return nat;
         bool compact = a.Bool("compact", false);
         int rawCount = nodes.Count;
         // Pre-compute layout labels against the full sibling list before compact filtering drops sibling Text containers.
@@ -480,7 +495,7 @@ static partial class Uia
                 while (p >= 0 && !kept[p]) p = nodes[p].Parent;
                 int np = p >= 0 ? map[p] : -1;
                 var n = nodes[i];
-                var nn = new Node { E = n.E, Depth = cDepths[i], Parent = np, More = n.More, Pending = n.Pending, DepthCut = n.DepthCut, Err = n.Err };
+                var nn = new Node { E = n.E, Depth = cDepths[i], Parent = np, More = n.More, Pending = n.Pending, DepthCut = n.DepthCut, Err = n.Err, NativeRows = n.NativeRows };
                 int ni = filtered.Count;
                 map[i] = ni;
                 filtered.Add(nn);
@@ -516,17 +531,18 @@ static partial class Uia
             var tb = new StringBuilder();
             int uiaRows = Role(n.E) == "List" ? n.Kids.Count(k => Role(nodes[k].E) == "ListItem") : 0;
             if (Role(n.E) == "List" && uiaRows > 0 && NativeHwnd(n.E) is var lh && lh != IntPtr.Zero && Decide.IsListViewClass(Native.Class(lh))
-                && Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && (int)(long)lcnt > uiaRows)
+                && Native.TrySend(lh, Native.LVM_GETITEMCOUNT, 0, 0, 1000, out var lcnt) && ((int)(long)lcnt > uiaRows || n.NativeRows))
             {
                 // UIA shows only part of the rows (max_children, offset): all rows natively, with the real number
                 // (real case 04.12.2026: 38 of 113 rows, the rows wanted were missing without any notice)
                 int lim = Math.Max(maxKids, 500);
-                var rows = Native.ListViewRows(lh, offset, lim, out int total);
+                var rows = Native.ListViewRows(lh, offset, lim, out int total, maxCols: ReadCols);
                 var ind = new string(' ', (n.Depth + 1) * 2);
                 if (total > 0)
                 {
                     rowsTotal = Math.Max(rowsTotal, total);
-                    tb.Append(ind).Append("[UIA shows ").Append(uiaRows).Append(" of ").Append(total).Append(" rows; all rows read natively")
+                    tb.Append(ind).Append(total > uiaRows ? "[UIA shows " + uiaRows + " of " + total + " rows; all rows read natively"
+                                                          : "[cells of all " + total + " rows read natively, cells:true reads them as elements")
                       .Append(offset > 0 ? " from offset " + offset : "").Append(", target via {role:ListItem,name}]\n");
                     for (int r = 0; r < rows.Count; r++)
                         tb.Append(ind).Append("Row ").Append(offset + r).Append(": ").Append(string.Join(" | ", rows[r].Select(x => (x ?? "").Trim()))).Append('\n');
@@ -539,7 +555,7 @@ static partial class Uia
                 var h = NativeHwnd(n.E);
                 if (h != IntPtr.Zero && Decide.IsListViewClass(Native.Class(h)))
                 {
-                    var rows = Native.ListViewRows(h, offset, Math.Max(maxKids, 500), out int total);   // all rows, not only max_children
+                    var rows = Native.ListViewRows(h, offset, Math.Max(maxKids, 500), out int total, maxCols: ReadCols);   // all rows, not only max_children
                     if (total < 0)
                         tb.Append(new string(' ', (n.Depth + 1) * 2)).Append("[UIA exposes no rows and the list did not answer natively (program busy or hung)]\n");
                     if (total > 0)
@@ -676,6 +692,20 @@ static partial class Uia
             if (jsonDiff) res["removed"] = new JsonArray(diff.Removed.Select(r => (JsonNode)r.Id).ToArray());
         }
         return res;
+    }
+
+    /// The Win32 view of a window whose UI Automation did not answer in time (real case 22.12.2026: confirmation dialog of
+    /// an installer, 6 s for the window alone, its two buttons missing). Null: the window has no Win32 controls to show.
+    static JsonObject NativeInstead(Win w, JsonObject a, Deadline dl)
+    {
+        var nr = NativeRead(w, a.Int("max_elements", 400));
+        if ((int)nr["elements"] == 0) return null;
+        nr["truncated"] = "time";
+        nr["uia_incomplete"] = true;
+        nr["ms"] = dl.Ms;
+        nr["hint"] = "UI Automation of this window did not answer in time, so this is the " + ((string)nr["hint"]) +
+                     ". A longer timeout_ms may give the UIA tree";
+        return nr;
     }
 
     /// Win32 child windows of a window without any UIA call: class, control ID, text, state, combo box entries.

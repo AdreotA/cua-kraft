@@ -1059,6 +1059,8 @@ static partial class Uia
 
     /// Select one row of a Win32 list view like the keyboard (focus the neighbour, arrow key); LVM_SETITEMSTATE only if that
     /// fails (the program is then not notified: the method says so). null: nothing worked.
+    /// The selection mark, posted after the key, tells when the key has been handled. Until then nothing else may be tried:
+    /// the key would arrive later and move the selection one row further.
     static string ListViewSelectRow(IntPtr lv, int idx, out Func<bool?> isSel)
     {
         {
@@ -1075,17 +1077,21 @@ static partial class Uia
                 int vk = idx > 0 ? 0x28 /* VK_DOWN */ : 0x26 /* VK_UP */;
                 if (Native.ListViewSetState(lv, nb, FOC, FOC))
                 {
+                    Native.Send(lv, Native.LVM_SETSELECTIONMARK, 0, nb, 1000);
                     Native.PostKey(lv, vk);
+                    Native.PostMessage(lv, Native.LVM_SETSELECTIONMARK, IntPtr.Zero, (IntPtr)idx);
+                    bool handled() => Native.TrySend(lv, Native.LVM_GETSELECTIONMARK, 0, 0, 1000, out var mark) && (int)(long)mark == idx;
+                    bool onNeighbour() => (int)(long)Native.Send(lv, Native.LVM_GETNEXTITEM, -1, 0x1 /* LVNI_FOCUSED */, 2000) == nb;
                     string km = (vk == 0x28 ? "VK_DOWN" : "VK_UP") + " from row " + nb + " (like the keyboard)";
-                    if (Poll(() => only(), 1500)) { Native.Send(lv, Native.LVM_ENSUREVISIBLE, idx, 0, 2000); return km; }
-                    // Focus still on the neighbour: the posted key is not processed yet (program busy). Never take the
-                    // fallback then: the key would arrive later and move the selection one row further.
-                    if ((int)(long)Native.Send(lv, Native.LVM_GETNEXTITEM, -1, 0x1 /* LVNI_FOCUSED */, 2000) == nb)
+                    bool done = Poll(() => only() || handled(), 6500);
+                    if (!Poll(() => only(), 200) && onNeighbour())
                     {
-                        if (Poll(() => only(), 5000)) { Native.Send(lv, Native.LVM_ENSUREVISIBLE, idx, 0, 2000); return km; }
-                        if ((int)(long)Native.Send(lv, Native.LVM_GETNEXTITEM, -1, 0x1, 2000) == nb)
-                            return km + ", not processed yet (program busy): check list.selected";
+                        if (!done) return km + ", not processed yet (program busy): check list.selected";
+                        // The window took the key before the list got it (a WinForms window moves the focus with arrow keys)
+                        Native.SendKey(lv, vk);
+                        km += ", sent past the message loop";
                     }
+                    if (Poll(() => only(), 200)) { Native.Send(lv, Native.LVM_ENSUREVISIBLE, idx, 0, 2000); return km; }
                 }
             }
             if (Native.ListViewSetState(lv, -1, 0, SEL) && Native.ListViewSetState(lv, idx, SEL | FOC, SEL | FOC))

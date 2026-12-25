@@ -19,11 +19,20 @@ static partial class Native
     /// 27.11.2026 in an MFC alarm viewer: the list selected the row, the detail view did not follow).
     public static void PostKey(IntPtr h, int vk)
     {
-        uint scan = MapVirtualKeyW((uint)vk, 0 /* MAPVK_VK_TO_VSC */) & 0xFF;
-        bool ext = vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E;   // PgUp..Down arrows, Insert, Delete
-        long lp = 1 | (scan << 16) | (ext ? 1L << 24 : 0);
+        long lp = KeyData(vk);
         PostMessage(h, 0x0100 /* WM_KEYDOWN */, (IntPtr)vk, (IntPtr)lp);
         PostMessage(h, 0x0101 /* WM_KEYUP */, (IntPtr)vk, (IntPtr)unchecked((int)(lp | 0xC0000000L)));
+    }
+
+    /// The same key press handed to the control itself, past the message loop of its program.
+    public static bool SendKey(IntPtr h, int vk) =>
+        TrySend(h, 0x0100, vk, KeyData(vk), 2000, out _) && TrySend(h, 0x0101, vk, unchecked((int)(KeyData(vk) | 0xC0000000L)), 2000, out _);
+
+    static long KeyData(int vk)
+    {
+        uint scan = MapVirtualKeyW((uint)vk, 0 /* MAPVK_VK_TO_VSC */) & 0xFF;
+        bool ext = vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E;   // PgUp..Down arrows, Insert, Delete
+        return 1 | (scan << 16) | (ext ? 1L << 24 : 0);
     }
 
     public const uint WM_NOTIFY = 0x004E, WM_SYSCOMMAND = 0x0112, SC_KEYMENU = 0xF100;

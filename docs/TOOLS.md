@@ -72,7 +72,7 @@ verify  {"window":{"title_contains":"Settings"}, "wait_ms":5000, "checks":[
 
 Conditions (exactly one per check): `exists`, `enabled`, `selected`, `focused` (true/false), `value`, `value_contains`,
 `name` (names compare like selectors: without `&`, `...` and case), `toggle` (`on`/`off`/`mixed`), `window_open` /
-`window_closed` (`{title|title_contains|process}`, top-level windows of allowed programs). `element` is a target as in
+`window_closed` (`{hwnd|title|title_contains|process|class|pid}`, top-level windows of allowed programs). `element` is a target as in
 `act` (ID or selector). `wait_ms` (default 0, max 30000) checks again every 250 ms until all hold. The result has `ok`,
 `failed` and per check `index`, `ok`, `actual`, `expected` and `reason` (`not_found`, `mismatch`, `no_value`,
 `ambiguous_target`, `search_truncated`, `still_present`, `no_window`, `still_open`, ...). `value` and `value_contains` on password

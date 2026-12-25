@@ -118,7 +118,7 @@ static partial class Tools
 
         Tool("verify", "Check without acting; ok:false is normal (failed = unmet count). checks, one condition each: " +
             "{element, exists|enabled|selected|focused: bool}, {element, value|value_contains|name: text}, {element, toggle: on|off|mixed}, " +
-            "{window_open|window_closed: {title|title_contains|process}}. Each returns index, ok, actual, expected, reason; password values never (secret_field).",
+            "{window_open|window_closed: {hwnd|title|title_contains|process|class|pid}}. Each returns index, ok, actual, expected, reason; password values never (secret_field).",
             Obj(("window", Any(WinDesc)), ("checks", T("array", "max 50")),
                 ("wait_ms", T("integer", "recheck every 250 ms until all hold; 0 (default) to 30000"))), "checks"),
 

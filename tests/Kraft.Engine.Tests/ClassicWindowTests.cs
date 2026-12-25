@@ -263,6 +263,9 @@ public class ClassicWindowTests
     [InlineData(null, "{\"path\":[\"File\",\"Print...\"]}", "window_opened", "Print")]
     // a list cut off at another row each time is not a change
     [InlineData("slowrows", "{\"context\":{\"role\":\"TreeItem\",\"name\":\"Menu root\"},\"path\":[\"Properties...\"]}", "window_opened", "Properties")]
+    // WPF: the popup of the open menu lies below the window, without a menu role; that it closes is not a change
+    [InlineData("wpf", "{\"path\":[\"File\",\"Print...\"]}", "window_opened", "Print")]
+    [InlineData("wpf", "{\"path\":[\"File\",\"Reset\"]}", "changed", null)]
     // an explicit verify_ms waits for the window behind the first change, and still reports the change if none comes
     [InlineData(null, "{\"path\":[\"File\",\"Publish...\"],\"verify_ms\":3000}", "window_opened", "Publish")]
     [InlineData(null, "{\"path\":[\"File\",\"Reset\"],\"verify_ms\":1100}", "changed", null)]
@@ -271,6 +274,32 @@ public class ClassicWindowTests
         using var app = FixtureApp.Start("Kraft Menu Effect", rows: 5, mode: mode);
         var res = s.Ok("menu", Args(app, JsonNode.Parse(json).AsObject()));
         Assert.True((string)res["effect"] == effect && (opened == null ? (int)res["ms"] < 1300 : (string)res["opened"]?[0]?["title"] == opened), res.ToJsonString());
+    }
+
+    /// A command without any effect: the menu that closes is not one.
+    [Theory]
+    [InlineData("wpf", "{\"path\":[\"File\",\"Quiet\"]}")]
+    [InlineData("wpf", "{\"path\":[\"File\",\"Quiet\"],\"verify_ms\":1500}")]
+    public void AMenuCommandWithoutEffectIsNotAChange(string mode, string json)
+    {
+        using var app = FixtureApp.Start("Kraft Menu Quiet", rows: 5, mode: mode);
+        var res = s.Ok("menu", Args(app, JsonNode.Parse(json).AsObject()));
+        Assert.True((string)res["effect"] == "unchanged" && res["hint"] == null, res.ToJsonString());
+    }
+
+    /// A window object copied from a result means that window, not every window with its title.
+    [Fact]
+    public void ACopiedWindowIsCheckedByItsHandle()
+    {
+        using var other = FixtureApp.Start("Kraft Twin", rows: 5, mode: "classic");
+        JsonNode copy;
+        using (var app = FixtureApp.Start("Kraft Twin", rows: 5, mode: "classic"))
+        {
+            copy = ((JsonArray)s.Ok("windows", new JsonObject { ["process"] = "kraft-fixture.exe" })["windows"]).First(x => (long)x["hwnd"] == (long)app.Hwnd).DeepClone();
+            Assert.True((bool)s.Ok("verify", new JsonObject { ["checks"] = new JsonArray(new JsonObject { ["window_open"] = copy.DeepClone() }) })["ok"]);
+        }
+        var res = s.Ok("verify", new JsonObject { ["checks"] = new JsonArray(new JsonObject { ["window_closed"] = copy }) });
+        Assert.True((bool)res["ok"], res.ToJsonString());
     }
 
     /// The program works for 3.5 s and shows the result only then.

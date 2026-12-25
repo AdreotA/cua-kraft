@@ -1,5 +1,5 @@
 # WinForms test window for tests/live/winforms_context_menu.py: a list whose rows are wider than the window, with a ContextMenuStrip
-# (no #32768 window), a table with its own context menu and a menu bar (MenuStrip). The label shows the chosen entry. Nothing is written to disk; closing the window ends the process.
+# (no #32768 window; "Properties..." opens a dialog one second later), a table with its own context menu and a menu bar (MenuStrip). The label shows the chosen entry. Nothing is written to disk; closing the window ends the process.
 # -Modern: accessibility of programs built for .NET Framework 4.8 (there UI Automation adds a row to the selection instead of replacing it)
 param([switch]$Modern)
 if ($Modern) { foreach ($s in '', '.2', '.3', '.4') { [AppContext]::SetSwitch("Switch.UseLegacyAccessibilityFeatures$s", $false) } }
@@ -12,6 +12,8 @@ $label = New-Object Windows.Forms.Label -Property @{ Name = 'react'; Text = 'rea
 $m = New-Object Windows.Forms.ContextMenuStrip
 $react = { $s = if ($lv.SelectedItems.Count) { @($lv.SelectedItems | ForEach-Object Text) -join '+' } else { '-' }; $label.Text = 'ctx ' + $this.Text + ' ' + $s }
 foreach ($t in 'Delete file', 'Rename') { $i = $m.Items.Add($t); $i.add_Click($react) }
+$late = $m.Items.Add('Properties...')
+$late.add_Click({ $t = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }; $t.add_Tick({ $this.Dispose(); (New-Object Windows.Forms.Form -Property @{ Text = 'kraft late dialog'; Width = 260; Height = 120 }).Show() }); $t.Start() })
 $more = New-Object Windows.Forms.ToolStripMenuItem 'More'
 $info = $more.DropDownItems.Add('Info'); $info.add_Click($react)
 [void]$m.Items.Add($more)

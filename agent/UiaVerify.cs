@@ -39,8 +39,8 @@ static partial class Uia
             {
                 c.Filter = o[kind] as JsonObject;
                 c.Filter?.CheckWindow();
-                if (c.Filter == null || !new[] { "title", "title_contains", "process" }.Any(k => c.Filter.Str(k) != null))
-                    throw BadCheck(i, kind + " needs {title|title_contains|process}");
+                if (c.Filter == null || !new[] { "hwnd", "title", "title_contains", "process", "class", "pid" }.Any(k => c.Filter[k] != null))
+                    throw BadCheck(i, kind + " needs {hwnd|title|title_contains|process|class|pid}");
                 c.Expected = kind == "window_open" ? "open" : "closed";
                 c.ExpectedJson = c.Filter.DeepClone();
             }
@@ -111,15 +111,7 @@ static partial class Uia
 
     static Decide.CheckActual Missing() => new(false, false, null, null, null, null, null, null);
 
-    static int CountWindows(List<Win> all, JsonObject f)
-    {
-        var title = f.Str("title"); var tc = f.Str("title_contains"); var proc = f.Str("process");
-        return all.Count(x => !x.IsMenu
-            && (proc == null || string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase))
-            && (title == null || Wins.Norm(x.Title) == Wins.Norm(title))
-            && (tc == null || x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase))
-            && x.Allowed);
-    }
+    static int CountWindows(List<Win> all, JsonObject f) => all.Count(x => !x.IsMenu && MatchesWindowFilter(x, f) && x.Allowed);
 
     static JsonNode Typed(string kind, string s)
     {

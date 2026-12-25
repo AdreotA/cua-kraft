@@ -106,7 +106,7 @@ static partial class Uia
     {
         if (Decide.ArgLong(sel["hwnd"]) is long h) return (long)x.H == h;
         if (sel.Str("process") is string p && !string.Equals(x.Proc, p, StringComparison.OrdinalIgnoreCase)) return false;
-        if (sel.Str("title") is string t && !string.Equals(x.Title, t, StringComparison.OrdinalIgnoreCase)) return false;
+        if (sel.Str("title") is string t && Wins.Norm(x.Title) != Wins.Norm(t)) return false;
         if (sel.Str("title_contains") is string tc && !x.Title.Contains(tc, StringComparison.OrdinalIgnoreCase)) return false;
         if (sel.Str("class") is string c && !string.Equals(x.Cls, c, StringComparison.OrdinalIgnoreCase)) return false;
         if (sel["pid"] != null && x.Pid != sel.Int("pid", 0)) return false;

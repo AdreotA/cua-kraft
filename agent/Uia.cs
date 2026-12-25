@@ -8,9 +8,27 @@ namespace Kraft;
 
 static class J
 {
-    public static int Int(this JsonObject o, string k, int d) => o?[k] is JsonNode n ? n.GetValue<int>() : d;
-    public static bool Bool(this JsonObject o, string k, bool d) => o?[k] is JsonNode n ? n.GetValue<bool>() : d;
-    public static string Str(this JsonObject o, string k) => o?[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    // Numbers and truth values also as text ("300", "true"); anything else is named instead of failing as an internal error.
+    public static int Int(this JsonObject o, string k, int d) =>
+        o?[k] is not JsonNode n ? d : Decide.ArgLong(n) is long v and >= int.MinValue and <= int.MaxValue ? (int)v : throw Bad(k, "a whole number", n);
+    public static bool Bool(this JsonObject o, string k, bool d) => o.Flag(k) ?? d;
+    public static bool? Flag(this JsonObject o, string k) =>
+        o?[k] is not JsonNode n ? null : Decide.ArgBool(n) ?? throw Bad(k, "true or false", n);
+
+    /// Texts that select a window or an element: a number counts as its text. {"aid": 1157} was dropped without a word
+    /// before, and the selector then matched every element.
+    static readonly HashSet<string> SelectorTexts = new() { "name", "name_contains", "aid", "role", "class", "title", "title_contains", "process" };
+    public static string Str(this JsonObject o, string k) =>
+        o?[k] is not JsonValue v ? null : v.TryGetValue<string>(out var s) ? s : SelectorTexts.Contains(k) ? Decide.ArgText(v) : null;
+
+    /// A criterion that is neither text nor a number must not be ignored: the selector would match more than was asked for.
+    public static void CheckTexts(this JsonObject o)
+    {
+        if (o.BadText() is string k) throw Bad(k, "text", o[k]);
+    }
+    public static string BadText(this JsonObject o) => SelectorTexts.FirstOrDefault(k => o?[k] is JsonNode n && Decide.ArgText(n) == null);
+
+    public static ToolError Bad(string k, string want, JsonNode got) => new("bad_args", k + " must be " + want + ", got " + Decide.ArgKind(got));
 }
 
 class Deadline
@@ -758,6 +776,7 @@ static partial class Uia
         var s = sel as JsonObject ?? throw new ToolError("bad_args", "Selector must be \"e12\" or an object");
         if (s.Str("ref") is string r2) return new() { (FromRefChecked(r2), 0) };
         if (s.Count == 0 || (s.Count == 1 && s["index"] != null)) throw new ToolError("bad_args", "empty selector");
+        s.CheckTexts();
         IUIAutomationElement root = null;
         if (s["within"] != null)
         {
@@ -826,7 +845,7 @@ static partial class Uia
     }
 
     static bool CanBatchSearch(JsonNode sel) =>
-        sel is JsonObject s && s.Count > 0 && !(s.Count == 1 && s["index"] != null)
+        sel is JsonObject s && s.Count > 0 && !(s.Count == 1 && s["index"] != null) && s.BadText() == null
         && s.Str("ref") == null && s["within"] == null
         && s["max_elements"] == null && s["max_children"] == null
         && !Decide.DirectListSearchRole(s.Str("role"));

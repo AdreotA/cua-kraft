@@ -163,7 +163,7 @@ static partial class Capture
         if (a["region"] is JsonArray ra)
         {
             if (ra.Count != 4) throw new ToolError("bad_args", "region: [x,y,w,h]");
-            region = ra.Select(x => x.GetValue<int>()).ToArray();
+            region = ra.Select(x => Decide.ArgLong(x) is long v and >= int.MinValue and <= int.MaxValue ? (int)v : throw J.Bad("region", "four whole numbers [x,y,w,h]", x)).ToArray();
             if (region[2] <= 0 || region[3] <= 0) throw new ToolError("bad_args", "region: w and h must be > 0");
         }
         // Desktop only on explicit request: a mistyped or cua-style argument (pid, window_id) must not silently

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -27,8 +28,65 @@ static class Decide
     public static bool IsListViewClass(string cls) =>
         cls == "SysListView32" || (cls != null && cls.StartsWith("WindowsForms10.SysListView32.", StringComparison.Ordinal));
 
-    public static bool PreferWindowCapture(string method, int sessionState) =>
-        method == "auto" && sessionState == 4; // WTSDisconnected
+    /// The screen cannot show the window (session disconnected, screen locked): method auto takes the window's own image.
+    public static bool PreferWindowCapture(string method, int sessionState, bool locked = false) =>
+        method == "auto" && (sessionState == 4 /* WTSDisconnected */ || locked);
+
+    // ------------------------------------------------------------ Argument types
+
+    /// Whole number of an argument, also given as text ("300"); null: not a whole number.
+    public static long? ArgLong(JsonNode n)
+    {
+        if (n is not JsonValue v) return null;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (v.TryGetValue<long>(out var l)) return l;
+        var kind = v.GetValueKind();
+        var s = kind == JsonValueKind.Number ? v.ToJsonString() : kind == JsonValueKind.String && v.TryGetValue<string>(out var t) ? t.Trim() : null;
+        return s != null && decimal.TryParse(s, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out var d)
+            && d == decimal.Truncate(d) && d >= long.MinValue && d <= long.MaxValue ? (long)d : null;
+    }
+
+    /// Truth value of an argument, also given as text ("true", "False"); null: neither.
+    public static bool? ArgBool(JsonNode n) =>
+        n is not JsonValue v ? null : v.TryGetValue<bool>(out var b) ? b
+        : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var p) ? p : null;
+
+    /// Text of an argument; a number counts as its text (control IDs: {"aid": 1157}). Null: neither.
+    public static string ArgText(JsonNode n) =>
+        n is not JsonValue v ? null : v.TryGetValue<string>(out var s) ? s
+        : v.GetValueKind() == JsonValueKind.Number ? v.ToJsonString() : null;
+
+    /// What the caller sent instead, for the message (never the value itself: it may be a secret).
+    public static string ArgKind(JsonNode n) => n switch
+    {
+        null => "null", JsonArray => "a list", JsonObject => "an object",
+        _ => n.GetValueKind() switch { JsonValueKind.String => "text", JsonValueKind.Number => "a number", _ => "true/false" },
+    };
+
+    // ------------------------------------------------------------ System menu
+
+    /// A popup with Close and one of Restore, Move, Size as system commands is the system menu of a window. The low four
+    /// bits of a system command are used by Windows itself.
+    public static bool IsSystemMenu(IEnumerable<uint> ids)
+    {
+        var sc = ids.Select(i => i & 0xFFF0).ToHashSet();
+        return sc.Contains(0xF060 /* SC_CLOSE */) && (sc.Contains(0xF120 /* SC_RESTORE */) || sc.Contains(0xF010 /* SC_MOVE */) || sc.Contains(0xF000 /* SC_SIZE */));
+    }
+
+    /// The system menu is what a right click on this element opens: the element is, or lies on, the title bar
+    /// (hit: answer to WM_NCHITTEST, 2 = HTCAPTION, 3 = HTSYSMENU).
+    public static bool OwnsSystemMenu(string role, long hit) => role is "Window" or "TitleBar" or "MenuBar" || hit is 2 or 3;
+
+    // ------------------------------------------------------------ Reading
+
+    /// Cells of a Win32 list view are slow through UI Automation (a proxy call each, up to 20 ms): from this many on, or
+    /// with more rows than the walk shows, the rows are read natively and the walk stops at the rows.
+    public const int MaxUiaCells = 150;
+    public static bool ReadRowsNatively(long rows, long cols, int maxChildren) =>
+        rows > maxChildren || rows * Math.Max(1, cols) > MaxUiaCells;
+
+    /// A read of a whole window that got nothing but the window itself, because UI Automation did not answer in time.
+    public static bool OnlyRootInTime(int nodes, string truncated, bool rootFailed) => nodes <= 1 && (truncated == "time" || rootFailed);
 
     // A painted title bar can make an otherwise black, white (WPF), or uniform PrintWindow result look complete.
     public static bool UniformClient(int width, int height, Func<int, int, int> rgb, out int color)

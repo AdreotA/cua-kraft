@@ -177,14 +177,17 @@ static partial class Wins
     public static Win Resolve(JsonNode spec)
     {
         if (spec == null) throw new ToolError("bad_args", "window missing (hwnd or {title|title_contains|process|class|pid})");
-        if (spec is JsonValue v) return ResolveHwnd(v.GetValue<long>());
-        var o = spec.AsObject();
-        if (o["hwnd"] != null) return ResolveHwnd(o["hwnd"].GetValue<long>());
+        if (spec is JsonValue v)
+            return ResolveHwnd(Decide.ArgLong(v) ?? throw new ToolError("bad_args", "window must be a window handle (hwnd) or an object " +
+                "like {\"title_contains\":\"...\"} or {\"process\":\"...\"}, got " + Decide.ArgKind(v)));
+        if (spec is not JsonObject o) throw J.Bad("window", "a window handle (hwnd) or an object", spec);
+        o.CheckTexts();
+        if (o["hwnd"] is JsonNode hn) return ResolveHwnd(Decide.ArgLong(hn) ?? throw J.Bad("window.hwnd", "a whole number", hn));
         var all = All();
         // Filter by cheap metadata fields before evaluating x.Allowed (which may check allow_paths ACLs or allow_children process trees).
         IEnumerable<Win> c = all;
-        string title = (string)o["title"], tc = (string)o["title_contains"], proc = (string)o["process"], cls = (string)o["class"];
-        if (o["pid"] != null) { int pid = (int)o["pid"]; c = c.Where(x => x.Pid == pid); }
+        string title = o.Str("title"), tc = o.Str("title_contains"), proc = o.Str("process"), cls = o.Str("class");
+        if (o["pid"] != null) { int pid = o.Int("pid", 0); c = c.Where(x => x.Pid == pid); }
         if (proc != null) c = c.Where(x => string.Equals(x.Proc, proc, StringComparison.OrdinalIgnoreCase));
         if (cls != null) c = c.Where(x => x.Cls == cls);
         if (title != null) c = c.Where(x => Norm(x.Title) == Norm(title));

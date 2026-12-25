@@ -1,0 +1,122 @@
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace Kraft.Tests;
+
+/// Decisions behind the findings of late December 2026 (the window side is in tests/Kraft.Engine.Tests/ClassicWindowTests.cs).
+public class FindingsDec25Tests
+{
+    static JsonNode Json(string s) => JsonNode.Parse("[" + s + "]")[0];
+
+    [Theory]
+    [InlineData("300", 300L)]
+    [InlineData("\"300\"", 300L)]
+    [InlineData("\" -7 \"", -7L)]
+    [InlineData("50.0", 50L)]
+    [InlineData("4294967296", 4294967296L)]
+    [InlineData("50.5", null)]
+    [InlineData("\"many\"", null)]
+    [InlineData("\"\"", null)]
+    [InlineData("\"1,000\"", null)]
+    [InlineData("1e40", null)]
+    [InlineData("true", null)]
+    [InlineData("null", null)]
+    [InlineData("[1]", null)]
+    [InlineData("{\"a\":1}", null)]
+    public void WholeNumbersAlsoAsText(string json, long? expected) => Assert.Equal(expected, Decide.ArgLong(Json(json)));
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("\"true\"", true)]
+    [InlineData("\"False\"", false)]
+    [InlineData("\"maybe\"", null)]
+    [InlineData("1", null)]
+    [InlineData("null", null)]
+    public void TruthValuesAlsoAsText(string json, bool? expected) => Assert.Equal(expected, Decide.ArgBool(Json(json)));
+
+    [Theory]
+    [InlineData("\"1157\"", "1157")]
+    [InlineData("1157", "1157")]
+    [InlineData("true", null)]
+    [InlineData("[\"a\"]", null)]
+    [InlineData("null", null)]
+    public void ANumberCountsAsItsText(string json, string expected) => Assert.Equal(expected, Decide.ArgText(Json(json)));
+
+    [Fact]
+    public void ValuesBuiltInCodeWorkLikeParsedOnes()
+    {
+        Assert.Equal(7L, Decide.ArgLong(JsonValue.Create(7)));
+        Assert.Equal(7L, Decide.ArgLong(JsonValue.Create(7L)));
+        Assert.Equal("7", Decide.ArgText(JsonValue.Create(7)));
+        Assert.True(Decide.ArgBool(JsonValue.Create(true)));
+    }
+
+    [Theory]
+    [InlineData("\"s3cret\"", "text")]
+    [InlineData("12", "a number")]
+    [InlineData("false", "true/false")]
+    [InlineData("[]", "a list")]
+    [InlineData("{}", "an object")]
+    public void TheMessageNamesTheKindNeverTheValue(string json, string expected) => Assert.Equal(expected, Decide.ArgKind(Json(json)));
+
+    /// "secret" given as text must mask like the truth value: the tool accepts both.
+    [Theory]
+    [InlineData("true")]
+    [InlineData("\"true\"")]
+    [InlineData("\"True\"")]
+    public void SecretAsTextMasksToo(string flag)
+    {
+        var args = Json("{\"action\":\"set_value\",\"note\":\"hunter22\",\"secret\":" + flag + "}").AsObject();
+        Assert.DoesNotContain("hunter22", Log.Redact(args));
+        Assert.Contains("hunter22", Log.SecretValues(args));
+        Assert.False(RecordText.TextShown(args, null, true));
+    }
+
+    [Fact]
+    public void ACaptionWithANumericSelectorDoesNotFail() =>
+        Assert.Contains("1157", RecordText.Caption("act", Json("{\"action\":\"invoke\",\"target\":{\"aid\":1157}}").AsObject(), null, true));
+
+    [Fact]
+    public void SystemMenuIsRecognisedByItsCommands()
+    {
+        Assert.True(Decide.IsSystemMenu(new uint[] { 0xF120, 0xF010, 0xF000, 0xF020, 0xF030, 0, 0xF060 }));
+        Assert.True(Decide.IsSystemMenu(new uint[] { 0xF010, 0xF060 }));                 // dialog: Move, Close
+        Assert.False(Decide.IsSystemMenu(new uint[] { 1, 2, 3 }));
+        Assert.False(Decide.IsSystemMenu(new uint[] { 0xF060, 40001 }));                 // own menu that reuses Close
+        Assert.False(Decide.IsSystemMenu(System.Array.Empty<uint>()));
+    }
+
+    [Theory]
+    [InlineData("TitleBar", 0, true)]
+    [InlineData("Window", 1, true)]
+    [InlineData("Pane", 2, true)]        // self-drawn caption
+    [InlineData("TreeItem", 1, false)]
+    [InlineData("ListItem", 0, false)]
+    public void OnlyTheTitleBarOwnsTheSystemMenu(string role, long hit, bool expected) => Assert.Equal(expected, Decide.OwnsSystemMenu(role, hit));
+
+    [Theory]
+    [InlineData(127, 7, 300, true)]      // the finding: 889 cells, 83 rows lost their last columns
+    [InlineData(245, 5, 40, true)]
+    [InlineData(41, 1, 40, true)]        // more rows than the walk shows
+    [InlineData(40, 3, 40, false)]
+    [InlineData(5, 7, 40, false)]        // small lists keep their cell elements
+    [InlineData(150, 0, 300, false)]     // no header: one column
+    public void LargeListsAreReadNatively(long rows, long cols, int maxChildren, bool expected) =>
+        Assert.Equal(expected, Decide.ReadRowsNatively(rows, cols, maxChildren));
+
+    [Theory]
+    [InlineData(1, "time", false, true)]
+    [InlineData(1, null, true, true)]
+    [InlineData(1, null, false, false)]  // a window without content
+    [InlineData(3, "time", false, false)]
+    public void OnlyAReadWithoutAnyControlFallsBack(int nodes, string trunc, bool rootFailed, bool expected) =>
+        Assert.Equal(expected, Decide.OnlyRootInTime(nodes, trunc, rootFailed));
+
+    [Theory]
+    [InlineData("auto", 0, true, true)]
+    [InlineData("auto", 0, false, false)]
+    [InlineData("screen", 0, true, false)]
+    [InlineData("printwindow", 0, true, false)]
+    public void ALockedScreenSwitchesOnlyTheAutomaticCapture(string method, int state, bool locked, bool expected) =>
+        Assert.Equal(expected, Decide.PreferWindowCapture(method, state, locked));
+}

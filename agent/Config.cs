@@ -371,7 +371,7 @@ static class Log
     static readonly HashSet<string> SecretKeep = new(StringComparer.OrdinalIgnoreCase) { "action", "tool" };
 
     static bool MarkedSecret(JsonObject o) =>
-        o.TryGetPropertyValue("secret", out var m) && m is JsonValue mv && mv.TryGetValue<bool>(out var b) && b;
+        o.TryGetPropertyValue("secret", out var m) && Decide.ArgBool(m) == true;
 
     /// Secret values in the arguments: every string directly in an object marked "secret": true (the client's
     /// --secret-stdin puts the value there under any field name, so the field name cannot be relied on).

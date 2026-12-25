@@ -188,7 +188,7 @@ static partial class Uia
     {
         var w = Wins.Resolve(a["window"]);
         Guard(w);
-        var path = (a["path"] as JsonArray)?.Select(x => x.GetValue<string>()).ToList();
+        var path = (a["path"] as JsonArray)?.Select(x => Decide.ArgText(x) ?? throw J.Bad("path", "a list of texts", x)).ToList();
         if (path == null || path.Count == 0) throw new ToolError("bad_args", "path missing, e.g. [\"Action\",\"All Tasks\",\"Export...\"]");
         int verifyMs = Math.Min(a.Int("verify_ms", 2500), 15000);
         var dl = new Deadline(Math.Min(a.Int("timeout_ms", 10000), 30000));
@@ -708,7 +708,7 @@ static partial class Uia
         }
         bool keep = a.Bool("keep_open", false);
         if (!keep) { CloseMenus(w); steps.Add("closed again (keep_open:false)"); }
-        var path = (a["path"] as JsonArray)?.Select(x => "\"" + x.GetValue<string>() + "\"") ?? Enumerable.Empty<string>();
+        var path = (a["path"] as JsonArray)?.Select(x => "\"" + Decide.ArgText(x) + "\"") ?? Enumerable.Empty<string>();
         return new JsonObject
         {
             ["path"] = a["path"].DeepClone(), ["steps"] = steps, ["effect"] = "menu_opened", ["items"] = items,

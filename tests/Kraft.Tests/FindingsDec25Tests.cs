@@ -68,7 +68,7 @@ public class FindingsDec25Tests
     {
         var args = Json("{\"action\":\"set_value\",\"note\":\"hunter22\",\"secret\":" + flag + "}").AsObject();
         Assert.DoesNotContain("hunter22", Log.Redact(args));
-        Assert.Contains("hunter22", Log.SecretValues(args));
+        Assert.Equal(new[] { "hunter22" }, Log.SecretValues(args));   // not the flag itself: every "true" would vanish from the log
         Assert.False(RecordText.TextShown(args, null, true));
     }
 
@@ -105,12 +105,13 @@ public class FindingsDec25Tests
         Assert.Equal(expected, Decide.ReadRowsNatively(rows, cols, maxChildren));
 
     [Theory]
-    [InlineData(1, "time", false, true)]
-    [InlineData(1, null, true, true)]
-    [InlineData(1, null, false, false)]  // a window without content
-    [InlineData(3, "time", false, false)]
-    public void OnlyAReadWithoutAnyControlFallsBack(int nodes, string trunc, bool rootFailed, bool expected) =>
-        Assert.Equal(expected, Decide.OnlyRootInTime(nodes, trunc, rootFailed));
+    [InlineData(1, "time", null, true)]
+    [InlineData(1, null, "0x80131505", true)]
+    [InlineData(1, null, "0x80070005", false)]   // refused, not late
+    [InlineData(1, null, null, false)]           // a window without content
+    [InlineData(3, "time", null, false)]
+    public void OnlyAReadWithoutAnyControlFallsBack(int nodes, string trunc, string rootErr, bool expected) =>
+        Assert.Equal(expected, Decide.OnlyRootInTime(nodes, trunc, rootErr));
 
     [Theory]
     [InlineData("auto", 0, true, true)]

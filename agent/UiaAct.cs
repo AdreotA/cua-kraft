@@ -13,7 +13,10 @@ static partial class Uia
 
     /// Core act actions (extensions must not override them)
     public static readonly HashSet<string> CoreActions = new()
-        { "invoke", "toggle", "set_toggle", "expand", "collapse", "select", "click", "set_value", "type", "nudge", "focus", "scroll_into_view" };
+    {
+        "invoke", "toggle", "set_toggle", "expand", "collapse", "select", "click", "double_click", "right_click",
+        "drag", "scroll", "move", "key", "set_value", "type", "nudge", "focus", "scroll_into_view",
+    };
 
     /// act type on a console window without target: the text goes into the console input buffer of the program in the
     /// console (Windows Terminal tab or classic console window), like typing at the keyboard.
@@ -68,14 +71,16 @@ static partial class Uia
         var verifyMode = Decide.ParseVerifyArg(a.Str("verify"), Decide.ArgBool(a["verify"]))
             ?? throw new ToolError("bad_args", "verify: full | fast | events | none (or true = full, false = none)");
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
-        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact | visual | auto_visual");
+        var visualMode = DecideVisual.ParseVisualMode(a.Str("visual"));
+        if (visualMode == "invalid") throw new ToolError("bad_args", "visual: auto | always | never");
         bool afterCompact = a.Bool("compact", false);
         (a["target"] as JsonObject)?.CheckElement();
         var w = Wins.Resolve(a["window"]);
         // UIA to this program is blocked by an earlier call that has not returned (modal dialog): dialog buttons natively
         if (PendingCall(w.Pid) && NativeInvoke(w, a, "pending_call") is JsonObject np)
         {
-            if (afterRead != null) AttachAfterRead(np, w, afterRead, afterCompact);
+            if (afterRead != null) AttachAfterRead(np, w, afterRead, afterCompact, visualMode: visualMode);
             return np;
         }
         var tHung = Stopwatch.StartNew();
@@ -104,11 +109,19 @@ static partial class Uia
         if ((ext0?.NeedsEnabled ?? true) && Blocking(w) is JsonArray bw0)
             throw new ToolError("blocked", "Window is disabled, another window of the program is open (message box or dialog): answer that first",
                 new JsonObject { ["blocking_windows"] = bw0 });
+        var t0 = Stopwatch.StartNew();
+        bool hasFallbackPoint = a["x"] != null && a["y"] != null;
+        if (action == "key" || (action == "type" && a["target"] == null) || DecideVisual.IsDirectVisualAction(action)
+            || (action == "click" && a["target"] == null && (a["x"] != null || a["y"] != null)))
+            return VisualAct(w, a, action, verifyMode, afterRead, afterCompact, visualMode, t0, hungMs);
+
         int verifyMs = Math.Min(a.Int("verify_ms", 2500), 15000);
         // waiting for a disabled button (database generation: longer than 10 s, real case 27.11.2026) needs more than 30 s
         int tmoAct = Math.Min(a.Int("timeout_ms", 10000), 120000);
-        var dl = new Deadline(tmoAct);
-        var t0 = Stopwatch.StartNew();
+        // When the caller passed both a UIA target and fallback coordinates without an explicit timeout_ms, cap the UIA
+        // search window so falling back to the visual click stays snappy on windows without readable controls.
+        int searchTmo = hasFallbackPoint && a["timeout_ms"] == null ? Math.Min(tmoAct, 2000) : tmoAct;
+        var dl = new Deadline(searchTmo);
         IUIAutomationElement e; string id;
         Extensions.Actions.TryGetValue(action, out var ext);
         bool needEnabled = ext?.NeedsEnabled ?? action != "read";
@@ -117,8 +130,13 @@ static partial class Uia
         try
         {
         if (action == "select" && ListBoxSelect(w, a["target"], dl, t0) is JsonObject lbr) return lbr;
-        try { e = Ready(w, a["target"] ?? throw TargetMissing(a), dl, tmoAct, needEnabled, out id); }
+        try { e = Ready(w, a["target"] ?? throw TargetMissing(a), dl, searchTmo, needEnabled, out id); }
         catch (ToolError te) when (te.Code == "uia_timeout" && NativeInvoke(w, a, te.Code) is JsonObject nt) { return nt; }
+        catch (ToolError te) when (hasFallbackPoint && DecideVisual.CanFallbackToPoint(action) && te.Code is "not_found" or "uia_timeout")
+        {
+            return VisualAct(w, a, action == "invoke" ? "click" : action, verifyMode, afterRead, afterCompact, visualMode, t0, hungMs,
+                fallbackReason: te.Code, fallbackFromAction: action);
+        }
         catch (ToolError te) when (te.Code == "not_found" && action == "select")
         {
             if (NativeRow(w, a["target"]) is not { } nr) throw;
@@ -605,7 +623,7 @@ static partial class Uia
                           "a reaction that starts later is not seen, confirm with wait or verify when it matters";
         res["ms"] = t0.ElapsedMilliseconds;
         res["t"] = new JsonObject { ["search"] = searchMs, ["action"] = actMs - searchMs, ["verify"] = verifyDone - actMs, ["rest"] = t0.ElapsedMilliseconds - verifyDone };
-        if (afterRead != null) AttachAfterRead(res, w, afterRead, afterCompact);
+        if (afterRead != null) AttachAfterRead(res, w, afterRead, afterCompact, visualMode: visualMode);
         return res;
     }
 

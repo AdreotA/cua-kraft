@@ -79,10 +79,25 @@ static class RecordText
         {
             case "act":
                 var action = (string)args?["action"] ?? "";
+                string pt = args?["x"] != null && args?["y"] != null ? "(" + args["x"] + ", " + args["y"] + ")" : null;
+                string targetLabel = args?["target"] != null || t != null ? el : (pt ?? "window");
                 switch (action)
                 {
-                    case "invoke": return "Invoke " + el;
-                    case "click": return "Click " + el;
+                    case "invoke": return "Invoke " + targetLabel;
+                    case "click": return "Click " + targetLabel;
+                    case "double_click": return "Double-click " + targetLabel;
+                    case "right_click": return "Right-click " + targetLabel;
+                    case "move": return "Move pointer to " + targetLabel;
+                    case "drag":
+                        string toPt = args?["to_x"] != null && args?["to_y"] != null ? "(" + args["to_x"] + ", " + args["to_y"] + ")" : "destination";
+                        return "Drag " + targetLabel + " to " + toPt;
+                    case "scroll":
+                        int delta = Decide.ArgLong(args?["delta"]) is long dl ? (int)dl : -3;
+                        string dir = delta > 0 ? "up" : "down";
+                        return "Scroll " + dir + " at " + targetLabel;
+                    case "key":
+                        string ks = (string)result?["keys"] ?? (args?["keys"] is JsonArray ka ? string.Join("+", ka.Select(x => Decide.ArgText(x))) : Decide.ArgText(args?["keys"]) ?? text ?? "");
+                        return "Press keys " + Q(Short(ks));
                     case "toggle": return "Toggle " + el;
                     case "set_toggle": return ((string)args?["state"] == "on" ? "Turn on " : "Turn off ") + el;
                     case "expand": return "Expand " + el;
@@ -95,10 +110,11 @@ static class RecordText
                         if (!shown) return "Enter a value into " + el + " (not shown)";
                         return "Set " + el + " to " + Q(Short(text ?? ""));
                     case "type":
-                        if (secret) return "Type secret text into " + el;
-                        if (!shown) return "Type text into " + el + " (not shown)";
-                        return "Type " + Q(Short(text ?? "")) + " into " + el;
-                    default: return "Action " + action + " " + el;
+                        string dest = args?["target"] != null || t != null ? el : "window";
+                        if (secret) return "Type secret text into " + dest;
+                        if (!shown) return "Type text into " + dest + " (not shown)";
+                        return "Type " + Q(Short(text ?? "")) + " into " + dest;
+                    default: return "Action " + action + " " + targetLabel;
                 }
             case "menu":
                 var path = args?["path"] is JsonArray pa ? string.Join(" › ", pa.Select(x => Short(Decide.ArgText(x), 40))) : "";

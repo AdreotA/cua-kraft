@@ -5,12 +5,13 @@ namespace Kraft;
 static partial class Tools
 {
     public const string Instructions =
-        "cua-kraft: operate Windows GUIs via UI Automation, without mouse and without focus changes. " +
-        "Fast workflow: windows -> read (use compact:true for wizards/dialogs) -> batch (group all inputs + Next/OK on a page with fast:true and after_read:\"auto\") " +
-        "or act/menu with after_read:\"auto\" (returns the next page or diff with fresh IDs in the same call). " +
-        "Avoid taking screenshots in an action loop: use read/after_read to inspect UI state, wait (with any:[...]) instead of polling, and record for documentation images. " +
-        "kraft tools only operate programs from the allowlist on the machine. Password values are never returned. " +
-        "Images: screenshot (window or desktop, JPEG/PNG, physical pixels, rect + scale for conversion).";
+        "cua-kraft: single entry point for Windows GUIs — UI Automation & Win32 messages first (precise, verified, no mouse/focus), " +
+        "with built-in visual fallback when a window exposes no readable controls. " +
+        "Fast workflow: windows -> read (compact:true, visual:\"auto\" attaches a screenshot + capture_id in the same call if no controls are readable) " +
+        "-> batch/act (UIA target first; x/y with capture_id for click/double_click/right_click/drag/scroll/move, key for hotkeys, type for text; " +
+        "after_read:\"auto\"|\"auto_visual\"|\"visual\" returns the updated UI or screenshot in the same call). " +
+        "kraft only operates programs on the allowlist. Password values are never returned. " +
+        "Images: screenshot or visual fallback (JPEG/PNG, physical pixels, rect + scale + capture_id).";
 
     public static string PassInstructions => !Config.Passthrough ? " Passthrough to cua-driver is disabled on the machine." :
         " All other tools (list_windows, get_window_state, click, type_text, ...) belong to cua-driver and are forwarded there " +
@@ -58,10 +59,10 @@ static partial class Tools
         return Recorder.ExtraBudget(name) + name switch
         {
             "record" => 15000,
-            "read" => (a["collect"] != null ? t("timeout_ms", 30000, 60000) : t("timeout_ms", 4000, 20000)) + 3000,
+            "read" => (a["collect"] != null ? t("timeout_ms", 30000, 60000) : t("timeout_ms", 4000, 20000)) + 3000 + (a["visual"] != null ? 8000 : 0),
             "find" => t("timeout_ms", 5000, 20000) + 2000,
             // act: wait for a late window (late_window_ms) and the click after a selection without reaction
-            "act" => t("timeout_ms", 10000, 120000) + t("verify_ms", 2500, 15000) * 3 + t("late_window_ms", 12000, 30000) + 6000 + (a["after_read"] != null ? 5000 : 0),
+            "act" => t("timeout_ms", 10000, 120000) + t("verify_ms", 2500, 15000) * 3 + t("late_window_ms", 12000, 30000) + 6000 + (a["after_read"] != null ? 8000 : 0),
             // menu: second attempt after 1.5 s, window of a started program up to 12 s
             "menu" => t("timeout_ms", 10000, 30000) * 2 + t("verify_ms", 2500, 15000) + 16000 + (a["after_read"] != null ? 5000 : 0),
             "wait" => t("timeout_ms", 10000, 60000) + 3000 + (a["after_read"] != null ? 5000 : 0),
@@ -81,7 +82,7 @@ static partial class Tools
             foreach (var n in steps)
                 if (n is JsonObject st && st.Str("tool") is string tn && Decide.BatchAllowedTools.Contains(tn))
                     list.Add(Budget(tn, st["args"] as JsonObject ?? new JsonObject()));
-        if (a["after_read"] != null) list.Add(5000);
+        if (a["after_read"] != null) list.Add(8000);
         return Decide.BatchBudget(list);
     }
 

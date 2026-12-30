@@ -22,6 +22,7 @@ static class Program
             "slow" => new SlowForm(log, title),
             "slowbuttons" => new SlowForm(log, title, rootFast: true),
             "hung" => new SlowForm(log, title, hung: true),
+            "canvas" => new CanvasForm(log, title),
             _ => new MainForm(rows, log, title),
         });
         return 0;

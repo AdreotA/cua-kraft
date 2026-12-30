@@ -233,15 +233,20 @@ public sealed class EngineSession : IDisposable
         return Server.Handle(req, up);
     }
 
-    /// Tool result as JSON (the last text content), isError as reported by the server.
-    internal JsonObject Call(string tool, JsonObject args, out bool isError)
+    /// Tool result as JSON (the last text content), isError, and raw MCP content parts.
+    internal JsonObject CallWithContent(string tool, JsonObject args, out bool isError, out JsonArray content)
     {
         var resp = Rpc("tools/call", new JsonObject { ["name"] = tool, ["arguments"] = args });
         var result = resp["result"] as JsonObject ?? throw new Xunit.Sdk.XunitException("no result: " + resp.ToJsonString());
         isError = result["isError"]?.GetValue<bool>() == true;
-        var text = result["content"].AsArray().Last()["text"].GetValue<string>();
+        content = result["content"].AsArray();
+        var text = content.Last()["text"].GetValue<string>();
         return JsonNode.Parse(text).AsObject();
     }
+
+    /// Tool result as JSON (the last text content), isError as reported by the server.
+    internal JsonObject Call(string tool, JsonObject args, out bool isError) =>
+        CallWithContent(tool, args, out isError, out _);
 
     internal JsonObject Ok(string tool, JsonObject args)
     {

@@ -328,6 +328,7 @@ static class Server
         }
         JsonObject img = null;
         if (res?["_image"] is JsonObject im) { res.Remove("_image"); img = im; }
+        else if (extra?["_image"] is JsonObject em) { extra.Remove("_image"); img = em; }
         var outObj = res ?? new JsonObject { ["code"] = code, ["error"] = err };
         if (res == null && extra != null) foreach (var kv in extra.ToList()) { extra.Remove(kv.Key); outObj[kv.Key] = kv.Value; }
         if (locked) outObj["screen_locked"] = true;   // the call worked behind the lock screen: callers may have to stop there
@@ -387,7 +388,7 @@ static class Server
     public static JsonObject Launch(JsonObject a)
     {
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
-        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact | visual | auto_visual");
         bool afterCompact = a.Bool("compact", false);
         bool reuseExisting = a.Bool("reuse_existing", false);
         var waitTitle = a.Str("wait_title");

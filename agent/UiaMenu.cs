@@ -137,7 +137,7 @@ static partial class Uia
     public static JsonObject Menu(JsonObject a)
     {
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
-        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact | visual | auto_visual");
         menuFired = false;
         winFormsMenus = a["context"] != null;
         try

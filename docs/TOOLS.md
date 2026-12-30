@@ -119,6 +119,34 @@ wait   {"window":{"process":"msiexec.exe"}, "timeout_ms":60000, "after_read":"co
          {"window_closed":true}]}
 ```
 
+## Visual fallback and pointer/keyboard input
+
+When a window exposes no readable UI Automation controls (canvas, owner-drawn UI, occluded web view, or custom framework),
+kraft can fall back to visual inspection and coordinate/keyboard input inside the same MCP interface, while still enforcing
+the allowlist, window bounds, occlusion checks, and effect verification:
+
+- **`read` with `visual: "auto"` | `"always"`:** detects windows with zero readable client controls (ignoring window chrome
+  such as title bar buttons and scroll bars) and attaches a JPEG screenshot (`visual_fallback: true`, `visual_reason`,
+  `screenshot: {capture_id, width, height, rect, scale, method, complete}`) in the same call.
+- **Coordinate mapping (`capture_id`):** every window screenshot returns a `capture_id` (`c1`, `c2`, ...). Passing
+  `capture_id` with `x`/`y` (and `to_x`/`to_y` for `drag`) converts image coordinates back to exact physical screen
+  pixels inside the target window, compensating for `max_dim` downscaling, border trimming, region crops, and window moves.
+  Without `capture_id`, `coords: "window"` (default) interprets `x`/`y` relative to the window frame (divided by optional
+  `scale`), and `coords: "screen"` validates that the physical point lies inside the allowed target window.
+- **UIA-first fallback in one call:** passing both `target` and `x`/`y` (with `capture_id`) to `act` tries the UIA selector
+  first and switches to the visual point in the same call if UIA returns `not_found` or `uia_timeout`
+  (`method_fallback: "visual_point"`).
+- **Pointer and keyboard `act` actions:** `click`, `double_click`, `right_click`, `drag`, `scroll` (`delta`, `horizontal`),
+  `move`, `key` (`keys: "ctrl+s"` | `"return"` | `["ctrl", "shift", "p"]`), and Unicode `type` without `target`.
+  Every action verifies its effect via pixel diff (`visual_change: {pixels, percent, region}`), window open/close, and
+  WinEvents. `delivery` (`auto` | `background` | `foreground`) tries background messages on classic Win32 windows and uses
+  foreground `SendInput` (with `WindowFromPoint` occlusion verification) where needed; `respect_user_ms` aborts foreground
+  input when the user recently moved the mouse or typed (`user_active`), and `restore_focus: true` restores the previous
+  foreground window and cursor afterwards.
+- **`after_read` visual modes:** `after_read: "visual"` always attaches a fresh window screenshot; `after_read: "auto_visual"`
+  (or `after_read: "auto"` with `visual: "auto"`) returns a UIA diff/tree when the window is readable and a screenshot when
+  it is not. Works on `act`, `menu`, `wait`, `launch`, and `batch`.
+
 ## Passthrough to Cua Driver
 
 Off by default. With `"passthrough": true` in `config.json`, any other tool name is forwarded unchanged to Cua Driver

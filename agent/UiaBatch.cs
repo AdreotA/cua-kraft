@@ -10,7 +10,8 @@ static partial class Uia
     /// Attaches a post-action read ("after") to a tool result, or "windows_after" when the window closed.
     /// Never fails the already completed action: a read error is recorded in "after_error".
     public static void AttachAfterRead(JsonObject res, Win origWin, string mode, bool compact,
-                                       bool isNewWindow = false, bool closed = false, long? openedHwndHint = null)
+                                       bool isNewWindow = false, bool closed = false, long? openedHwndHint = null,
+                                       string visualMode = null)
     {
         if (string.IsNullOrEmpty(mode) || res == null) return;
         long? targetHwnd = null;
@@ -45,16 +46,29 @@ static partial class Uia
             targetHwnd = wh;
         }
         if (targetHwnd == null) return;
+        if (mode == "visual")
+        {
+            Capture.AttachVisual(res, targetHwnd.Value, DecideVisual.DefaultVisualMaxDim, DecideVisual.DefaultVisualQuality,
+                fallback: false, reason: "after_read", fieldName: "after_screenshot");
+            return;
+        }
         try
         {
             bool useCompact = compact || mode == "compact";
             var ra = new JsonObject { ["window"] = targetHwnd.Value };
             if (useCompact) ra["compact"] = true;
+            string effectiveVisual = mode == "auto_visual" ? "auto" : visualMode;
+            if (effectiveVisual is "auto" or "always") ra["visual"] = effectiveVisual;
             if (!newWin && mode == "diff") ra["since"] = "latest";
-            else if (!newWin && mode == "auto") { ra["since"] = "latest"; ra["_auto_full"] = true; }
+            else if (!newWin && mode is "auto" or "auto_visual") { ra["since"] = "latest"; ra["_auto_full"] = true; }
             var r = Read(ra);
+            if (r["_image"] is JsonObject img)
+            {
+                r.Remove("_image");
+                res["_image"] = img;
+            }
             // avoid noisy hint when auto fell back to a full read because no snapshot existed yet
-            if (mode == "auto" && r["tree"] != null && r.Str("hint") is string h && h.StartsWith("since ignored, full read:"))
+            if (mode is "auto" or "auto_visual" && r["tree"] != null && r.Str("hint") is string h && h.StartsWith("since ignored, full read:"))
                 r.Remove("hint");
             res["after"] = r;
         }
@@ -70,10 +84,13 @@ static partial class Uia
         var steps = a["steps"] as JsonArray ?? throw new ToolError("bad_args", "steps missing (must be a non-empty list of {tool, args})");
         if (steps.Count == 0 || steps.Count > 50) throw new ToolError("bad_args", "steps must contain 1 to 50 entries");
         var afterRead = Decide.ParseAfterRead(a.Str("after_read"));
-        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact");
+        if (afterRead == "invalid") throw new ToolError("bad_args", "after_read: auto | diff | tree | compact | visual | auto_visual");
+        var batchVisual = DecideVisual.ParseVisualMode(a.Str("visual"));
+        if (batchVisual == "invalid") throw new ToolError("bad_args", "visual: auto | always | never");
         bool compact = a.Bool("compact", false);
         bool stopOnError = a.Bool("stop_on_error", true);
         bool batchFast = a.Bool("fast", false);
+        bool batchRestoreFocus = a.Bool("restore_focus", false);
         // verify for every act step that does not set its own (e.g. none or fast for a run of deliberate clicks)
         string batchVerify = a["verify"] == null ? null
             : Decide.ParseVerifyArg(a.Str("verify"), Decide.ArgBool(a["verify"]))
@@ -100,6 +117,9 @@ static partial class Uia
         var t0 = Stopwatch.StartNew();
         var outerTargets = batchTargets;
         batchTargets = reuseTargets ? new() : null;
+        IntPtr batchPrevFg = batchRestoreFocus ? Native.GetForegroundWindow() : IntPtr.Zero;
+        Native.POINT? batchPrevCursor = batchRestoreFocus ? NativeInput.CursorPos() : null;
+        JsonObject lastStepImage = null;
         try
         {
         var defaultWin = a["window"]?.DeepClone();
@@ -222,6 +242,11 @@ static partial class Uia
                 lastWinSpec = stepArgs["window"].DeepClone();
             }
 
+            if (stepRes?["_image"] is JsonObject stepImg)
+            {
+                stepRes.Remove("_image");
+                lastStepImage = stepImg;
+            }
             bool verifyFailed = tool == "verify" && stepRes["ok"] is JsonValue ov && ov.TryGetValue<bool>(out var ob) && !ob;
             var entry = new JsonObject
             {
@@ -253,12 +278,18 @@ static partial class Uia
             Win lastWin = null;
             var spec = lastWinSpec ?? defaultWin;
             if (spec != null) { try { lastWin = Wins.Resolve(spec); } catch (ToolError) { } }
-            AttachAfterRead(res, lastWin, afterRead, compact, closed: lastClosed, openedHwndHint: lastOpenedHwnd);
+            AttachAfterRead(res, lastWin, afterRead, compact, closed: lastClosed, openedHwndHint: lastOpenedHwnd, visualMode: batchVisual);
         }
+        if (res["_image"] == null && lastStepImage != null) res["_image"] = lastStepImage;
         if (failedStep >= 0 && stopOnError)
             throw new ToolError(failCode ?? "batch_failed", failMsg ?? "batch failed at step " + failedStep, res);
         return res;
         }
-        finally { batchTargets = outerTargets; }
+        finally
+        {
+            batchTargets = outerTargets;
+            if (batchRestoreFocus && batchPrevFg != IntPtr.Zero && Native.GetForegroundWindow() != batchPrevFg)
+                NativeInput.RestoreForeground(batchPrevFg, batchPrevCursor);
+        }
     }
 }

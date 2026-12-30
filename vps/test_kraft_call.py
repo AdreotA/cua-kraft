@@ -341,6 +341,16 @@ class Images(unittest.TestCase):
         self.assertNotIn("data", j(out)["result"][0])
         self.assertEqual(log_entries()[-1]["via"], "daemon")
 
+    def test_06_read_visual_fallback_image_saved(self):
+        p = os.path.join(self.d, "vis.jpg")
+        rc, out, err = kc("fake", "read", '{"visual":"auto"}', "--out", p, daemon=False)
+        self.assertEqual(rc, 0, err)
+        r = j(out)["result"]
+        self.assertEqual(r[0]["image_saved"], p)
+        self.assertTrue(read(p).startswith(b"\xff\xd8\xff"))
+        self.assertTrue(r[1]["visual_fallback"])
+        self.assertEqual(r[1]["screenshot"]["capture_id"], "c1")
+
 
 class DaemonTests(unittest.TestCase):
     def setUp(self):

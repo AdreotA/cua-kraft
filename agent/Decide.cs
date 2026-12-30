@@ -1070,10 +1070,14 @@ static class Decide
     /// Adaptive sleep (ms) in wait: faster for the first second, then 250 ms.
     public static int WaitPollMs(long elapsedMs) => elapsedMs < 1000 ? 100 : 250;
 
-    /// Mode for after_read: null (disabled), "auto", "diff", "tree", "compact", or "invalid".
+    /// Mode for after_read: null (disabled), "auto", "diff", "tree", "compact", "visual", "auto_visual", or "invalid".
     public static string ParseAfterRead(string mode) =>
         string.IsNullOrEmpty(mode) ? null :
-        mode.ToLowerInvariant() switch { "auto" => "auto", "diff" => "diff", "tree" => "tree", "compact" => "compact", _ => "invalid" };
+        mode.ToLowerInvariant() switch
+        {
+            "auto" => "auto", "diff" => "diff", "tree" => "tree", "compact" => "compact",
+            "visual" => "visual", "auto_visual" => "auto_visual", _ => "invalid",
+        };
 
     /// Whether after_read should emit a full tree instead of a diff: always for tree/compact, or in auto mode when
     /// there is no previous snapshot or at least 60 % of the current nodes are new/changed (wizard page turn).

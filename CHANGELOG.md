@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+- Visual fallback & unified input:
+  - `read` with `visual: "auto"` (or `"always"`) detects windows with no readable client controls (canvas/owner-drawn windows, occluded web content, or UIA timeout with no Win32 controls) and attaches a window screenshot + `capture_id`, `rect`, `scale`, `visual_fallback: true` in the same call.
+  - `screenshot` and visual `read` return a `capture_id` (`c1`, `c2`, ...) so coordinate actions map image pixels back to exact physical screen coordinates (accounting for `max_dim` downscaling, border trimming, region crops, and window movement) without implicit scaling bugs.
+  - `act` adds visual pointer and keyboard actions (`double_click`, `right_click`, `drag`, `scroll`, `move`, `key`, coordinate `click`, and Unicode `type` without `target`), verified by pixel-diff (`visual_change`), window open/close, and WinEvents, while enforcing the allowlist, window bounds, `WindowFromPoint` occlusion checks, `respect_user_ms` idle guard, and optional `restore_focus`.
+  - UIA-first fallback in one call: passing both `target` and `(x, y)` (with `capture_id`) to `act` tries UIA first and falls back to the visual point in the same call on `not_found` or `uia_timeout` (`method_fallback: "visual_point"`).
+  - `after_read` supports `"visual"` (fresh window screenshot) and `"auto_visual"` (UIA diff/tree when readable, screenshot when not) on `act`, `menu`, `wait`, `launch`, and `batch`; `batch` also accepts `visual` and `restore_focus`.
+
 ### Fixed
 - `menu`: a long command whose result was seen (`effect: "changed"`) no longer carries the hint "The menu owner is still
   busy" when the program answers again.

@@ -13,6 +13,7 @@
     <Compile Include="../../agent/TextInput.cs" Link="agent/TextInput.cs" />
     <Compile Include="../../agent/Decide.cs" Link="agent/Decide.cs" />
     <Compile Include="../../agent/DecideWins.cs" Link="agent/DecideWins.cs" />
+    <Compile Include="../../agent/DecideVisual.cs" Link="agent/DecideVisual.cs" />
     <Compile Include="../../agent/RecordText.cs" Link="agent/RecordText.cs" />
     <Compile Include="../../agent/ToolSchema.cs" Link="agent/ToolSchema.cs" />
   </ItemGroup>

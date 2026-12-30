@@ -101,6 +101,78 @@ static partial class Capture
         return true;
     }
 
+    static readonly object captureGate = new();
+    static readonly Dictionary<string, DecideVisual.CaptureInfo> captures = new(StringComparer.Ordinal);
+    static readonly Queue<string> captureOrder = new();
+    static int captureSeq;
+
+    static string StoreCapture(long hwnd, Native.RECT rc, Native.RECT rawFrame, double scale, int imgW, int imgH)
+    {
+        lock (captureGate)
+        {
+            var id = "c" + (++captureSeq);
+            captures[id] = new DecideVisual.CaptureInfo(hwnd, rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top,
+                rawFrame.Left, rawFrame.Top, scale, imgW, imgH);
+            captureOrder.Enqueue(id);
+            while (captureOrder.Count > 200)
+                if (captureOrder.TryDequeue(out var old)) captures.Remove(old);
+            return id;
+        }
+    }
+
+    public static DecideVisual.CaptureInfo GetCapture(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (captureGate) return captures.TryGetValue(id, out var info) ? info : null;
+    }
+
+    /// Ensures the interactive desktop is available for foreground SendInput (not locked or on a secure UAC desktop).
+    public static void CheckScreenInteractive() => ScreenAvailable();
+
+    /// Lightweight in-process raw 24bpp window capture for visual change verification (no JPEG/PNG encoding).
+    public static (byte[] buf, int w, int h, int stride, Native.RECT rc) GrabWindowRaw(IntPtr h)
+    {
+        try
+        {
+            var a = new JsonObject { ["window"] = (long)h };
+            var (bmp, rc, _, _, _, _) = TakeBitmap(a);
+            using (bmp)
+            {
+                var buf = Bytes(bmp);
+                return (buf, bmp.Width, bmp.Height, buf.Length / Math.Max(1, bmp.Height), rc);
+            }
+        }
+        catch { return default; }
+    }
+
+    /// Captures a window screenshot and attaches _image + geometry metadata to an existing tool result (for visual fallback / after_read).
+    public static bool AttachVisual(JsonObject target, long hwnd, int maxDim, int quality, bool fallback, string reason,
+                                    string fieldName = "screenshot")
+    {
+        try
+        {
+            var shot = Take(new JsonObject
+            {
+                ["window"] = hwnd, ["format"] = "jpeg",
+                ["quality"] = Math.Clamp(quality, 1, 100),
+                ["max_dim"] = Math.Max(0, maxDim),
+            });
+            if (shot["_image"] is JsonObject img) { shot.Remove("_image"); target["_image"] = img; }
+            var meta = new JsonObject();
+            foreach (var k in new[] { "capture_id", "width", "height", "rect", "scale", "method", "complete" })
+                if (shot[k] != null) meta[k] = shot[k].DeepClone();
+            target[fieldName] = meta;
+            if (fallback) target["visual_fallback"] = true;
+            if (!string.IsNullOrEmpty(reason)) target["visual_reason"] = reason;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            target["visual_error"] = ex.Message;
+            return false;
+        }
+    }
+
     /// Direct in-process window capture for the action recorder: runs the exact same allowlist, PrintWindow, border-trim
     /// and capture-filter pipeline as screenshot, without PNG encoding, Base64 roundtrip, and PNG decoding.
     public static Bitmap GrabWindow(IntPtr h, out Native.RECT rc)
@@ -129,11 +201,17 @@ static partial class Capture
             bmp.Dispose();
             bmp = sm;
         }
+        int imgW = bmp.Width, imgH = bmp.Height;
         byte[] data;
         using (bmp)
         {
-            res["width"] = bmp.Width; res["height"] = bmp.Height;
+            res["width"] = imgW; res["height"] = imgH;
             data = Encode(bmp, fmt, quality);
+        }
+        if (res["hwnd"] is JsonValue hv && hv.TryGetValue<long>(out var capHwnd))
+        {
+            var rawFrame = Frame(new IntPtr(capHwnd));
+            res["capture_id"] = StoreCapture(capHwnd, rc, rawFrame, scale, imgW, imgH);
         }
         res["rect"] = new JsonArray(rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top);
         res["scale"] = Math.Round(scale, 6);

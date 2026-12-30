@@ -52,7 +52,10 @@ public class ToolSchemaTests
     {
         var act = List().First(t => (string)t["name"] == "act");
         var actions = ((JsonArray)act["inputSchema"]["properties"]["action"]["enum"]).Select(a => (string)a).ToArray();
-        Assert.Equal(new[] { "invoke", "click", "toggle", "set_toggle", "expand", "collapse", "select", "set_value", "type", "nudge", "focus", "scroll_into_view" }, actions);
+        Assert.Equal(new[] {
+            "invoke", "click", "double_click", "right_click", "drag", "scroll", "move", "key",
+            "toggle", "set_toggle", "expand", "collapse", "select", "set_value", "type", "nudge", "focus", "scroll_into_view",
+        }, actions);
         var desc = (string)act["description"];
         foreach (var w in new[] { "changed", "window_opened", "window_closed", "unchanged", "already", "value_set", "unverifiable", "clipboard_changed",
                      "dialog_opened", "reacted", "foreground_changed", "hidden_opened", "pending_call", "blocked", "app_hung", "ambiguous_within", "not_found" })

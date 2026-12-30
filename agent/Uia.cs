@@ -439,6 +439,10 @@ static partial class Uia
 
     public static JsonObject Read(JsonObject a)
     {
+        var visualMode = DecideVisual.ParseVisualMode(a.Str("visual"));
+        if (visualMode == "invalid") throw new ToolError("bad_args", "visual: auto | always | never");
+        int visualMaxDim = a.Int("max_dim", DecideVisual.DefaultVisualMaxDim);
+        int visualQuality = a.Int("quality", DecideVisual.DefaultVisualQuality);
         var w = Wins.Resolve(a["window"]);
         int tmo = Math.Min(a.Int("timeout_ms", 4000), 20000);
         if (a.Bool("native", false)) return NativeRead(w, a.Int("max_elements", 400), new Deadline(tmo));
@@ -449,6 +453,8 @@ static partial class Uia
             nr["pending_call"] = true;
             nr["hint"] = "UIA to this program is blocked: an earlier act invoke has not returned (its click opened a modal dialog). " +
                          "Win32 view without UIA; act invoke on a button of that dialog by name works without UIA";
+            if (visualMode == "always" || (visualMode == "auto" && (int)nr["elements"] == 0))
+                Capture.AttachVisual(nr, (long)w.H, visualMaxDim, visualQuality, fallback: (int)nr["elements"] == 0, reason: (int)nr["elements"] == 0 ? "pending_call" : "requested");
             return nr;
         }
         Guard(w);
@@ -465,7 +471,21 @@ static partial class Uia
             try { root = Root(w); }
             catch (ToolError te) when (te.Code == "uia_timeout")
             {
-                if (!web && NativeInstead(w, a, dl) is { } late) return late;
+                if (!web && NativeInstead(w, a, dl) is { } late)
+                {
+                    if (visualMode == "always") Capture.AttachVisual(late, (long)w.H, visualMaxDim, visualQuality, fallback: false, reason: "requested");
+                    return late;
+                }
+                if (visualMode is "auto" or "always")
+                {
+                    var fb = new JsonObject
+                    {
+                        ["window"] = w.ToJson(), ["elements"] = 0, ["truncated"] = "time", ["uia_incomplete"] = true,
+                        ["no_readable_controls"] = true, ["ms"] = dl.Ms,
+                    };
+                    Capture.AttachVisual(fb, (long)w.H, visualMaxDim, visualQuality, fallback: true, reason: "uia_timeout");
+                    return fb;
+                }
                 throw;
             }
         }
@@ -491,9 +511,24 @@ static partial class Uia
             r2["display_woken"] = true;
             return r2;
         }
-        if (whole && !web && !WebEmpty(w) && Decide.OnlyRootInTime(nodes.Count, trunc, nodes[0].Err) && NativeInstead(w, a, dl) is { } nat) return nat;
+        bool uiaOnlyRoot = whole && Decide.OnlyRootInTime(nodes.Count, trunc, nodes[0].Err);
+        if (uiaOnlyRoot && !web && !WebEmpty(w) && NativeInstead(w, a, dl) is { } nat)
+        {
+            if (visualMode == "always") Capture.AttachVisual(nat, (long)w.H, visualMaxDim, visualQuality, fallback: false, reason: "requested");
+            return nat;
+        }
         bool compact = a.Bool("compact", false);
         int rawCount = nodes.Count;
+        // Summarize full pre-compact tree for visual fallback detection (window chrome is excluded by DecideVisual).
+        var treeSummary = whole ? new List<DecideVisual.TreeNodeSummary>(nodes.Count) : null;
+        if (treeSummary != null)
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var e = nodes[i].E;
+                bool inter = B(e, P_HasInvoke) || B(e, P_HasToggle) || B(e, P_HasExpand) || B(e, P_HasSelItem) || B(e, P_HasValue) || B(e, P_HasRange);
+                bool hasVal = B(e, P_HasValue) && (IsSecret(e) || S(e, P_Value) != "");
+                treeSummary.Add(new DecideVisual.TreeNodeSummary(nodes[i].Parent, Role(e), S(e, P_Name), inter, hasVal));
+            }
         // Pre-compute layout labels against the full sibling list before compact filtering drops sibling Text containers.
         var layoutLabels = new Dictionary<int, string>();
         for (int i = 0; i < nodes.Count; i++)
@@ -707,15 +742,29 @@ static partial class Uia
         if (rowsTotal >= 0) res["rows_total"] = rowsTotal;
         res["t"] = new JsonObject { ["web_roots"] = tWeb, ["root"] = tRoot - tWeb, ["walk"] = tWalk - tRoot, ["render"] = dl.Ms - tWalk };
         var hints = new List<string>();
-        if (whole && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w))
+        bool webContentNone = whole && !nodes.Any(n => Role(n.E) == "Document") && WebEmpty(w);
+        bool minimizedEmpty = whole && nodes.Count <= 1 && Native.IsIconic(w.H);
+        string visualReason = null;
+        bool noReadable = whole && !minimizedEmpty
+            && DecideVisual.HasNoReadableControls(treeSummary, webContentNone, uiaOnlyRoot, nativeRows, out visualReason);
+        if (noReadable) res["no_readable_controls"] = true;
+        if (webContentNone)
         {
             res["web_content"] = "none";
             hints.Add(WebEmptyHint);
         }
-        else if (whole && nodes.Count <= 1 && Native.IsIconic(w.H))
+        else if (minimizedEmpty)
         {
             res["minimized"] = true;
             hints.Add(MinimizedHint);
+        }
+        if (visualMode == "always" || (visualMode == "auto" && noReadable))
+        {
+            Capture.AttachVisual(res, (long)w.H, visualMaxDim, visualQuality, fallback: noReadable, reason: noReadable ? visualReason : "requested");
+        }
+        else if (noReadable && !webContentNone)
+        {
+            hints.Add("No readable UI controls exposed; retry read with visual:\"auto\" (or screenshot) and use act with x/y or keys");
         }
         if (trunc != null || nodes.Any(n => n.More))
             hints.Add("Read was truncated. Target a subtree: read {within:\"<id>\"}; page through long lists with offset; " +

@@ -75,6 +75,12 @@ def call(name, a):
         sec = S.secret
         return {"content": [text({"n": S.n, "pid": pid, "calls": S.calls, "ids": sorted(S.ids),
                                   "secret_sha256": sec[0] if sec else None, "secret_len": sec[1] if sec else None})]}
+    if name == "read" and a.get("visual") == "auto":
+        return {"content": [
+            {"type": "image", "mimeType": "image/jpeg", "data": b64(b"\xff\xd8\xff\xe0fakejpeg\xff\xd9")},
+            text({"tool": name, "pid": pid, "visual_fallback": True, "visual_reason": "no_readable_controls",
+                  "screenshot": {"capture_id": "c1", "rect": [10, 20, 400, 300], "scale": 1.0, "width": 400, "height": 300}}),
+        ]}
     if name == "read" and a.get("note"):
         return {"content": [text({"tool": name, "args": a}), {"type": "text", "text": "cua-kraft: configuration changed but cannot be read"}]}
     if name in ("ro_probe", "windows", "read", "find", "wait", "act", "batch"):
